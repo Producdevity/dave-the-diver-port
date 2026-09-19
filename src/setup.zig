@@ -77,6 +77,9 @@ fn validate(directory: std.fs.Dir) !void {
     const files = [_][]const u8{
         "assets/bin/Data/boot.config",
         "assets/bin/Data/data.unity3d",
+        "assets/bin/Data/Resources/unity default resources",
+        "assets/bin/Data/resources.resource",
+        "assets/bin/Data/sharedassets0.resource",
         "UnityDataAssetPack/assets/bin/Data/datapack.unity3d",
         "assets/bin/Data/Managed/Metadata/global-metadata.dat",
         "assets/aa/settings.json",

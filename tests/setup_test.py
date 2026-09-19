@@ -35,6 +35,9 @@ class SetupTest(unittest.TestCase):
         files = {
             "assets/bin/Data/boot.config": b"test",
             "assets/bin/Data/data.unity3d": b"test",
+            "assets/bin/Data/Resources/unity default resources": b"test",
+            "assets/bin/Data/resources.resource": b"test",
+            "assets/bin/Data/sharedassets0.resource": b"test",
             "assets/bin/Data/datapack.unity3d": b"test",
             "assets/bin/Data/Managed/Metadata/global-metadata.dat": b"test",
             "assets/aa/settings.json": b"{}",
