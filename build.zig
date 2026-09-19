@@ -1,0 +1,40 @@
+const std = @import("std");
+
+pub fn build(b: *std.Build) void {
+    const target = b.standardTargetOptions(.{ .default_target = .{
+        .cpu_arch = .aarch64,
+        .os_tag = .linux,
+        .abi = .gnu,
+        .glibc_version = .{ .major = 2, .minor = 17, .patch = 0 },
+    } });
+    const optimize = b.standardOptimizeOption(.{});
+    const setup = b.addExecutable(.{
+        .name = "dave-setup",
+        .root_source_file = b.path("src/setup.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    b.installArtifact(setup);
+    const tests = b.addTest(.{
+        .root_source_file = b.path("src/setup.zig"),
+        .target = b.graph.host,
+    });
+    const test_step = b.step("test", "Run setup and loader tests");
+    test_step.dependOn(&b.addRunArtifact(tests).step);
+    const fmt_step = b.step("fmt-check", "Check Zig formatting");
+    fmt_step.dependOn(&b.addFmt(.{ .paths = &.{ "build.zig", "src", "tests/loader_test.zig" }, .check = true }).step);
+
+    const device_tests = b.step("device-tests", "Build native ARM64 loader regression tests");
+    const fixture = b.addSharedLibrary(.{ .name = "fixture", .target = target, .optimize = .ReleaseFast });
+    fixture.addCSourceFile(.{ .file = b.path("tests/fixtures/library.c"), .flags = &.{ "-fno-stack-protector", "-fno-sanitize=undefined" } });
+    fixture.bundle_compiler_rt = false;
+    const runner = b.addExecutable(.{
+        .name = "loader-test",
+        .root_source_file = b.path("tests/loader_test.zig"),
+        .target = target,
+        .optimize = .ReleaseSafe,
+    });
+    runner.root_module.addImport("loader", b.createModule(.{ .root_source_file = b.path("src/runtime/elf.zig") }));
+    device_tests.dependOn(&b.addInstallArtifact(fixture, .{}).step);
+    device_tests.dependOn(&b.addInstallArtifact(runner, .{}).step);
+}

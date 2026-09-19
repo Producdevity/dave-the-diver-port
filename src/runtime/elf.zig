@@ -1,0 +1,335 @@
+const std = @import("std");
+const elf = std.elf;
+const posix = std.posix;
+
+pub const Resolver = struct {
+    context: ?*anyopaque = null,
+    lookup: *const fn (?*anyopaque, [:0]const u8) ?usize,
+};
+
+pub fn validateHeader(header: elf.Elf64_Ehdr) !void {
+    if (!std.mem.eql(u8, header.e_ident[0..4], "\x7fELF")) return error.InvalidElf;
+    if (header.e_ident[4] != 2 or header.e_ident[5] != 1 or header.e_ident[6] != 1)
+        return error.UnsupportedElfFormat;
+    if (header.e_machine != .AARCH64 or header.e_type != elf.ET.DYN)
+        return error.UnsupportedElfTarget;
+    if (header.e_version != 1 or header.e_ehsize != @sizeOf(elf.Elf64_Ehdr) or
+        header.e_phentsize != @sizeOf(elf.Elf64_Phdr) or header.e_phnum == 0 or header.e_phnum > 32)
+        return error.InvalidElfHeader;
+}
+
+pub fn validateSegment(segment: elf.Elf64_Phdr, file_size: u64, page: u64) !void {
+    if (segment.p_filesz > segment.p_memsz or segment.p_offset > file_size or
+        segment.p_filesz > file_size - segment.p_offset)
+        return error.InvalidElfSegment;
+    if (segment.p_vaddr > std.math.maxInt(u64) - segment.p_memsz)
+        return error.InvalidElfSegment;
+    if (segment.p_align > 1 and (!std.math.isPowerOfTwo(segment.p_align) or
+        segment.p_vaddr % segment.p_align != segment.p_offset % segment.p_align))
+        return error.InvalidElfAlignment;
+    if (segment.p_vaddr % page != segment.p_offset % page) return error.InvalidElfAlignment;
+    if (segment.p_flags & (elf.PF_W | elf.PF_X) == (elf.PF_W | elf.PF_X))
+        return error.WritableExecutableSegment;
+}
+
+pub const Image = struct {
+    mapping: []align(std.heap.page_size_min) u8,
+    headers: [32]elf.Elf64_Phdr,
+    header_count: usize,
+    strings: []const u8 = &.{},
+    symbols: []align(1) const elf.Elf64_Sym = &.{},
+    relocations: []align(1) const elf.Elf64_Rela = &.{},
+    plt: []align(1) const elf.Elf64_Rela = &.{},
+    constructors: []align(1) const usize = &.{},
+    linked: bool = false,
+    initialized: bool = false,
+
+    pub fn open(path: []const u8) !Image {
+        var file = try std.fs.cwd().openFile(path, .{});
+        defer file.close();
+        const file_size = (try file.stat()).size;
+        var header: elf.Elf64_Ehdr = undefined;
+        if (try file.preadAll(std.mem.asBytes(&header), 0) != @sizeOf(@TypeOf(header)))
+            return error.TruncatedElf;
+        try validateHeader(header);
+        var headers: [32]elf.Elf64_Phdr = undefined;
+        const header_bytes = std.mem.sliceAsBytes(headers[0..header.e_phnum]);
+        if (header.e_phoff > file_size or header_bytes.len > file_size - header.e_phoff)
+            return error.TruncatedElf;
+        if (try file.preadAll(header_bytes, header.e_phoff) != header_bytes.len)
+            return error.TruncatedElf;
+        const page = std.heap.pageSize();
+        var end: usize = 0;
+        var dynamic: ?elf.Elf64_Phdr = null;
+        for (headers[0..header.e_phnum], 0..) |segment, index| {
+            if (segment.p_type == elf.PT_TLS) return error.UnsupportedElfTls;
+            if (segment.p_type == elf.PT_DYNAMIC) dynamic = segment;
+            if (segment.p_type != elf.PT_LOAD) continue;
+            try validateSegment(segment, file_size, page);
+            if (segment.p_vaddr + segment.p_memsz > 1024 * 1024 * 1024) return error.InvalidElfSize;
+            for (headers[0..index]) |previous| {
+                if (previous.p_type != elf.PT_LOAD or previous.p_memsz == 0 or segment.p_memsz == 0) continue;
+                if (std.mem.alignBackward(usize, segment.p_vaddr, page) < std.mem.alignForward(usize, previous.p_vaddr + previous.p_memsz, page) and
+                    std.mem.alignBackward(usize, previous.p_vaddr, page) < std.mem.alignForward(usize, segment.p_vaddr + segment.p_memsz, page))
+                    return error.OverlappingElfSegments;
+            }
+            end = @max(end, segment.p_vaddr + segment.p_memsz);
+        }
+        if (end == 0 or end > 1024 * 1024 * 1024) return error.InvalidElfSize;
+        const mapping = try posix.mmap(null, std.mem.alignForward(usize, end, page), posix.PROT.NONE, .{ .TYPE = .PRIVATE, .ANONYMOUS = true }, -1, 0);
+        errdefer posix.munmap(mapping);
+        for (headers[0..header.e_phnum]) |segment| {
+            if (segment.p_type != elf.PT_LOAD or segment.p_memsz == 0) continue;
+            const start = std.mem.alignBackward(usize, segment.p_vaddr, page);
+            const file_end = segment.p_vaddr + segment.p_filesz;
+            const memory_end = std.mem.alignForward(usize, segment.p_vaddr + segment.p_memsz, page);
+            var anonymous_start = start;
+            if (segment.p_filesz != 0) {
+                anonymous_start = std.mem.alignForward(usize, file_end, page);
+                _ = try posix.mmap(@alignCast(mapping.ptr + start), anonymous_start - start, posix.PROT.READ | posix.PROT.WRITE, .{ .TYPE = .PRIVATE, .FIXED = true }, file.handle, std.mem.alignBackward(u64, segment.p_offset, page));
+                if (segment.p_memsz > segment.p_filesz)
+                    @memset(mapping[file_end..@min(anonymous_start, segment.p_vaddr + segment.p_memsz)], 0);
+            }
+            if (memory_end > anonymous_start) {
+                _ = try posix.mmap(@alignCast(mapping.ptr + anonymous_start), memory_end - anonymous_start, posix.PROT.READ | posix.PROT.WRITE, .{ .TYPE = .PRIVATE, .ANONYMOUS = true, .FIXED = true }, -1, 0);
+            }
+        }
+        var image = Image{ .mapping = mapping, .headers = headers, .header_count = header.e_phnum };
+        try image.readDynamic(dynamic orelse return error.MissingElfDynamic);
+        return image;
+    }
+
+    pub fn close(self: *Image) void {
+        // Guest threads and registered callbacks must be stopped before unmapping.
+        posix.munmap(self.mapping);
+        self.* = undefined;
+    }
+
+    fn bytes(self: *const Image, address: usize, size: usize) ![]u8 {
+        for (self.headers[0..self.header_count]) |segment| {
+            if (segment.p_type != elf.PT_LOAD or address < segment.p_vaddr) continue;
+            const offset = address - segment.p_vaddr;
+            if (offset <= segment.p_memsz and size <= segment.p_memsz - offset)
+                return self.mapping[address..][0..size];
+        }
+        return error.ElfAddressOutOfBounds;
+    }
+
+    fn array(self: *const Image, comptime T: type, address: usize, size: usize) ![]align(1) T {
+        if (size % @sizeOf(T) != 0) return error.InvalidElfTable;
+        return std.mem.bytesAsSlice(T, try self.bytes(address, size));
+    }
+
+    fn readDynamic(self: *Image, dynamic: elf.Elf64_Phdr) !void {
+        const tags = try self.array(elf.Elf64_Dyn, dynamic.p_vaddr, dynamic.p_memsz);
+        var strings: usize = 0;
+        var string_size: usize = 0;
+        var symbols: usize = 0;
+        var rela: usize = 0;
+        var rela_size: usize = 0;
+        var plt: usize = 0;
+        var plt_size: usize = 0;
+        var init: usize = 0;
+        var init_size: usize = 0;
+        var hash: usize = 0;
+        var gnu_hash: usize = 0;
+        for (tags) |tag| {
+            const value = tag.d_val;
+            switch (tag.d_tag) {
+                elf.DT_NULL => break,
+                elf.DT_STRTAB => strings = value,
+                elf.DT_STRSZ => string_size = value,
+                elf.DT_SYMTAB => symbols = value,
+                elf.DT_SYMENT => if (value != @sizeOf(elf.Elf64_Sym)) {
+                    return error.InvalidElfTable;
+                },
+                elf.DT_RELA => rela = value,
+                elf.DT_RELASZ => rela_size = value,
+                elf.DT_RELAENT => if (value != @sizeOf(elf.Elf64_Rela)) {
+                    return error.InvalidElfTable;
+                },
+                elf.DT_JMPREL => plt = value,
+                elf.DT_PLTRELSZ => plt_size = value,
+                elf.DT_PLTREL => if (value != elf.DT_RELA) {
+                    return error.UnsupportedElfRelocations;
+                },
+                elf.DT_INIT_ARRAY => init = value,
+                elf.DT_INIT_ARRAYSZ => init_size = value,
+                elf.DT_HASH => hash = value,
+                elf.DT_GNU_HASH => gnu_hash = value,
+                elf.DT_REL, elf.DT_RELR, 0x6000000f, 0x60000011, elf.DT_INIT => return error.UnsupportedElfRelocations,
+                else => {},
+            }
+        }
+        self.strings = try self.bytes(strings, string_size);
+        var count: usize = 0;
+        if (hash != 0) {
+            count = (try self.array(u32, hash, 8))[1];
+        } else if (gnu_hash != 0) {
+            const h = try self.array(u32, gnu_hash, 16);
+            const bucket_address = gnu_hash + 16 + @as(usize, h[2]) * 8;
+            const buckets = try self.array(u32, bucket_address, @as(usize, h[0]) * 4);
+            count = h[1];
+            for (buckets) |bucket| {
+                if (bucket < h[1]) continue;
+                var index: usize = bucket;
+                while (true) : (index += 1) {
+                    const chain = try self.array(u32, bucket_address + buckets.len * 4 + (index - h[1]) * 4, 4);
+                    count = @max(count, index + 1);
+                    if (chain[0] & 1 != 0) break;
+                }
+            }
+        } else return error.MissingElfHash;
+        self.symbols = try self.array(elf.Elf64_Sym, symbols, count * @sizeOf(elf.Elf64_Sym));
+        if (rela_size != 0) self.relocations = try self.array(elf.Elf64_Rela, rela, rela_size);
+        if (plt_size != 0) self.plt = try self.array(elf.Elf64_Rela, plt, plt_size);
+        if (init_size != 0) self.constructors = try self.array(usize, init, init_size);
+    }
+
+    pub fn symbolName(self: *const Image, symbol: elf.Elf64_Sym) ![:0]const u8 {
+        if (symbol.st_name >= self.strings.len) return error.InvalidElfString;
+        const tail = self.strings[symbol.st_name..];
+        const end = std.mem.indexOfScalar(u8, tail, 0) orelse return error.InvalidElfString;
+        return tail[0..end :0];
+    }
+
+    pub fn findSymbol(self: *const Image, name: []const u8) !?usize {
+        for (self.symbols) |symbol| {
+            if (symbol.st_shndx != elf.SHN_UNDEF and std.mem.eql(u8, try self.symbolName(symbol), name))
+                return try self.symbolAddress(symbol);
+        }
+        return null;
+    }
+
+    fn symbolAddress(self: *const Image, symbol: elf.Elf64_Sym) !usize {
+        if (symbol.st_info & 0xf == elf.STT_GNU_IFUNC) return error.UnsupportedElfIndirectFunction;
+        if (symbol.st_shndx == elf.SHN_ABS) return symbol.st_value;
+        _ = try self.bytes(symbol.st_value, @max(symbol.st_size, 1));
+        return @intFromPtr(self.mapping.ptr) + symbol.st_value;
+    }
+
+    pub fn link(self: *Image, resolver: Resolver) !void {
+        if (self.linked) return error.ElfAlreadyLinked;
+        var missing: usize = 0;
+        for ([_][]align(1) const elf.Elf64_Rela{ self.relocations, self.plt }) |table| {
+            for (table) |relocation| {
+                const kind: u32 = @truncate(relocation.r_info);
+                if (kind == 0) continue;
+                if (kind != 1027 and kind != 1025 and kind != 1026 and kind != 257)
+                    return error.UnsupportedElfRelocation;
+                var writable = false;
+                for (self.headers[0..self.header_count]) |segment| {
+                    if (segment.p_type == elf.PT_LOAD and segment.p_flags & elf.PF_W != 0 and
+                        relocation.r_offset >= segment.p_vaddr and relocation.r_offset - segment.p_vaddr < segment.p_memsz)
+                        writable = true;
+                }
+                if (!writable) return error.ElfTextRelocation;
+                const destination = try self.array(usize, relocation.r_offset, 8);
+                var value: usize = @intFromPtr(self.mapping.ptr);
+                if (kind != 1027) {
+                    const index = relocation.r_info >> 32;
+                    if (index >= self.symbols.len) return error.InvalidElfSymbol;
+                    const symbol = self.symbols[index];
+                    const name = try self.symbolName(symbol);
+                    if (symbol.st_shndx != elf.SHN_UNDEF) {
+                        value = try self.symbolAddress(symbol);
+                    } else if (resolver.lookup(resolver.context, name)) |resolved| {
+                        value = resolved;
+                    } else if (symbol.st_info >> 4 == elf.STB_WEAK) {
+                        value = 0;
+                    } else {
+                        missing += 1;
+                        continue;
+                    }
+                }
+                destination[0] = value +% @as(usize, @bitCast(relocation.r_addend));
+            }
+        }
+        if (missing != 0) return error.UnresolvedElfSymbols;
+        const page = std.heap.pageSize();
+        for (self.headers[0..self.header_count]) |segment| {
+            if (segment.p_type != elf.PT_LOAD or segment.p_memsz == 0) continue;
+            var protection: u32 = 0;
+            if (segment.p_flags & elf.PF_R != 0) protection |= posix.PROT.READ;
+            if (segment.p_flags & elf.PF_W != 0) protection |= posix.PROT.WRITE;
+            if (segment.p_flags & elf.PF_X != 0) protection |= posix.PROT.EXEC;
+            const start = std.mem.alignBackward(usize, segment.p_vaddr, page);
+            const end = std.mem.alignForward(usize, segment.p_vaddr + segment.p_memsz, page);
+            try posix.mprotect(@alignCast(self.mapping[start..end]), protection);
+        }
+        for (self.headers[0..self.header_count]) |segment| {
+            if (segment.p_type != elf.PT_GNU_RELRO or segment.p_memsz == 0) continue;
+            _ = try self.bytes(segment.p_vaddr, segment.p_memsz);
+            const start = std.mem.alignBackward(usize, segment.p_vaddr, page);
+            const end = std.mem.alignForward(usize, segment.p_vaddr + segment.p_memsz, page);
+            try posix.mprotect(@alignCast(self.mapping[start..end]), posix.PROT.READ);
+        }
+        self.linked = true;
+    }
+
+    pub fn initialize(self: *Image) !void {
+        if (@import("builtin").cpu.arch != .aarch64 or @import("builtin").os.tag != .linux)
+            return error.UnsupportedExecutionHost;
+        if (!self.linked) return error.ElfNotLinked;
+        if (self.initialized) return error.ElfAlreadyInitialized;
+        self.initialized = true;
+        for (self.constructors) |address| {
+            if (address == 0 or address == std.math.maxInt(usize)) continue;
+            var executable = false;
+            for (self.headers[0..self.header_count]) |segment| {
+                const start = @intFromPtr(self.mapping.ptr) + segment.p_vaddr;
+                if (segment.p_type == elf.PT_LOAD and segment.p_flags & elf.PF_X != 0 and
+                    address >= start and address - start < segment.p_memsz) executable = true;
+            }
+            if (!executable) return error.InvalidElfConstructor;
+            const initialize_function: *const fn () callconv(.c) void = @ptrFromInt(address);
+            initialize_function();
+        }
+    }
+};
+
+test "accepts only little-endian AArch64 shared objects" {
+    var header = std.mem.zeroes(elf.Elf64_Ehdr);
+    @memcpy(header.e_ident[0..7], "\x7fELF\x02\x01\x01");
+    header.e_machine = .AARCH64;
+    header.e_type = elf.ET.DYN;
+    header.e_version = 1;
+    header.e_ehsize = @sizeOf(elf.Elf64_Ehdr);
+    header.e_phentsize = @sizeOf(elf.Elf64_Phdr);
+    header.e_phnum = 4;
+    try validateHeader(header);
+    header.e_machine = .ARM;
+    try std.testing.expectError(error.UnsupportedElfTarget, validateHeader(header));
+    header.e_machine = .AARCH64;
+    header.e_ident[5] = 2;
+    try std.testing.expectError(error.UnsupportedElfFormat, validateHeader(header));
+}
+
+test "rejects unterminated names and addresses outside load segments" {
+    var memory: [4096]u8 align(std.heap.page_size_min) = @splat(0);
+    var image = Image{ .mapping = &memory, .headers = undefined, .header_count = 1 };
+    image.headers[0] = std.mem.zeroes(elf.Elf64_Phdr);
+    image.headers[0].p_type = elf.PT_LOAD;
+    image.headers[0].p_memsz = memory.len;
+    image.strings = "broken";
+    const symbol = std.mem.zeroes(elf.Elf64_Sym);
+    try std.testing.expectError(error.InvalidElfString, image.symbolName(symbol));
+    try std.testing.expectError(error.ElfAddressOutOfBounds, image.bytes(4090, 8));
+    try std.testing.expectError(error.ElfAddressOutOfBounds, image.bytes(std.math.maxInt(usize), 1));
+}
+
+test "rejects truncated, overflowing, misaligned and writable executable segments" {
+    var segment = std.mem.zeroes(elf.Elf64_Phdr);
+    segment.p_filesz = 32;
+    segment.p_memsz = 64;
+    segment.p_align = 4096;
+    try validateSegment(segment, 32, 4096);
+    try std.testing.expectError(error.InvalidElfSegment, validateSegment(segment, 31, 4096));
+    segment.p_vaddr = std.math.maxInt(u64) - 15;
+    try std.testing.expectError(error.InvalidElfSegment, validateSegment(segment, 32, 4096));
+    segment.p_vaddr = 1;
+    try std.testing.expectError(error.InvalidElfAlignment, validateSegment(segment, 32, 4096));
+    segment.p_vaddr = 0;
+    segment.p_flags = elf.PF_W | elf.PF_X;
+    try std.testing.expectError(error.WritableExecutableSegment, validateSegment(segment, 32, 4096));
+}
