@@ -27,7 +27,7 @@ pub fn build(b: *std.Build) void {
     const lz4_tests = b.addTest(.{ .root_source_file = b.path("src/assets/lz4.zig"), .target = b.graph.host });
     test_step.dependOn(&b.addRunArtifact(lz4_tests).step);
     const fmt_step = b.step("fmt-check", "Check Zig formatting");
-    fmt_step.dependOn(&b.addFmt(.{ .paths = &.{ "build.zig", "src", "tests/loader_test.zig", "tests/looper_test.zig", "tests/bundle_test.zig", "tests/audio_test.zig" }, .check = true }).step);
+    fmt_step.dependOn(&b.addFmt(.{ .paths = &.{ "build.zig", "src", "tests/loader_test.zig", "tests/looper_test.zig", "tests/bundle_test.zig", "tests/audio_test.zig", "tests/sync_test.zig" }, .check = true }).step);
 
     const device_tests = b.step("device-tests", "Build native ARM64 loader regression tests");
     const fixture = b.addSharedLibrary(.{ .name = "fixture", .target = target, .optimize = .ReleaseFast });
@@ -60,4 +60,13 @@ pub fn build(b: *std.Build) void {
     audio_tests.root_module.addImport("aaudio", b.createModule(.{ .root_source_file = b.path("src/runtime/aaudio.zig") }));
     audio_tests.linkLibC();
     device_tests.dependOn(&b.addInstallArtifact(audio_tests, .{}).step);
+    const sync_tests = b.addTest(.{
+        .name = "sync-test",
+        .root_source_file = b.path("tests/sync_test.zig"),
+        .target = target,
+        .optimize = .ReleaseSafe,
+    });
+    sync_tests.root_module.addImport("sync", b.createModule(.{ .root_source_file = b.path("src/runtime/sync.zig") }));
+    sync_tests.linkLibC();
+    device_tests.dependOn(&b.addInstallArtifact(sync_tests, .{}).step);
 }
