@@ -49,7 +49,14 @@ fn extract(file: std.fs.File, destination: std.fs.Dir) !usize {
         if (try file.reader().readAll(name) != name.len) return error.TruncatedArchive;
         if (!selected(name)) continue;
         if (entry.uncompressed_size > 512 * 1024 * 1024) return error.AssetTooLarge;
-        if (try entry.extract(stream, .{}, &name_buffer, destination) != entry.crc32)
+        var pack: ?std.fs.Dir = null;
+        defer if (pack) |*directory| directory.close();
+        // Unity selects this archive by the asset-pack directory name.
+        if (std.mem.eql(u8, name, "assets/bin/Data/datapack.unity3d")) {
+            try destination.makePath("UnityDataAssetPack");
+            pack = try destination.openDir("UnityDataAssetPack", .{});
+        }
+        if (try entry.extract(stream, .{}, &name_buffer, pack orelse destination) != entry.crc32)
             return error.CrcMismatch;
         count += 1;
     }
@@ -67,7 +74,7 @@ fn validate(directory: std.fs.Dir) !void {
     const files = [_][]const u8{
         "assets/bin/Data/boot.config",
         "assets/bin/Data/data.unity3d",
-        "assets/bin/Data/datapack.unity3d",
+        "UnityDataAssetPack/assets/bin/Data/datapack.unity3d",
         "assets/bin/Data/Managed/Metadata/global-metadata.dat",
         "assets/aa/settings.json",
     };

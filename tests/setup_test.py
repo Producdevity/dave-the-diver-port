@@ -50,7 +50,10 @@ class SetupTest(unittest.TestCase):
         result = self.run_setup()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         for path, data in files.items():
+            if path == "assets/bin/Data/datapack.unity3d":
+                path = "UnityDataAssetPack/" + path
             self.assertEqual((self.output / path).read_bytes(), data)
+        self.assertFalse((self.output / "assets/bin/Data/datapack.unity3d").exists())
         self.assertFalse((self.output / "classes.dex").exists())
         self.assertEqual((self.apks / "game.apk").read_bytes(), before)
 
