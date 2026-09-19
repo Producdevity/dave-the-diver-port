@@ -36,7 +36,7 @@ fn prepare() !void {
     if (extracted == 0) extracted = try copyGameFiles(source, destination);
     if (extracted == 0) return error.NoGameAssets;
     try validate(destination);
-    try std.io.getStdOut().writeAll("Preparing graphics settings\n");
+    try std.io.getStdOut().writeAll("Preparing graphics and audio assets\n");
     try assets.prepare(destination);
     try std.io.getStdOut().writer().print("Prepared {d} files.\n", .{extracted});
 }

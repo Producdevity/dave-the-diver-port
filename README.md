@@ -5,9 +5,8 @@ handhelds. Under development; the packaged port is not playable yet.
 
 The current code provides a file-backed AArch64 ELF loader, Android event loop
 and synchronization adapters, an AAudio callback bridge to the firmware's SDL2
-library, and streaming APK
-extraction and Unity asset preparation. Setup supports Android
-build 1.0.35, using Unity 6000.0.78f1 and IL2CPP. Game binaries and assets are
+library, and streaming APK extraction and Unity asset preparation. Setup supports
+Android build 1.0.35, using Unity 6000.0.78f1 and IL2CPP. Game binaries and assets are
 supplied by the user and are not included.
 
 Build with Zig 0.14.1:
@@ -21,8 +20,9 @@ Set `ZIG` if the compiler is not on `PATH`. The default build targets Linux ARM6
 use `-Dtarget=native` for host-side asset preparation. `dave-setup` accepts a
 directory of APKs or original extracted game files (`assets/` and
 `lib/arm64-v8a/`), and a new output directory. The input files stay unchanged.
-Setup verifies the core asset hash before applying GLES3 and texture upload
-settings. Unknown versions fail without leaving a partial installation.
+Setup verifies asset hashes before applying GLES3 and texture upload settings
+and keeping common sound effects compressed in memory. Encoded audio is unchanged.
+Unknown versions fail without leaving a partial installation.
 Run `python3 tests/setup_test.py <host-dave-setup>` for extraction regressions.
 `tools/zig.sh build device-tests` builds the Linux ARM64 tests. Run
 `loader-test /path/to/libfixture.so` for native loading and `looper-test` for event

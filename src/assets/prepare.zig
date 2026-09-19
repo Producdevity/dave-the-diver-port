@@ -1,15 +1,24 @@
 const std = @import("std");
 const bundle = @import("bundle.zig");
+const audio = @import("audio.zig");
 
 pub fn prepare(directory: std.fs.Dir) !void {
-    const path = "assets/bin/Data/data.unity3d";
-    const source = try directory.openFile(path, .{});
-    defer source.close();
-    const output = try directory.createFile(path ++ ".patch", .{ .exclusive = true });
-    defer output.close();
-    errdefer directory.deleteFile(path ++ ".patch") catch {};
-    try bundle.patch(std.heap.page_allocator, source, output, core_hash, &core_changes);
-    try directory.rename(path ++ ".patch", path);
+    try patch(directory, "assets/bin/Data/data.unity3d", core_hash, &core_changes);
+    const max_changes = comptime count: {
+        var largest: usize = 0;
+        for (audio.banks) |bank| largest = @max(largest, bank.offsets.len);
+        break :count largest;
+    };
+    var changes: [max_changes]bundle.Change = undefined;
+    for (audio.banks) |bank| {
+        var path_buffer: [128]u8 = undefined;
+        const path = try std.fmt.bufPrint(&path_buffer, "assets/aa/Android/{s}", .{bank.name});
+        var hash: [32]u8 = undefined;
+        _ = try std.fmt.hexToBytes(&hash, bank.hash);
+        for (bank.offsets, changes[0..bank.offsets.len]) |offset, *change|
+            change.* = .{ .offset = offset, .before = "\x00", .after = "\x01" };
+        try patch(directory, path, hash, changes[0..bank.offsets.len]);
+    }
     // Unity resolves loose resources against the active data pack after startup.
     const resources = [_][]const u8{ "Resources/unity default resources", "resources.resource", "sharedassets0.resource" };
     try directory.makePath("UnityDataAssetPack/assets/bin/Data/Resources");
@@ -20,6 +29,18 @@ pub fn prepare(directory: std.fs.Dir) !void {
         const to = try std.fmt.bufPrint(&to_buffer, "UnityDataAssetPack/assets/bin/Data/{s}", .{name});
         try directory.copyFile(from, directory, to, .{});
     }
+}
+
+fn patch(directory: std.fs.Dir, path: []const u8, hash: [32]u8, changes: []const bundle.Change) !void {
+    var buffer: [160]u8 = undefined;
+    const temporary = try std.fmt.bufPrint(&buffer, "{s}.patch", .{path});
+    const source = try directory.openFile(path, .{});
+    defer source.close();
+    const output = try directory.createFile(temporary, .{ .exclusive = true });
+    defer output.close();
+    errdefer directory.deleteFile(temporary) catch {};
+    try bundle.patch(std.heap.page_allocator, source, output, hash, changes);
+    try directory.rename(temporary, path);
 }
 
 // Android 1.0.35: GLES3 first, one mip level skipped, 4 MiB upload buffer.
