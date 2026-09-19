@@ -318,6 +318,28 @@ test "rejects unterminated names and addresses outside load segments" {
     try std.testing.expectError(error.ElfAddressOutOfBounds, image.bytes(std.math.maxInt(usize), 1));
 }
 
+test "unresolved imports leave the image unlinked and the destination unchanged" {
+    var memory: [4096]u8 align(std.heap.page_size_min) = @splat(0);
+    var image = Image{ .mapping = &memory, .headers = undefined, .header_count = 1 };
+    image.headers[0] = std.mem.zeroes(elf.Elf64_Phdr);
+    image.headers[0].p_type = elf.PT_LOAD;
+    image.headers[0].p_flags = elf.PF_R | elf.PF_W;
+    image.headers[0].p_memsz = memory.len;
+    image.strings = "missing\x00";
+    var symbol = std.mem.zeroes(elf.Elf64_Sym);
+    symbol.st_info = elf.STB_GLOBAL << 4;
+    image.symbols = &.{symbol};
+    image.plt = &.{.{ .r_offset = 32, .r_info = 1026, .r_addend = 0 }};
+    const resolver = struct {
+        fn lookup(_: ?*anyopaque, _: [:0]const u8) ?usize {
+            return null;
+        }
+    };
+    try std.testing.expectError(error.UnresolvedElfSymbols, image.link(.{ .lookup = resolver.lookup }));
+    try std.testing.expect(!image.linked);
+    try std.testing.expectEqual(@as(u64, 0), std.mem.readInt(u64, memory[32..40], .little));
+}
+
 test "rejects truncated, overflowing, misaligned and writable executable segments" {
     var segment = std.mem.zeroes(elf.Elf64_Phdr);
     segment.p_filesz = 32;
