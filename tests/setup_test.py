@@ -63,6 +63,42 @@ class SetupTest(unittest.TestCase):
         self.assertNotEqual(self.run_setup().returncode, 0)
         self.assertEqual(save.read_text(), "preserve")
 
+    def test_gamefiles_preserve_input_and_validate_version(self):
+        files = self.payload()
+        for name, contents in files.items():
+            path = self.apks / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(contents)
+        result = self.run_setup()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("UnsupportedGameVersion", result.stdout)
+        self.assertFalse(self.output.exists())
+        for name, contents in files.items():
+            self.assertEqual((self.apks / name).read_bytes(), contents)
+
+    def test_gamefiles_reject_symlinks(self):
+        assets = self.apks / "assets"
+        assets.mkdir()
+        outside = self.root / "original"
+        outside.write_bytes(b"preserve")
+        (assets / "linked").symlink_to(outside)
+        result = self.run_setup()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("InvalidAssetPath", result.stdout)
+        self.assertFalse(self.output.exists())
+        self.assertEqual(outside.read_bytes(), b"preserve")
+
+    def test_gamefiles_reject_duplicate_data_pack(self):
+        for name in ("assets/bin/Data/datapack.unity3d",
+                     "UnityDataAssetPack/assets/bin/Data/datapack.unity3d"):
+            path = self.apks / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"original")
+        result = self.run_setup()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("PathAlreadyExists", result.stdout)
+        self.assertFalse(self.output.exists())
+
     def test_missing_split_removes_partial_output(self):
         self.write_apk("base.apk", {"assets/bin/Data/boot.config": b"test"})
         self.assertNotEqual(self.run_setup().returncode, 0)

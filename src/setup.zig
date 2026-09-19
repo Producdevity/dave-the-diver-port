@@ -14,7 +14,7 @@ fn prepare() !void {
     const args = try std.process.argsAlloc(allocator);
     defer std.process.argsFree(allocator, args);
     if (args.len != 3) {
-        try std.io.getStdOut().writeAll("Usage: dave-setup <apk-directory> <new-output-directory>\n");
+        try std.io.getStdOut().writeAll("Usage: dave-setup <input-directory> <new-output-directory>\n");
         return error.InvalidArguments;
     }
     var source = try std.fs.cwd().openDir(args[1], .{ .iterate = true });
@@ -33,11 +33,48 @@ fn prepare() !void {
         defer file.close();
         extracted += try extract(file, destination);
     }
+    if (extracted == 0) extracted = try copyGameFiles(source, destination);
     if (extracted == 0) return error.NoGameAssets;
     try validate(destination);
     try std.io.getStdOut().writeAll("Preparing graphics settings\n");
     try assets.prepare(destination);
     try std.io.getStdOut().writer().print("Prepared {d} files.\n", .{extracted});
+}
+
+fn copyGameFiles(source: std.fs.Dir, destination: std.fs.Dir) !usize {
+    var count: usize = 0;
+    var buffer: [64 * 1024]u8 = undefined;
+    const pack_path = "UnityDataAssetPack/assets/bin/Data/datapack.unity3d";
+    for ([_][]const u8{ "assets", "lib/arm64-v8a", "UnityDataAssetPack/assets/bin/Data" }) |root| {
+        var directory = source.openDir(root, .{ .iterate = true, .no_follow = true }) catch |err| switch (err) {
+            error.FileNotFound => continue,
+            else => return err,
+        };
+        defer directory.close();
+        var walker = try directory.walk(std.heap.page_allocator);
+        defer walker.deinit();
+        while (try walker.next()) |entry| {
+            if (entry.kind == .sym_link) return error.InvalidAssetPath;
+            if (entry.kind != .file) continue;
+            var path_buffer: [4096]u8 = undefined;
+            const path = try std.fmt.bufPrint(&path_buffer, "{s}/{s}", .{ root, entry.path });
+            if (!selected(path) and !std.mem.eql(u8, path, pack_path)) continue;
+            const target = if (std.mem.eql(u8, path, "assets/bin/Data/datapack.unity3d")) pack_path else path;
+            var input = try directory.openFile(entry.path, .{});
+            defer input.close();
+            if ((try input.stat()).size > 512 * 1024 * 1024) return error.AssetTooLarge;
+            try destination.makePath(std.fs.path.dirname(target).?);
+            var output = try destination.createFile(target, .{ .exclusive = true });
+            defer output.close();
+            while (true) {
+                const size = try input.read(&buffer);
+                if (size == 0) break;
+                try output.writeAll(buffer[0..size]);
+            }
+            count += 1;
+        }
+    }
+    return count;
 }
 
 fn extract(file: std.fs.File, destination: std.fs.Dir) !usize {

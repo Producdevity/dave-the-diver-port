@@ -18,7 +18,8 @@ tools/zig.sh build test
 
 Set `ZIG` if the compiler is not on `PATH`. The default build targets Linux ARM64;
 use `-Dtarget=native` for host-side asset preparation. `dave-setup` accepts a
-directory of APKs and a new output directory, preserving the original archives.
+directory of APKs or original extracted game files (`assets/` and
+`lib/arm64-v8a/`), and a new output directory. The input files stay unchanged.
 Setup verifies the core asset hash before applying GLES3 and texture upload
 settings. Unknown versions fail without leaving a partial installation.
 Run `python3 tests/setup_test.py <host-dave-setup>` for extraction regressions.
