@@ -1,0 +1,23 @@
+{
+  "version": 4,
+  "name": "davethediver.zip",
+  "items": ["DAVE THE DIVER.sh", "davethediver"],
+  "items_opt": [],
+  "attr": {
+    "title": "DAVE THE DIVER",
+    "porter": ["Producdevity"],
+    "desc": "Explore the Blue Hole by day and run a sushi restaurant by night.",
+    "desc_md": null,
+    "inst": "Requires your own Android game files. Copy the complete ARM64 APK set into davethediver/apk. This port is under development.",
+    "inst_md": null,
+    "genres": ["adventure", "simulation"],
+    "image": null,
+    "rtr": false,
+    "exp": true,
+    "runtime": [],
+    "store": [{"name": "Google Play", "gameurl": "https://play.google.com/store/apps/details?id=com.mintrocket.drmobile", "developerurl": ""}],
+    "availability": "paid",
+    "reqs": ["!lowres"],
+    "arch": ["aarch64"]
+  }
+}

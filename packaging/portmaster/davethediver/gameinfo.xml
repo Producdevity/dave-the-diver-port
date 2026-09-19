@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<gameList>
+  <game>
+    <path>./DAVE THE DIVER.sh</path>
+    <name>DAVE THE DIVER</name>
+    <desc>Explore the Blue Hole by day and run a sushi restaurant by night.</desc>
+    <image>./davethediver/screenshot.png</image>
+    <developer>MINTROCKET</developer>
+    <publisher>MINTROCKET</publisher>
+    <genre>Adventure</genre>
+    <players>1</players>
+  </game>
+</gameList>
