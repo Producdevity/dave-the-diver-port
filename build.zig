@@ -22,7 +22,7 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run setup and loader tests");
     test_step.dependOn(&b.addRunArtifact(tests).step);
     const fmt_step = b.step("fmt-check", "Check Zig formatting");
-    fmt_step.dependOn(&b.addFmt(.{ .paths = &.{ "build.zig", "src", "tests/loader_test.zig" }, .check = true }).step);
+    fmt_step.dependOn(&b.addFmt(.{ .paths = &.{ "build.zig", "src", "tests/loader_test.zig", "tests/looper_test.zig" }, .check = true }).step);
 
     const device_tests = b.step("device-tests", "Build native ARM64 loader regression tests");
     const fixture = b.addSharedLibrary(.{ .name = "fixture", .target = target, .optimize = .ReleaseFast });
@@ -37,4 +37,13 @@ pub fn build(b: *std.Build) void {
     runner.root_module.addImport("loader", b.createModule(.{ .root_source_file = b.path("src/runtime/elf.zig") }));
     device_tests.dependOn(&b.addInstallArtifact(fixture, .{}).step);
     device_tests.dependOn(&b.addInstallArtifact(runner, .{}).step);
+    const looper_tests = b.addTest(.{
+        .name = "looper-test",
+        .root_source_file = b.path("tests/looper_test.zig"),
+        .target = target,
+        .optimize = .ReleaseSafe,
+    });
+    looper_tests.root_module.addImport("looper", b.createModule(.{ .root_source_file = b.path("src/runtime/looper.zig") }));
+    looper_tests.linkLibC();
+    device_tests.dependOn(&b.addInstallArtifact(looper_tests, .{}).step);
 }

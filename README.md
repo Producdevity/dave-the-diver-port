@@ -1,12 +1,12 @@
 # DAVE THE DIVER
 
 Native Linux ARM64 port of the official Android release, targeting PortMaster
-handhelds. Under development: game rendering, audio, controls and offline startup
-are not implemented yet.
+handhelds. Under development; the packaged port is not playable yet.
 
-The current code provides a file-backed AArch64 ELF loader and a streaming APK
-asset extractor. The inspected Android build is 1.0.35, using Unity 6000.0.78f1
-and IL2CPP. Game binaries and assets are supplied by the user and are not included.
+The current code provides a file-backed AArch64 ELF loader, an Android event loop
+and a streaming APK asset extractor. The inspected Android build is 1.0.35, using
+Unity 6000.0.78f1 and IL2CPP. Game binaries and assets are supplied by the user and
+are not included.
 
 Build with Zig 0.14.1:
 
@@ -19,8 +19,9 @@ Set `ZIG` if the compiler is not on `PATH`. The default build targets Linux ARM6
 use `-Dtarget=native` for host-side asset preparation. `dave-setup` accepts a
 directory of APKs and a new output directory, preserving the original archives.
 Run `python3 tests/setup_test.py <host-dave-setup>` for extraction regressions.
-`tools/zig.sh build device-tests` builds `loader-test` and `libfixture.so`; run
-`loader-test /path/to/libfixture.so` on Linux ARM64 to test native execution.
+`tools/zig.sh build device-tests` builds the Linux ARM64 tests. Run
+`loader-test /path/to/libfixture.so` for native loading and `looper-test` for event
+dispatch, thread wakeups and cleanup.
 
 Packaging uses `tools/package-portmaster.sh` and the official PortMaster-New
 builder, selected with `PORTMASTER_NEW`. It requires a working game executable
