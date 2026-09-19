@@ -3,11 +3,11 @@
 Native Linux ARM64 port of the official Android release, targeting PortMaster
 handhelds. Under development; the packaged port is not playable yet.
 
-The current code provides a file-backed AArch64 ELF loader, Android event loop
-and synchronization adapters, an AAudio callback bridge to the firmware's SDL2
-library, and streaming APK extraction and Unity asset preparation. Setup supports
-Android build 1.0.35, using Unity 6000.0.78f1 and IL2CPP. Game binaries and assets are
-supplied by the user and are not included.
+The current code provides a file-backed AArch64 ELF loader, Android event loop,
+synchronization and signal adapters, an AAudio callback bridge to the firmware's
+SDL2 library, and streaming APK extraction and Unity asset preparation. Setup
+supports Android build 1.0.35, using Unity 6000.0.78f1 and IL2CPP. Game binaries and
+assets are supplied by the user and are not included.
 
 Build with Zig 0.14.1:
 
@@ -29,6 +29,7 @@ Run `python3 tests/setup_test.py <host-dave-setup>` for extraction regressions.
 dispatch, thread wakeups and cleanup.
 `sync-test` checks mutex ownership, concurrent initialization, condition wakeups,
 monotonic deadlines and read-write locks.
+`signals-test` checks Android signal layouts, handlers, masks and thread wakeups.
 `audio-test` checks PCM callbacks, pause/resume and cleanup using SDL's dummy
 driver; it produces no sound. Physical audio output is not yet validated.
 

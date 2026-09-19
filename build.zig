@@ -27,9 +27,9 @@ pub fn build(b: *std.Build) void {
     const lz4_tests = b.addTest(.{ .root_source_file = b.path("src/assets/lz4.zig"), .target = b.graph.host });
     test_step.dependOn(&b.addRunArtifact(lz4_tests).step);
     const fmt_step = b.step("fmt-check", "Check Zig formatting");
-    fmt_step.dependOn(&b.addFmt(.{ .paths = &.{ "build.zig", "src", "tests/loader_test.zig", "tests/looper_test.zig", "tests/bundle_test.zig", "tests/audio_test.zig", "tests/sync_test.zig" }, .check = true }).step);
+    fmt_step.dependOn(&b.addFmt(.{ .paths = &.{ "build.zig", "src", "tests/loader_test.zig", "tests/looper_test.zig", "tests/bundle_test.zig", "tests/audio_test.zig", "tests/sync_test.zig", "tests/signals_test.zig" }, .check = true }).step);
 
-    const device_tests = b.step("device-tests", "Build native ARM64 loader regression tests");
+    const device_tests = b.step("device-tests", "Build native ARM64 runtime tests");
     const fixture = b.addSharedLibrary(.{ .name = "fixture", .target = target, .optimize = .ReleaseFast });
     fixture.addCSourceFile(.{ .file = b.path("tests/fixtures/library.c"), .flags = &.{ "-fno-stack-protector", "-fno-sanitize=undefined" } });
     fixture.bundle_compiler_rt = false;
@@ -69,4 +69,13 @@ pub fn build(b: *std.Build) void {
     sync_tests.root_module.addImport("sync", b.createModule(.{ .root_source_file = b.path("src/runtime/sync.zig") }));
     sync_tests.linkLibC();
     device_tests.dependOn(&b.addInstallArtifact(sync_tests, .{}).step);
+    const signals_tests = b.addTest(.{
+        .name = "signals-test",
+        .root_source_file = b.path("tests/signals_test.zig"),
+        .target = target,
+        .optimize = .ReleaseSafe,
+    });
+    signals_tests.root_module.addImport("signals", b.createModule(.{ .root_source_file = b.path("src/runtime/signals.zig") }));
+    signals_tests.linkLibC();
+    device_tests.dependOn(&b.addInstallArtifact(signals_tests, .{}).step);
 }
