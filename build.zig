@@ -19,10 +19,15 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("src/setup.zig"),
         .target = b.graph.host,
     });
-    const test_step = b.step("test", "Run setup and loader tests");
+    const test_step = b.step("test", "Run setup, asset and loader tests");
     test_step.dependOn(&b.addRunArtifact(tests).step);
+    const bundle_tests = b.addTest(.{ .root_source_file = b.path("tests/bundle_test.zig"), .target = b.graph.host });
+    bundle_tests.root_module.addImport("bundle", b.createModule(.{ .root_source_file = b.path("src/assets/bundle.zig") }));
+    test_step.dependOn(&b.addRunArtifact(bundle_tests).step);
+    const lz4_tests = b.addTest(.{ .root_source_file = b.path("src/assets/lz4.zig"), .target = b.graph.host });
+    test_step.dependOn(&b.addRunArtifact(lz4_tests).step);
     const fmt_step = b.step("fmt-check", "Check Zig formatting");
-    fmt_step.dependOn(&b.addFmt(.{ .paths = &.{ "build.zig", "src", "tests/loader_test.zig", "tests/looper_test.zig" }, .check = true }).step);
+    fmt_step.dependOn(&b.addFmt(.{ .paths = &.{ "build.zig", "src", "tests/loader_test.zig", "tests/looper_test.zig", "tests/bundle_test.zig" }, .check = true }).step);
 
     const device_tests = b.step("device-tests", "Build native ARM64 loader regression tests");
     const fixture = b.addSharedLibrary(.{ .name = "fixture", .target = target, .optimize = .ReleaseFast });

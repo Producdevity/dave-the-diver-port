@@ -1,5 +1,6 @@
 const std = @import("std");
 const elf = @import("runtime/elf.zig");
+const assets = @import("assets/prepare.zig");
 
 pub fn main() void {
     prepare() catch |err| {
@@ -34,6 +35,8 @@ fn prepare() !void {
     }
     if (extracted == 0) return error.NoGameAssets;
     try validate(destination);
+    try std.io.getStdOut().writeAll("Preparing graphics settings\n");
+    try assets.prepare(destination);
     try std.io.getStdOut().writer().print("Prepared {d} files.\n", .{extracted});
 }
 

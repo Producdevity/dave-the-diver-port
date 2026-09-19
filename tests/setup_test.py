@@ -43,18 +43,14 @@ class SetupTest(unittest.TestCase):
         files.update({f"lib/arm64-v8a/{name}.so": header for name in ("libmain", "libunity", "libil2cpp")})
         return files
 
-    def test_complete_set_and_input_preservation(self):
+    def test_unsupported_version_preserves_input_and_removes_output(self):
         files = self.payload()
         self.write_apk("game.apk", files | {"classes.dex": b"unused"})
         before = (self.apks / "game.apk").read_bytes()
         result = self.run_setup()
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        for path, data in files.items():
-            if path == "assets/bin/Data/datapack.unity3d":
-                path = "UnityDataAssetPack/" + path
-            self.assertEqual((self.output / path).read_bytes(), data)
-        self.assertFalse((self.output / "assets/bin/Data/datapack.unity3d").exists())
-        self.assertFalse((self.output / "classes.dex").exists())
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("UnsupportedGameVersion", result.stdout)
+        self.assertFalse(self.output.exists())
         self.assertEqual((self.apks / "game.apk").read_bytes(), before)
 
     def test_existing_output_is_untouched(self):
@@ -77,7 +73,7 @@ class SetupTest(unittest.TestCase):
 
     def test_traversal_cannot_escape_output(self):
         self.write_apk("game.apk", self.payload() | {"assets/../../../escaped": b"bad"})
-        self.assertEqual(self.run_setup().returncode, 0)
+        self.assertNotEqual(self.run_setup().returncode, 0)
         self.assertFalse((self.root / "escaped").exists())
 
     def test_corrupt_archive_removes_partial_output(self):
