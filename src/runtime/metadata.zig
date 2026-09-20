@@ -1,0 +1,244 @@
+const std = @import("std");
+
+pub const Callbacks = extern struct {
+    allocate: *const fn (usize) callconv(.c) ?*anyopaque,
+    aligned_allocate: *const fn (usize, usize) callconv(.c) ?*anyopaque,
+    free: *const fn (?*anyopaque) callconv(.c) void,
+    aligned_free: *const fn (?*anyopaque) callconv(.c) void,
+    calloc: *const fn (usize, usize) callconv(.c) ?*anyopaque,
+    realloc: *const fn (?*anyopaque, usize) callconv(.c) ?*anyopaque,
+    aligned_realloc: *const fn (?*anyopaque, usize, usize) callconv(.c) ?*anyopaque,
+};
+pub const Register = *const fn (*const Callbacks) callconv(.c) void;
+
+var backing: ?[]align(std.heap.page_size_min) u8 = null;
+var original: Callbacks = undefined;
+var pool_return: usize = 0;
+var region_size: usize = 0;
+var stride: usize = 0;
+var used = std.atomic.Value(usize).init(0);
+
+// The caller supplies a new, unlinked file and the verified IL2CPP pool callsite.
+// Install before VM workers start; the mapping must outlive all metadata pools.
+pub export fn metadata_install(fd: c_int, callbacks: *const Callbacks, register: Register, caller: usize, region: usize, capacity: usize) bool {
+    if (backing != null or caller == 0 or region == 0 or region > capacity) return false;
+    if (capacity % std.heap.page_size_min != 0) return false;
+    const step = std.math.add(usize, region, std.heap.page_size_min - 1) catch return false;
+    const info = std.posix.fstat(fd) catch return false;
+    if (info.nlink != 0 or !std.posix.S.ISREG(info.mode) or info.size < 0 or info.size != capacity) return false;
+    const memory = std.posix.mmap(null, capacity, std.posix.PROT.READ | std.posix.PROT.WRITE, .{ .TYPE = .SHARED }, fd, 0) catch return false;
+    original = callbacks.*;
+    pool_return = caller;
+    region_size = region;
+    stride = step / std.heap.page_size_min * std.heap.page_size_min;
+    used.store(0, .monotonic);
+    backing = memory;
+    var adapted = original;
+    adapted.allocate = allocate;
+    adapted.free = free;
+    adapted.aligned_free = alignedFree;
+    adapted.realloc = realloc;
+    adapted.aligned_realloc = alignedRealloc;
+    register(&adapted);
+    return true;
+}
+
+fn reserve(size: usize, caller: usize) ?*anyopaque {
+    if (size == region_size and caller == pool_return) {
+        const memory = backing.?;
+        var offset = used.load(.monotonic);
+        while (offset <= memory.len - stride) {
+            if (used.cmpxchgWeak(offset, offset + stride, .monotonic, .monotonic)) |next| {
+                offset = next;
+            } else return @ptrCast(memory.ptr + offset);
+        }
+    }
+    return original.allocate(size);
+}
+
+fn allocate(size: usize) callconv(.c) ?*anyopaque {
+    return reserve(size, @returnAddress());
+}
+
+fn owns(pointer: ?*anyopaque) bool {
+    const memory = backing orelse return false;
+    const address = @intFromPtr(pointer);
+    return address >= @intFromPtr(memory.ptr) and address - @intFromPtr(memory.ptr) < used.load(.monotonic);
+}
+
+fn free(pointer: ?*anyopaque) callconv(.c) void {
+    if (!owns(pointer)) original.free(pointer);
+}
+
+fn alignedFree(pointer: ?*anyopaque) callconv(.c) void {
+    if (!owns(pointer)) original.aligned_free(pointer);
+}
+
+fn realloc(pointer: ?*anyopaque, size: usize) callconv(.c) ?*anyopaque {
+    if (!owns(pointer)) return original.realloc(pointer, size);
+    if (size == 0) return null;
+    const result = original.allocate(size) orelse return null;
+    const length = @min(size, region_size);
+    @memcpy(@as([*]u8, @ptrCast(result))[0..length], @as([*]const u8, @ptrCast(pointer))[0..length]);
+    return result;
+}
+
+fn alignedRealloc(pointer: ?*anyopaque, size: usize, alignment: usize) callconv(.c) ?*anyopaque {
+    if (!owns(pointer)) return original.aligned_realloc(pointer, size, alignment);
+    if (size == 0) return null;
+    const result = original.aligned_allocate(size, alignment) orelse return null;
+    const length = @min(size, region_size);
+    @memcpy(@as([*]u8, @ptrCast(result))[0..length], @as([*]const u8, @ptrCast(pointer))[0..length]);
+    return result;
+}
+
+pub export fn metadata_bytes() usize {
+    return used.load(.monotonic);
+}
+
+pub export fn metadata_reclaim() bool {
+    const memory = backing orelse return false;
+    const length = used.load(.monotonic);
+    if (length == 0) return true;
+    std.posix.msync(memory[0..length], std.posix.MSF.SYNC) catch return false;
+    std.posix.madvise(memory.ptr, length, std.posix.MADV.DONTNEED) catch return false;
+    return true;
+}
+
+const Fixture = struct {
+    var installed: ?Callbacks = null;
+    var fail_allocation = false;
+    const c = @cImport({
+        @cInclude("stdlib.h");
+    });
+    const callbacks = Callbacks{
+        .allocate = malloc,
+        .aligned_allocate = alignedMalloc,
+        .free = c.free,
+        .aligned_free = c.free,
+        .calloc = c.calloc,
+        .realloc = c.realloc,
+        .aligned_realloc = alignedResize,
+    };
+
+    fn malloc(size: usize) callconv(.c) ?*anyopaque {
+        return if (fail_allocation) null else c.malloc(size);
+    }
+
+    fn alignedMalloc(size: usize, alignment: usize) callconv(.c) ?*anyopaque {
+        if (fail_allocation) return null;
+        var result: ?*anyopaque = null;
+        return if (c.posix_memalign(&result, alignment, size) == 0) result else null;
+    }
+
+    fn alignedResize(pointer: ?*anyopaque, size: usize, _: usize) callconv(.c) ?*anyopaque {
+        return c.realloc(pointer, size);
+    }
+
+    fn register(callbacks_: *const Callbacks) callconv(.c) void {
+        installed = callbacks_.*;
+    }
+
+    fn reset() void {
+        if (backing) |memory| std.posix.munmap(memory);
+        backing = null;
+        used.store(0, .monotonic);
+        installed = null;
+        fail_allocation = false;
+    }
+
+    fn file(dir: std.fs.Dir, size: usize) !std.fs.File {
+        const result = try dir.createFile("metadata", .{ .read = true, .exclusive = true });
+        errdefer result.close();
+        try dir.deleteFile("metadata");
+        try result.setEndPos(size);
+        return result;
+    }
+};
+
+test "rejects unsuitable backing without changing VM callbacks" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    defer Fixture.reset();
+    const file = try tmp.dir.createFile("linked", .{ .read = true });
+    defer file.close();
+    try file.setEndPos(65536);
+    try std.testing.expect(!metadata_install(file.handle, &Fixture.callbacks, Fixture.register, 123, 65504, 65536));
+    try tmp.dir.deleteFile("linked");
+    try std.testing.expect(!metadata_install(file.handle, &Fixture.callbacks, Fixture.register, 123, 65504, 131072));
+    try std.testing.expect(!metadata_install(file.handle, &Fixture.callbacks, Fixture.register, 123, 65504, 65535));
+    try std.testing.expect(Fixture.installed == null);
+    try std.testing.expect(metadata_install(file.handle, &Fixture.callbacks, Fixture.register, 123, 65504, 65536));
+    try std.testing.expect(!metadata_install(file.handle, &Fixture.callbacks, Fixture.register, 123, 65504, 65536));
+}
+
+test "metadata survives reclamation and realloc failure preserves the source" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    defer Fixture.reset();
+    const file = try Fixture.file(tmp.dir, 131072);
+    defer file.close();
+    try std.testing.expect(metadata_install(file.handle, &Fixture.callbacks, Fixture.register, 123, 65504, 131072));
+    const pointer = reserve(65504, 123).?;
+    const bytes = @as([*]u8, @ptrCast(pointer))[0..65504];
+    for (bytes, 0..) |*byte, i| byte.* = @truncate(i);
+    try std.testing.expect(metadata_reclaim());
+    for (bytes, 0..) |byte, i| try std.testing.expectEqual(@as(u8, @truncate(i)), byte);
+    Fixture.fail_allocation = true;
+    try std.testing.expect(Fixture.installed.?.realloc(pointer, 131072) == null);
+    try std.testing.expect(Fixture.installed.?.aligned_realloc(pointer, 131072, 256) == null);
+    Fixture.fail_allocation = false;
+    const copy = Fixture.installed.?.realloc(pointer, 131072).?;
+    defer Fixture.installed.?.free(copy);
+    try std.testing.expectEqualSlices(u8, bytes, @as([*]u8, @ptrCast(copy))[0..bytes.len]);
+    const aligned = Fixture.installed.?.aligned_realloc(pointer, 1024, 256).?;
+    defer Fixture.installed.?.aligned_free(aligned);
+    try std.testing.expectEqual(@as(usize, 0), @intFromPtr(aligned) % 256);
+    try std.testing.expectEqualSlices(u8, bytes[0..1024], @as([*]u8, @ptrCast(aligned))[0..1024]);
+    try std.testing.expect(Fixture.installed.?.realloc(pointer, 0) == null);
+    Fixture.installed.?.free(pointer);
+    Fixture.installed.?.aligned_free(pointer);
+    Fixture.installed.?.free(null);
+}
+
+test "only matching pool allocations consume backing and exhaustion falls back" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    defer Fixture.reset();
+    const file = try Fixture.file(tmp.dir, 65536);
+    defer file.close();
+    try std.testing.expect(metadata_install(file.handle, &Fixture.callbacks, Fixture.register, 123, 65504, 65536));
+    const other_caller = reserve(65504, 456).?;
+    const other_size = reserve(256, 123).?;
+    defer Fixture.installed.?.free(other_caller);
+    defer Fixture.installed.?.free(other_size);
+    try std.testing.expectEqual(@as(usize, 0), metadata_bytes());
+    try std.testing.expect(owns(reserve(65504, 123)));
+    const overflow = reserve(65504, 123).?;
+    defer Fixture.installed.?.free(overflow);
+    try std.testing.expect(!owns(overflow));
+    try std.testing.expectEqual(@as(usize, 65536), metadata_bytes());
+}
+
+test "concurrent pool allocations reserve distinct regions" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    defer Fixture.reset();
+    const file = try Fixture.file(tmp.dir, 8 * 65536);
+    defer file.close();
+    try std.testing.expect(metadata_install(file.handle, &Fixture.callbacks, Fixture.register, 123, 65504, 8 * 65536));
+    const Worker = struct {
+        fn run(result: *?*anyopaque) void {
+            result.* = reserve(65504, 123);
+        }
+    };
+    var pointers: [8]?*anyopaque = @splat(null);
+    var threads: [8]std.Thread = undefined;
+    for (&threads, &pointers) |*thread, *pointer| thread.* = try std.Thread.spawn(.{}, Worker.run, .{pointer});
+    for (threads) |thread| thread.join();
+    for (pointers, 0..) |pointer, i| {
+        try std.testing.expect(owns(pointer));
+        for (pointers[0..i]) |previous| try std.testing.expect(previous != pointer);
+    }
+    try std.testing.expectEqual(@as(usize, 8 * 65536), metadata_bytes());
+}

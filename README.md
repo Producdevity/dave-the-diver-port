@@ -5,10 +5,10 @@ handhelds. Under development; the packaged port is not playable yet.
 
 The current code provides a file-backed AArch64 ELF loader, Android event loop,
 synchronization and signal adapters, an AAudio callback bridge to the firmware's
-SDL2 library, a Unity texture-upload buffer cap, and streaming APK extraction
-and asset preparation. Setup supports Android build 1.0.35, using Unity
-6000.0.78f1 and IL2CPP. Game binaries and assets are supplied by the user and are
-not included.
+SDL2 library, file-backed IL2CPP metadata pools, a Unity texture-upload buffer
+cap, and streaming APK extraction and asset preparation. Setup supports Android
+build 1.0.35, using Unity 6000.0.78f1 and IL2CPP. Game binaries and assets are
+supplied by the user and are not included.
 
 Build with Zig 0.14.1:
 
@@ -31,6 +31,7 @@ dispatch, thread wakeups and cleanup.
 `sync-test` checks mutex ownership, concurrent initialization, condition wakeups,
 monotonic deadlines and read-write locks.
 `signals-test` checks Android signal layouts, handlers, masks and thread wakeups.
+`metadata-test` checks file-backed pool allocation, reclamation, resizing and fallback.
 `audio-test` checks PCM callbacks, pause/resume and cleanup using SDL's dummy
 driver; it produces no sound. Physical audio output is not yet validated.
 

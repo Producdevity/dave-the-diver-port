@@ -28,10 +28,21 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(lz4_tests).step);
     const unity_tests = b.addTest(.{ .root_source_file = b.path("src/runtime/unity.zig"), .target = b.graph.host });
     test_step.dependOn(&b.addRunArtifact(unity_tests).step);
+    const metadata_tests = b.addTest(.{ .root_source_file = b.path("src/runtime/metadata.zig"), .target = b.graph.host });
+    metadata_tests.linkLibC();
+    test_step.dependOn(&b.addRunArtifact(metadata_tests).step);
     const fmt_step = b.step("fmt-check", "Check Zig formatting");
     fmt_step.dependOn(&b.addFmt(.{ .paths = &.{ "build.zig", "src", "tests/loader_test.zig", "tests/looper_test.zig", "tests/bundle_test.zig", "tests/audio_test.zig", "tests/sync_test.zig", "tests/signals_test.zig" }, .check = true }).step);
 
     const device_tests = b.step("device-tests", "Build native ARM64 runtime tests");
+    const native_metadata_tests = b.addTest(.{
+        .name = "metadata-test",
+        .root_source_file = b.path("src/runtime/metadata.zig"),
+        .target = target,
+        .optimize = .ReleaseSafe,
+    });
+    native_metadata_tests.linkLibC();
+    device_tests.dependOn(&b.addInstallArtifact(native_metadata_tests, .{}).step);
     const fixture = b.addSharedLibrary(.{ .name = "fixture", .target = target, .optimize = .ReleaseFast });
     fixture.addCSourceFile(.{ .file = b.path("tests/fixtures/library.c"), .flags = &.{ "-fno-stack-protector", "-fno-sanitize=undefined" } });
     fixture.bundle_compiler_rt = false;
