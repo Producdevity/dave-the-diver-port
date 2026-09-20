@@ -2,6 +2,7 @@ const std = @import("std");
 const locale = @import("locale");
 const c = @cImport({
     @cInclude("errno.h");
+    @cInclude("locale.h");
 });
 const equal = std.testing.expectEqual;
 fn function(comptime T: type, name: []const u8) T {
@@ -75,4 +76,73 @@ test "locale conventions and C collation use checked layouts" {
     try equal(3, transform(&transformed, "abc", transformed.len, handle));
     try std.testing.expectEqualStrings("abc", transformed[0..3]);
     try equal(null, locale.lookup("mbrtowc"));
+}
+
+test "Android defaults and locale aliases report one or four bytes" {
+    try equal(4, locale.bionic___ctype_get_mb_cur_max());
+    try std.testing.expectEqualStrings("C.UTF-8", std.mem.span(locale.bionic_setlocale(6, null).?));
+    inline for (.{ "C", "POSIX", "C.UTF-8", "en_US.UTF-8", "" }, .{ 1, 1, 4, 4, 4 }) |name, width| {
+        const handle = locale.bionic_newlocale(0, name, null) orelse return error.CreateLocaleFailed;
+        defer function(Free, "freelocale")(handle);
+        const previous = locale.bionic_uselocale(handle);
+        defer _ = locale.bionic_uselocale(previous);
+        try equal(width, locale.bionic___ctype_get_mb_cur_max());
+    }
+    try equal(null, locale.bionic_newlocale(0, null, null));
+    try equal(c.EINVAL, std.c._errno().*);
+    try equal(null, locale.bionic_newlocale(0, "not-a-locale", null));
+    try equal(c.ENOENT, std.c._errno().*);
+}
+
+test "category changes select the global Android mode without replacing explicit locales" {
+    const original = locale.bionic_setlocale(6, null).?;
+    defer _ = locale.bionic_setlocale(6, original);
+    const handle = locale.bionic_newlocale(1, "C.UTF-8", null) orelse return error.CreateLocaleFailed;
+    defer function(Free, "freelocale")(handle);
+    const previous = locale.bionic_uselocale(handle);
+    defer _ = locale.bionic_uselocale(previous);
+    try std.testing.expectEqualStrings("C", std.mem.span(locale.bionic_setlocale(1, "C").?));
+    try equal(4, locale.bionic___ctype_get_mb_cur_max());
+    _ = locale.bionic_uselocale(@ptrFromInt(std.math.maxInt(usize)));
+    try equal(1, locale.bionic___ctype_get_mb_cur_max());
+    try std.testing.expectEqualStrings("C", std.mem.span(locale.bionic_setlocale(0, null).?));
+    try equal(null, locale.bionic_setlocale(13, "C.UTF-8"));
+    try equal(c.EINVAL, std.c._errno().*);
+    try equal(null, locale.bionic_setlocale(0, "not-a-locale"));
+    try equal(c.ENOENT, std.c._errno().*);
+    try equal(1, locale.bionic___ctype_get_mb_cur_max());
+}
+
+test "new threads begin in global mode even when the parent selects C" {
+    const handle = try create();
+    defer function(Free, "freelocale")(handle);
+    const previous = locale.bionic_uselocale(handle);
+    defer _ = locale.bionic_uselocale(previous);
+    try equal(1, locale.bionic___ctype_get_mb_cur_max());
+    const Worker = struct {
+        fn run(width: *usize) void {
+            width.* = locale.bionic___ctype_get_mb_cur_max();
+        }
+    };
+    var width: usize = 0;
+    const worker = try std.Thread.spawn(.{}, Worker.run, .{&width});
+    worker.join();
+    try equal(4, width);
+    try equal(1, locale.bionic___ctype_get_mb_cur_max());
+}
+
+test "owned locale handles preserve base lifetime and leave firmware locale unchanged" {
+    const host_before = try std.testing.allocator.dupe(u8, std.mem.span(c.setlocale(c.LC_ALL, null)));
+    defer std.testing.allocator.free(host_before);
+    const base = locale.bionic_newlocale(0, "C", null) orelse return error.CreateLocaleFailed;
+    defer locale.bionic_freelocale(base);
+    const derived = locale.bionic_newlocale(2, "en_US.UTF-8", base) orelse return error.CreateLocaleFailed;
+    try std.testing.expect(base != derived);
+    const previous = locale.bionic_uselocale(derived);
+    try equal(4, locale.bionic___ctype_get_mb_cur_max());
+    _ = locale.bionic_uselocale(base);
+    locale.bionic_freelocale(derived);
+    try equal(1, locale.bionic___ctype_get_mb_cur_max());
+    _ = locale.bionic_uselocale(previous);
+    try std.testing.expectEqualStrings(host_before, std.mem.span(c.setlocale(c.LC_ALL, null)));
 }

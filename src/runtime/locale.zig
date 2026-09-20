@@ -9,6 +9,7 @@ const c = @cImport({
     @cInclude("wchar.h");
     @cInclude("wctype.h");
     @cInclude("time.h");
+    @cInclude("errno.h");
 });
 
 pub const Locale = ?*opaque {};
@@ -16,6 +17,62 @@ pub const Conventions = c.struct_lconv;
 // Avoid glibc header inline aliases; bind the public exported symbols.
 extern "c" fn btowc(c_int) u32;
 extern "c" fn wctob(u32) c_int;
+
+const global: Locale = @ptrFromInt(std.math.maxInt(usize));
+const Encoding = extern struct { width: usize };
+var global_utf8 = std.atomic.Value(bool).init(true);
+threadlocal var selected: Locale = null;
+
+fn mode(name: [*:0]const u8) ?bool {
+    const text = std.mem.span(name);
+    if (std.mem.eql(u8, text, "C") or std.mem.eql(u8, text, "POSIX")) return false;
+    if (text.len == 0 or std.mem.eql(u8, text, "C.UTF-8") or std.mem.eql(u8, text, "en_US.UTF-8")) return true;
+    std.c._errno().* = c.ENOENT;
+    return null;
+}
+
+pub export fn bionic_newlocale(mask: c_int, name: ?[*:0]const u8, _: Locale) Locale {
+    if (mask & ~@as(c_int, 0x1fbf) != 0 or name == null) {
+        std.c._errno().* = c.EINVAL;
+        return null;
+    }
+    const utf8 = mode(name.?) orelse return null;
+    // Android ignores base and uses the name's encoding even for a zero mask.
+    const handle = std.heap.c_allocator.create(Encoding) catch {
+        std.c._errno().* = c.ENOMEM;
+        return null;
+    };
+    handle.* = .{ .width = if (utf8) 4 else 1 };
+    return @ptrCast(handle);
+}
+
+pub export fn bionic_freelocale(handle: Locale) void {
+    if (handle) |value| std.heap.c_allocator.destroy(@as(*Encoding, @ptrCast(@alignCast(value))));
+}
+
+pub export fn bionic_setlocale(category: c_int, name: ?[*:0]const u8) ?[*:0]const u8 {
+    if (category < 0 or category > 12) {
+        std.c._errno().* = c.EINVAL;
+        return null;
+    }
+    const requested: ?bool = if (name) |text| mode(text) orelse return null else null;
+    if (requested) |utf8| {
+        global_utf8.store(utf8, .release);
+    }
+    return if (global_utf8.load(.acquire)) "C.UTF-8" else "C";
+}
+
+pub export fn bionic_uselocale(next: Locale) Locale {
+    const previous = selected orelse global;
+    if (next != null) selected = next;
+    return previous;
+}
+
+pub export fn bionic___ctype_get_mb_cur_max() usize {
+    const current = bionic_uselocale(null) orelse return 0;
+    if (current == global) return if (global_utf8.load(.acquire)) 4 else 1;
+    return @as(*const Encoding, @ptrCast(@alignCast(current))).width;
+}
 
 fn androidConventions() Conventions {
     var result = std.mem.zeroes(Conventions);
@@ -53,25 +110,51 @@ comptime {
     }
 }
 
-// Locale handles are created, used and freed by firmware libc. No mbstate_t
-// or private locale structure is passed across the guest boundary.
+// Like bionic's aliases, the _l entry points ignore their final locale argument.
+// AArch64 passes that argument in a spare register; firmware never sees a guest
+// handle as a native locale object. Its C locale is not changed by these APIs.
 pub fn lookup(name: []const u8) ?usize {
+    inline for (.{ "newlocale", "freelocale", "setlocale", "uselocale", "__ctype_get_mb_cur_max" }) |symbol| {
+        if (std.mem.eql(u8, name, symbol)) return @intFromPtr(&@field(@This(), "bionic_" ++ symbol));
+    }
     if (std.mem.eql(u8, name, "localeconv")) return @intFromPtr(&bionic_localeconv);
     inline for (.{ "btowc", "wctob" }) |symbol| {
         if (std.mem.eql(u8, name, symbol)) return @intFromPtr(&@field(@This(), symbol));
     }
     inline for (.{
-        "newlocale",  "uselocale",   "freelocale", "setlocale",
-        "strftime_l", "strcoll_l",   "strxfrm_l",  "wcscoll_l",
-        "wcsxfrm_l",  "iswlower_l",  "iswspace_l", "iswprint_l",
-        "iswcntrl_l", "iswupper_l",  "iswalpha_l", "iswdigit_l",
-        "iswpunct_l", "iswxdigit_l", "iswblank_l", "towupper_l",
-        "towlower_l", "strtoll_l",   "strtoull_l", "strtold_l",
-        "towlower",   "strtold",     "wcstoul",    "wcstoll",
-        "wcstoull",   "wcstof",      "wcstod",     "wcstold",
-        "wcstol",     "swprintf",
+        "strftime_l",
+        "strcoll_l",
+        "strxfrm_l",
+        "wcscoll_l",
+        "wcsxfrm_l",
+        "iswlower_l",
+        "iswspace_l",
+        "iswprint_l",
+        "iswcntrl_l",
+        "iswupper_l",
+        "iswalpha_l",
+        "iswdigit_l",
+        "iswpunct_l",
+        "iswxdigit_l",
+        "iswblank_l",
+        "towupper_l",
+        "towlower_l",
+        "strtoll_l",
+        "strtoull_l",
+        "strtold_l",
+        "towlower",
+        "strtold",
+        "wcstoul",
+        "wcstoll",
+        "wcstoull",
+        "wcstof",
+        "wcstod",
+        "wcstold",
+        "wcstol",
+        "swprintf",
     }) |symbol| {
-        if (std.mem.eql(u8, name, symbol)) return @intFromPtr(&@field(c, symbol));
+        const native = comptime if (std.mem.endsWith(u8, symbol, "_l")) symbol[0 .. symbol.len - 2] else symbol;
+        if (std.mem.eql(u8, name, symbol)) return @intFromPtr(&@field(c, native));
     }
     return null;
 }

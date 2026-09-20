@@ -25,10 +25,11 @@ functions through the firmware libraries, with Android errno and string adapters
 Filesystem imports use compile-time-checked Linux AArch64 metadata and directory
 layouts. FILE adapters translate Android standard-stream identities and buffer
 sizes to firmware stdio; ordinary streams stay opaque. Three variadic entry points
-use C because Zig 0.14 disables AArch64 `va_start`. Locale handles and C-locale
-numeric/classification operations use firmware libc; monetary conventions follow
-Android's ABI. Character and bulk UTF-8 conversion own Android's byte-aligned
-state; UTF-8 locale selection and jump-buffer interfaces still need integration.
+use C because Zig 0.14 disables AArch64 `va_start`. Locale handles, encoding
+selection and monetary conventions follow Android's ABI without firmware locale
+data. C-locale numeric/classification operations use firmware libc. Character and
+bulk UTF-8 conversion own Android's byte-aligned state. Unicode-wide classification
+and jump-buffer interfaces still need Android-compatible handling.
 Clock and calendar imports use checked AArch64 layouts and the firmware's time
 and timezone services.
 Semaphores use Android's counter layout and Linux futexes, including process
@@ -88,8 +89,8 @@ post-2038 calendar conversion without changing the system clock or timezone.
 and a shared-memory handoff between processes.
 `system-test` checks configuration-ID translation, environment updates, kernel
 structure bounds and thread identity.
-`locale-test` checks thread-local locale selection, C-locale parsing, collation
-and Android monetary conventions.
+`locale-test` checks locale aliases, thread/global selection, byte-width reporting,
+base-handle lifetime, C-locale parsing, collation and Android monetary conventions.
 `multibyte-test` checks split UTF-8 sequences, malformed input, state boundaries,
 legacy conversion errors and Android's four-byte encoding limit.
 It also checks bulk source-pointer updates, truncated input and output capacity.
