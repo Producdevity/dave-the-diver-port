@@ -100,6 +100,7 @@ pub fn build(b: *std.Build) void {
     });
     dlfcn_tests.root_module.addImport("dlfcn", b.createModule(.{ .root_source_file = b.path("src/runtime/dlfcn.zig") }));
     dlfcn_tests.linkLibC();
+    dlfcn_tests.linkSystemLibrary("dl");
     device_tests.dependOn(&b.addInstallArtifact(dlfcn_tests, .{}).step);
     const threads_tests = b.addTest(.{
         .name = "threads-test",

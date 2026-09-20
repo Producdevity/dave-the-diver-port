@@ -6,10 +6,17 @@ const c = @cImport({
 
 pub const Entry = struct {
     image: elf.Image,
-    path: []const u8,
+    path: [:0]const u8,
     scope: std.ArrayListUnmanaged(*Entry) = .{},
     state: enum { registered, loading, ready, failed } = .registered,
     references: usize = 0,
+};
+
+pub const AddressInfo = extern struct {
+    file: ?[*:0]const u8 = null,
+    base: ?*anyopaque = null,
+    symbol: ?[*:0]const u8 = null,
+    symbol_address: ?*anyopaque = null,
 };
 
 // Configuration and the external resolver must outlive the set. Images stay
@@ -47,7 +54,7 @@ pub const Set = struct {
         const name = image.soname orelse return error.MissingLibrarySoname;
         if (name.len == 0 or std.mem.indexOfScalar(u8, name, '/') != null) return error.InvalidLibrarySoname;
         if (self.find(name) != null or self.find(path) != null or self.isExternal(name)) return error.DuplicateLibrary;
-        const owned_path = try self.allocator.dupe(u8, path);
+        const owned_path = try self.allocator.dupeZ(u8, path);
         errdefer self.allocator.free(owned_path);
         const entry = try self.allocator.create(Entry);
         errdefer self.allocator.destroy(entry);
@@ -95,6 +102,40 @@ pub const Set = struct {
         if (entry.references == 0) return error.LibraryHandleClosed;
         if (try entry.image.findExport(name)) |address| return address;
         return self.lookupScope(entry, name);
+    }
+
+    pub fn addressInfo(self: *Set, address: usize) ?AddressInfo {
+        self.lock();
+        defer self.unlock();
+        for (self.entries.items) |entry| {
+            const image = &entry.image;
+            if (!image.linked) continue;
+            const base = @intFromPtr(image.mapping.ptr);
+            if (address < base) continue;
+            const offset = address - base;
+            var contained = false;
+            for (image.headers[0..image.header_count]) |segment| {
+                if (segment.p_type == std.elf.PT_LOAD and offset >= segment.p_vaddr and
+                    offset - segment.p_vaddr < segment.p_memsz)
+                {
+                    contained = true;
+                    break;
+                }
+            }
+            if (!contained) continue;
+            var result: AddressInfo = .{ .file = entry.path.ptr, .base = @ptrFromInt(base) };
+            for (image.symbols) |item| {
+                if (item.st_shndx == std.elf.SHN_UNDEF or item.st_shndx == std.elf.SHN_ABS or
+                    item.st_info & 0xf == std.elf.STT_TLS or offset < item.st_value or
+                    offset - item.st_value >= item.st_size) continue;
+                const name = image.symbolName(item) catch continue;
+                result.symbol = name.ptr;
+                result.symbol_address = @ptrFromInt(base + item.st_value);
+                break;
+            }
+            return result;
+        }
+        return null;
     }
 
     pub fn deinit(self: *Set) !void {

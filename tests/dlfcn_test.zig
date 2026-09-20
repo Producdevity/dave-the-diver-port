@@ -48,6 +48,9 @@ pub fn main() !void {
     const set = try dl.libraries.Set.create(allocator, .{ .lookup = lookup }, &.{});
     try set.add(args[1]);
     try dl.bind(set);
+    var info: dl.AddressInfo = .{};
+    const image = &set.entries.items[0].image;
+    try std.testing.expectEqual(0, dl.bionic_dladdr(image.mapping.ptr, &info));
     try std.testing.expectError(error.DynamicLoaderAlreadyBound, dl.bind(set));
     try std.testing.expectEqual(null, dl.bionic_dlopen("libfixture.so", 4));
     try expectError("LibraryNotLoaded: libfixture.so");
@@ -60,9 +63,42 @@ pub fn main() !void {
     try std.testing.expectEqual(null, dl.bionic_dlerror());
     const run: *const fn () callconv(.c) c_int = @ptrCast(@alignCast(dl.bionic_dlsym(handle, "fixture_run") orelse return error.LookupFailed));
     try std.testing.expectEqual(12, run());
+    try std.testing.expectEqual(1, dl.bionic_dladdr(run, &info));
+    try std.testing.expectEqualStrings(args[1], std.mem.span(info.file.?));
+    try std.testing.expectEqual(@intFromPtr(image.mapping.ptr), @intFromPtr(info.base.?));
+    try std.testing.expectEqualStrings("fixture_run", std.mem.span(info.symbol.?));
+    try std.testing.expectEqual(@intFromPtr(run), @intFromPtr(info.symbol_address.?));
+    try std.testing.expectEqual(1, dl.bionic_dladdr(@ptrFromInt(@intFromPtr(run) + 1), &info));
+    try std.testing.expectEqualStrings("fixture_run", std.mem.span(info.symbol.?));
+    const data = dl.bionic_dlsym(handle, "fixture_value").?;
+    try std.testing.expectEqual(1, dl.bionic_dladdr(@ptrFromInt(@intFromPtr(data) + 3), &info));
+    try std.testing.expectEqualStrings("fixture_value", std.mem.span(info.symbol.?));
+    try std.testing.expectEqual(data, info.symbol_address.?);
+    try std.testing.expectEqual(1, dl.bionic_dladdr(image.mapping.ptr, &info));
+    try std.testing.expectEqual(null, info.symbol);
+    try std.testing.expectEqual(null, info.symbol_address);
+    var gap_checked = false;
+    for (image.headers[0..image.header_count]) |segment| {
+        if (segment.p_type != std.elf.PT_LOAD) continue;
+        const end = segment.p_vaddr + segment.p_memsz;
+        if (end >= image.mapping.len) continue;
+        var covered = false;
+        for (image.headers[0..image.header_count]) |other| {
+            if (other.p_type == std.elf.PT_LOAD and end >= other.p_vaddr and end - other.p_vaddr < other.p_memsz) covered = true;
+        }
+        if (!covered) {
+            try std.testing.expectEqual(0, dl.bionic_dladdr(@ptrFromInt(@intFromPtr(image.mapping.ptr) + end), &info));
+            gap_checked = true;
+        }
+    }
+    try std.testing.expect(gap_checked);
+    try std.testing.expectEqual(0, dl.bionic_dladdr(@ptrFromInt(1), &info));
+    try std.testing.expectEqual(1, dl.bionic_dladdr(&add, &info));
+    try std.testing.expect(info.file != null and info.base != null);
     const second = dl.bionic_dlopen("libfixture.so", 0x1006) orelse return error.NoLoadFailed;
     try std.testing.expectEqual(handle, second);
     try std.testing.expectEqual(null, dl.bionic_dlsym(handle, "missing_symbol"));
+    try std.testing.expectEqual(1, dl.bionic_dladdr(run, &info));
     try std.testing.expectEqual(0, dl.bionic_dlclose(second));
     try expectError("LibrarySymbolNotFound: missing_symbol");
     try std.testing.expectEqual(null, dl.bionic_dlsym(@ptrFromInt(7), "fixture_run"));
@@ -72,6 +108,8 @@ pub fn main() !void {
     try std.testing.expectEqual(-1, dl.bionic_dlclose(null));
     try expectError("InvalidLibraryHandle: dlclose");
     try std.testing.expectEqual(0, dl.bionic_dlclose(handle));
+    try std.testing.expectEqual(1, dl.bionic_dladdr(run, &info));
+    try std.testing.expectEqualStrings(args[1], std.mem.span(info.file.?));
     try std.testing.expectEqual(-1, dl.bionic_dlclose(handle));
     try expectError("LibraryHandleClosed: dlclose");
     try std.testing.expectEqual(0, finalized);
@@ -96,5 +134,5 @@ pub fn main() !void {
     try std.testing.expectEqual(21, finalized);
     try std.testing.expectEqual(null, dl.bionic_dlopen("libfixture.so", 1));
     try expectError("DynamicLoaderNotBound: libfixture.so");
-    std.debug.print("Passed: Android dynamic-loader ABI, flags, symbol calls, handles, bounded errors and thread-local error consumption\n", .{});
+    std.debug.print("Passed: Android dynamic-loader ABI, address/symbol lookup, flags, symbol calls, handles, bounded errors and thread-local error consumption\n", .{});
 }
