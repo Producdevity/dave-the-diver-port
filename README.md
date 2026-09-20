@@ -23,7 +23,10 @@ accesses still need integration validation.
 An explicit libc resolver provides compatible memory, string, numeric and formatting
 functions through the firmware libraries, with Android errno and string adapters.
 Filesystem imports use compile-time-checked Linux AArch64 metadata and directory
-layouts. FILE streams, locale and jump-buffer interfaces still need ABI adapters.
+layouts. FILE adapters translate Android standard-stream identities and buffer
+sizes to firmware stdio; ordinary streams stay opaque. Three variadic entry points
+use C because Zig 0.14 disables AArch64 `va_start`. Locale and jump-buffer
+interfaces still need ABI adapters.
 
 Build with Zig 0.14.1:
 
@@ -69,6 +72,8 @@ size, thread-local destructors, concurrent initialization, thread exit and detac
 error returns and shared-library destructor/fork-callback cleanup.
 `filesystem-test` checks large sparse-file offsets, timestamps, metadata, links,
 directory iteration, descriptor flags and private file mappings in temporary files.
+`stdio-test` checks legacy and modern standard streams, bounded caller buffers,
+formatted I/O, redirected stdout and stream error state.
 
 Packaging uses `tools/package-portmaster.sh` and the official PortMaster-New
 builder, selected with `PORTMASTER_NEW`. It requires a working game executable
