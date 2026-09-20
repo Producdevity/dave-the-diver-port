@@ -26,6 +26,8 @@ bits/pthread_types.h. Semaphore encoding and synchronization in
 src/runtime/semaphore.zig are adapted from AOSP bionic's semaphore.cpp.
 Locale selection and monetary conventions in src/runtime/locale.zig follow
 bionic's locale.cpp.
+Descriptor-set checks in src/runtime/socket.zig follow bionic's fortify.cpp
+and private/bionic_fortify.h.
 Multibyte conversion in src/runtime/multibyte.zig follows bionic's
 mbrtoc32.cpp, c32rtomb.cpp and bionic_mbstate.h.
 These portions are under the following license:

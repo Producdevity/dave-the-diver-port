@@ -38,7 +38,7 @@ pub fn build(b: *std.Build) void {
     jni_tests.root_module.addImport("jni", b.createModule(.{ .root_source_file = b.path("src/runtime/jni.zig") }));
     test_step.dependOn(&b.addRunArtifact(jni_tests).step);
     const fmt_step = b.step("fmt-check", "Check Zig formatting");
-    fmt_step.dependOn(&b.addFmt(.{ .paths = &.{ "build.zig", "src", "tests/loader_test.zig", "tests/libraries_test.zig", "tests/dlfcn_test.zig", "tests/threads_test.zig", "tests/libc_test.zig", "tests/filesystem_test.zig", "tests/stdio_test.zig", "tests/time_test.zig", "tests/semaphore_test.zig", "tests/system_test.zig", "tests/locale_test.zig", "tests/multibyte_test.zig", "tests/looper_test.zig", "tests/bundle_test.zig", "tests/audio_test.zig", "tests/sync_test.zig", "tests/signals_test.zig", "tests/jni_test.zig" }, .check = true }).step);
+    fmt_step.dependOn(&b.addFmt(.{ .paths = &.{ "build.zig", "src", "tests/loader_test.zig", "tests/libraries_test.zig", "tests/dlfcn_test.zig", "tests/threads_test.zig", "tests/libc_test.zig", "tests/filesystem_test.zig", "tests/stdio_test.zig", "tests/time_test.zig", "tests/semaphore_test.zig", "tests/system_test.zig", "tests/socket_test.zig", "tests/locale_test.zig", "tests/multibyte_test.zig", "tests/looper_test.zig", "tests/bundle_test.zig", "tests/audio_test.zig", "tests/sync_test.zig", "tests/signals_test.zig", "tests/jni_test.zig" }, .check = true }).step);
 
     const device_tests = b.step("device-tests", "Build native ARM64 runtime tests");
     const native_jni_tests = b.addTest(.{
@@ -147,6 +147,15 @@ pub fn build(b: *std.Build) void {
     locale_tests.root_module.addImport("locale", b.createModule(.{ .root_source_file = b.path("src/runtime/locale.zig") }));
     locale_tests.linkLibC();
     device_tests.dependOn(&b.addInstallArtifact(locale_tests, .{}).step);
+    const socket_tests = b.addTest(.{
+        .name = "socket-test",
+        .root_source_file = b.path("tests/socket_test.zig"),
+        .target = target,
+        .optimize = .ReleaseSafe,
+    });
+    socket_tests.root_module.addImport("socket", b.createModule(.{ .root_source_file = b.path("src/runtime/socket.zig") }));
+    socket_tests.linkLibC();
+    device_tests.dependOn(&b.addInstallArtifact(socket_tests, .{}).step);
     const system_tests = b.addTest(.{
         .name = "system-test",
         .root_source_file = b.path("tests/system_test.zig"),

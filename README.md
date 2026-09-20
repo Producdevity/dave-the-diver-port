@@ -36,6 +36,8 @@ Semaphores use Android's counter layout and Linux futexes, including process
 sharing, absolute deadlines and signal interruption.
 System queries use firmware values. `sysconf` translates the page-size aliases
 and online-CPU query used by the original binaries; other IDs return `EINVAL`.
+Socket operations use checked Linux AArch64 layouts, with Android's 32-bit
+`poll` count and fortified descriptor-set bounds. DNS adapters remain unfinished.
 
 Build with Zig 0.14.1:
 
@@ -89,6 +91,8 @@ post-2038 calendar conversion without changing the system clock or timezone.
 and a shared-memory handoff between processes.
 `system-test` checks configuration-ID translation, environment updates, kernel
 structure bounds and thread identity.
+`socket-test` checks data transfer, readiness, EOF, errno and fatal descriptor-set
+bounds checks using local sockets and child processes.
 `locale-test` checks locale aliases, thread/global selection, byte-width reporting,
 base-handle lifetime, C-locale parsing, collation and Android monetary conventions.
 `multibyte-test` checks split UTF-8 sequences, malformed input, state boundaries,
