@@ -22,7 +22,8 @@ stack queries, thread-local keys and one-time initialization. Raw Android TLS
 accesses still need integration validation.
 An explicit libc resolver provides compatible memory, string, numeric and formatting
 functions through the firmware libraries, with Android errno and string adapters.
-File, directory, locale and jump-buffer interfaces still need ABI adapters.
+Filesystem imports use compile-time-checked Linux AArch64 metadata and directory
+layouts. FILE streams, locale and jump-buffer interfaces still need ABI adapters.
 
 Build with Zig 0.14.1:
 
@@ -66,6 +67,8 @@ matches the set's existing lifetime policy. GLOBAL and special handles fail expl
 size, thread-local destructors, concurrent initialization, thread exit and detach.
 `libc-test` checks memory operations, numeric and variadic calling conventions,
 error returns and shared-library destructor/fork-callback cleanup.
+`filesystem-test` checks large sparse-file offsets, timestamps, metadata, links,
+directory iteration, descriptor flags and private file mappings in temporary files.
 
 Packaging uses `tools/package-portmaster.sh` and the official PortMaster-New
 builder, selected with `PORTMASTER_NEW`. It requires a working game executable

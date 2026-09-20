@@ -38,7 +38,7 @@ pub fn build(b: *std.Build) void {
     jni_tests.root_module.addImport("jni", b.createModule(.{ .root_source_file = b.path("src/runtime/jni.zig") }));
     test_step.dependOn(&b.addRunArtifact(jni_tests).step);
     const fmt_step = b.step("fmt-check", "Check Zig formatting");
-    fmt_step.dependOn(&b.addFmt(.{ .paths = &.{ "build.zig", "src", "tests/loader_test.zig", "tests/libraries_test.zig", "tests/dlfcn_test.zig", "tests/threads_test.zig", "tests/libc_test.zig", "tests/looper_test.zig", "tests/bundle_test.zig", "tests/audio_test.zig", "tests/sync_test.zig", "tests/signals_test.zig", "tests/jni_test.zig" }, .check = true }).step);
+    fmt_step.dependOn(&b.addFmt(.{ .paths = &.{ "build.zig", "src", "tests/loader_test.zig", "tests/libraries_test.zig", "tests/dlfcn_test.zig", "tests/threads_test.zig", "tests/libc_test.zig", "tests/filesystem_test.zig", "tests/looper_test.zig", "tests/bundle_test.zig", "tests/audio_test.zig", "tests/sync_test.zig", "tests/signals_test.zig", "tests/jni_test.zig" }, .check = true }).step);
 
     const device_tests = b.step("device-tests", "Build native ARM64 runtime tests");
     const native_jni_tests = b.addTest(.{
@@ -120,6 +120,15 @@ pub fn build(b: *std.Build) void {
     libc_tests.linkLibC();
     libc_tests.linkSystemLibrary("m");
     device_tests.dependOn(&b.addInstallArtifact(libc_tests, .{}).step);
+    const filesystem_tests = b.addTest(.{
+        .name = "filesystem-test",
+        .root_source_file = b.path("tests/filesystem_test.zig"),
+        .target = target,
+        .optimize = .ReleaseSafe,
+    });
+    filesystem_tests.root_module.addImport("filesystem", b.createModule(.{ .root_source_file = b.path("src/runtime/filesystem.zig") }));
+    filesystem_tests.linkLibC();
+    device_tests.dependOn(&b.addInstallArtifact(filesystem_tests, .{}).step);
     const looper_tests = b.addTest(.{
         .name = "looper-test",
         .root_source_file = b.path("tests/looper_test.zig"),
