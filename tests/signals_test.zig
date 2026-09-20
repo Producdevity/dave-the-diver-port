@@ -9,6 +9,12 @@ const c = @cImport({
 const equal = std.testing.expectEqual;
 const expect = std.testing.expect;
 var received = std.atomic.Value(c_int).init(0);
+var handler_stack_address = std.atomic.Value(usize).init(0);
+
+fn alternateHandler(_: c_int) callconv(.c) void {
+    var local: u8 = 0;
+    handler_stack_address.store(@intFromPtr(&local), .monotonic);
+}
 
 fn handler(signal: c_int) callconv(.c) void {
     received.store(signal, .monotonic);
@@ -143,4 +149,48 @@ test "signal and sigprocmask report errors without overwriting output" {
     try equal(@as(signals.Set, 0x12345678), old);
     try equal(@as(c_int, c.EINVAL), signals.bionic_pthread_sigmask(-1, &set, &old));
     try equal(@as(signals.Set, 0x12345678), old);
+}
+
+test "alternate signal stack is queried and used by SA_ONSTACK handlers" {
+    const memory = try std.heap.page_allocator.alloc(u8, 64 * 1024);
+    defer std.heap.page_allocator.free(memory);
+    const stack = signals.Stack{ .ss_sp = memory.ptr, .ss_flags = 0, .ss_size = memory.len };
+    var previous_stack: signals.Stack = undefined;
+    try equal(@as(c_int, 0), signals.bionic_sigaltstack(&stack, &previous_stack));
+    defer _ = signals.bionic_sigaltstack(&previous_stack, null);
+    var guarded: extern struct { before: u64 = 0x12345678, stack: signals.Stack = undefined, after: u64 = 0x87654321 } = .{};
+    try equal(@as(c_int, 0), signals.bionic_sigaltstack(null, &guarded.stack));
+    try equal(stack.ss_sp, guarded.stack.ss_sp);
+    try equal(stack.ss_size, guarded.stack.ss_size);
+    try equal(@as(c_int, 0), guarded.stack.ss_flags);
+    try equal(@as(u64, 0x12345678), guarded.before);
+    try equal(@as(u64, 0x87654321), guarded.after);
+    const action = signals.Action{ .handler = @intFromPtr(&alternateHandler), .flags = c.SA_ONSTACK };
+    var previous_action: signals.Action = undefined;
+    try equal(@as(c_int, 0), signals.bionic_sigaction(c.SIGUSR1, &action, &previous_action));
+    defer _ = signals.bionic_sigaction(c.SIGUSR1, &previous_action, null);
+    handler_stack_address.store(0, .monotonic);
+    try equal(@as(c_int, 0), c.raise(c.SIGUSR1));
+    const address = handler_stack_address.load(.monotonic);
+    try expect(address >= @intFromPtr(memory.ptr) and address < @intFromPtr(memory.ptr) + memory.len);
+}
+
+test "alternate stack rejects invalid flags and undersized storage" {
+    var current: signals.Stack = undefined;
+    try equal(@as(c_int, 0), signals.bionic_sigaltstack(null, &current));
+    var byte: u8 = 0;
+    var invalid = signals.Stack{ .ss_sp = &byte, .ss_flags = 8, .ss_size = 1 };
+    var old = signals.Stack{ .ss_sp = &byte, .ss_flags = 123, .ss_size = 456 };
+    try equal(@as(c_int, -1), signals.bionic_sigaltstack(&invalid, &old));
+    try equal(@as(c_int, c.EINVAL), std.c._errno().*);
+    try equal(@as(c_int, 123), old.ss_flags);
+    try equal(@as(usize, 456), old.ss_size);
+    invalid.ss_flags = 0;
+    try equal(@as(c_int, -1), signals.bionic_sigaltstack(&invalid, null));
+    try equal(@as(c_int, c.ENOMEM), std.c._errno().*);
+    var after: signals.Stack = undefined;
+    try equal(@as(c_int, 0), signals.bionic_sigaltstack(null, &after));
+    try equal(current.ss_sp, after.ss_sp);
+    try equal(current.ss_flags, after.ss_flags);
+    try equal(current.ss_size, after.ss_size);
 }

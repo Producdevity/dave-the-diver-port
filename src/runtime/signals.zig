@@ -7,7 +7,14 @@ const c = @cImport({
 });
 
 pub const Set = u64;
+pub const Stack = c.stack_t;
 const host_signal = @extern(*const fn (c_int, usize) callconv(.c) usize, .{ .name = "signal" });
+
+comptime {
+    // Android and glibc share the Linux AArch64 alternate-stack layout.
+    std.debug.assert(@sizeOf(Stack) == 24 and @alignOf(Stack) == 8);
+    std.debug.assert(@offsetOf(Stack, "ss_sp") == 0 and @offsetOf(Stack, "ss_flags") == 8 and @offsetOf(Stack, "ss_size") == 16);
+}
 
 // Bionic LP64 puts flags before the handler and uses an eight-byte signal set.
 pub const Action = extern struct {
@@ -79,6 +86,10 @@ pub export fn bionic_sigaction(signal: c_int, action: ?*const Action, old: ?*Act
 
 pub export fn bionic_signal(signal: c_int, handler: usize) usize {
     return host_signal(signal, handler);
+}
+
+pub export fn bionic_sigaltstack(stack: ?*const Stack, old: ?*Stack) c_int {
+    return c.sigaltstack(stack, old);
 }
 
 pub export fn bionic_sigprocmask(how: c_int, set: ?*const Set, old: ?*Set) c_int {
