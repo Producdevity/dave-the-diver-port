@@ -17,7 +17,13 @@ pub export fn bionic___android_log_write(priority: c_int, tag: ?[*:0]const u8, m
     defer std.c._errno().* = saved_errno;
     // Match liblog's non-Android default: INFO and higher go to stderr.
     if (priority < 4) return -c.EPERM;
+    write(priority, tag, message);
+    return 1;
+}
+
+fn write(priority: c_int, tag: ?[*:0]const u8, message: [*:0]const u8) void {
     const level: [*:0]const u8 = switch (priority) {
+        3 => "D",
         4 => "I",
         5 => "W",
         6 => "E",
@@ -29,8 +35,58 @@ pub export fn bionic___android_log_write(priority: c_int, tag: ?[*:0]const u8, m
     defer c.funlockfile(c.stderr);
     _ = c.fprintf(c.stderr, "[%s] %s: %s\n", level, tag orelse "dave", message);
     _ = c.fflush(c.stderr);
-    return 1;
 }
+
+var syslog_mutex: std.Thread.Mutex = .{};
+var syslog_tag: ?[*:0]const u8 = null;
+var syslog_options: c_int = 0;
+var syslog_mask: c_int = 0xff;
+
+pub export fn bionic_openlog(tag: ?[*:0]const u8, options: c_int, _: c_int) void {
+    syslog_mutex.lock();
+    defer syslog_mutex.unlock();
+    syslog_tag = tag;
+    syslog_options = options;
+}
+
+pub export fn bionic_closelog() void {
+    bionic_openlog(null, 0, 0);
+}
+
+pub export fn bionic_setlogmask(mask: c_int) c_int {
+    syslog_mutex.lock();
+    defer syslog_mutex.unlock();
+    const old = syslog_mask;
+    if (mask != 0) syslog_mask = mask;
+    return old;
+}
+
+pub export fn bionic_vsyslog(priority: c_int, format: [*:0]const u8, args: c.va_list) void {
+    const saved_errno = std.c._errno().*;
+    defer std.c._errno().* = saved_errno;
+    syslog_mutex.lock();
+    defer syslog_mutex.unlock();
+    const severity: u3 = @truncate(@as(c_uint, @bitCast(priority)));
+    if ((syslog_mask & (@as(c_int, 1) << severity)) == 0) return;
+    const android_priority: c_int = switch (severity) {
+        0...3 => 6,
+        4 => 5,
+        5...6 => 4,
+        7 => 3,
+    };
+    var buffer: [1024]u8 = @splat(0);
+    const count = c.vsnprintf(&buffer, buffer.len, format, args);
+    if (count < 0) return;
+    write(android_priority, syslog_tag, @ptrCast(&buffer));
+    // Android emits a separate unprefixed stderr copy for LOG_PERROR.
+    if ((syslog_options & 0x20) != 0) {
+        const newline = count > 0 and count < buffer.len and buffer[@intCast(count - 1)] == '\n';
+        _ = c.fprintf(c.stderr, "%s: %s%s", syslog_tag orelse "dave", @as([*:0]const u8, @ptrCast(&buffer)), @as([*:0]const u8, if (newline) "" else "\n"));
+        _ = c.fflush(c.stderr);
+    }
+}
+
+pub extern fn bionic_syslog(priority: c_int, format: [*:0]const u8, ...) void;
 
 pub export fn bionic___android_log_vprint(priority: c_int, tag: ?[*:0]const u8, format: [*:0]const u8, args: c.va_list) c_int {
     const saved_errno = std.c._errno().*;
@@ -49,6 +105,9 @@ pub export fn bionic___assert2(file: [*:0]const u8, line: c_int, function: [*:0]
 }
 
 pub fn lookup(name: []const u8) ?usize {
+    inline for (.{ "openlog", "closelog", "setlogmask", "syslog", "vsyslog" }) |symbol| {
+        if (std.mem.eql(u8, name, symbol)) return @intFromPtr(&@field(@This(), "bionic_" ++ symbol));
+    }
     if (std.mem.eql(u8, name, "__android_log_write")) return @intFromPtr(&bionic___android_log_write);
     if (std.mem.eql(u8, name, "__android_log_print")) return @intFromPtr(&bionic___android_log_print);
     if (std.mem.eql(u8, name, "__android_log_vprint")) return @intFromPtr(&bionic___android_log_vprint);

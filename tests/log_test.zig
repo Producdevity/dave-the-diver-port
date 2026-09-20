@@ -72,3 +72,42 @@ test "Android assertion emits its details and terminates with SIGABRT" {
     var buffer: [512]u8 = undefined;
     try std.testing.expectEqualStrings("[F] libc: engine.cpp:42: startup: assertion \"handle != nullptr\" failed\n", capture.read(&buffer));
 }
+
+test "syslog masks priorities, resets options and preserves formatted diagnostics" {
+    const capture = try Capture.start();
+    defer capture.stop();
+    defer log.bionic_closelog();
+    defer _ = log.bionic_setlogmask(0xff);
+    try std.testing.expectEqual(0xff, log.bionic_setlogmask(1 << 3));
+    try std.testing.expectEqual(1 << 3, log.bionic_setlogmask(0));
+    log.bionic_openlog("IL2CPP", 0x20, 8);
+    std.c._errno().* = c.E2BIG;
+    log.bionic_syslog(6, "hidden");
+    log.bionic_syslog(8 | 3, "%s %lld %.2f", @as([*:0]const u8, "error"), @as(c_longlong, 0x123456789), @as(f64, 2.5));
+    try std.testing.expectEqual(c.E2BIG, std.c._errno().*);
+    log.bionic_closelog();
+    try std.testing.expectEqual(1 << 3, log.bionic_setlogmask(0xff));
+    log.bionic_syslog(7, "debug");
+    log.bionic_syslog(4, "warning");
+    log.bionic_syslog(5, "notice");
+    var buffer: [1024]u8 = undefined;
+    try std.testing.expectEqualStrings("[E] IL2CPP: error 4886718345 2.50\nIL2CPP: error 4886718345 2.50\n[D] dave: debug\n[W] dave: warning\n[I] dave: notice\n", capture.read(&buffer));
+}
+
+test "syslog bounds messages and avoids an extra PERROR newline" {
+    const capture = try Capture.start();
+    defer capture.stop();
+    log.bionic_openlog("test", 0x20, 0);
+    defer log.bionic_closelog();
+    log.bionic_syslog(6, "line\n");
+    const message: [1500:0]u8 = @splat('x');
+    log.bionic_syslog(6, "%s", @as([*:0]const u8, &message));
+    var buffer: [4096]u8 = undefined;
+    const output = capture.read(&buffer);
+    const prefix = "[I] test: line\n\ntest: line\n[I] test: ";
+    try std.testing.expect(std.mem.startsWith(u8, output, prefix));
+    try std.testing.expectEqual(prefix.len + 1023 + 1 + 6 + 1023 + 1, output.len);
+    try std.testing.expect(std.mem.allEqual(u8, output[prefix.len .. prefix.len + 1023], 'x'));
+    try std.testing.expectEqualStrings("\ntest: ", output[prefix.len + 1023 .. prefix.len + 1030]);
+    try std.testing.expect(std.mem.allEqual(u8, output[prefix.len + 1030 .. output.len - 1], 'x'));
+}
