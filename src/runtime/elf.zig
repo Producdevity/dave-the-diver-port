@@ -47,7 +47,7 @@ pub const Image = struct {
     pub fn open(path: []const u8) !Image {
         var file = try std.fs.cwd().openFile(path, .{});
         defer file.close();
-        const file_size = (try file.stat()).size;
+        const file_size: u64 = @intCast((try posix.fstat(file.handle)).size);
         var header: elf.Elf64_Ehdr = undefined;
         if (try file.preadAll(std.mem.asBytes(&header), 0) != @sizeOf(@TypeOf(header)))
             return error.TruncatedElf;

@@ -4,6 +4,7 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{ .default_target = .{
         .cpu_arch = .aarch64,
         .os_tag = .linux,
+        .os_version_min = .{ .semver = .{ .major = 4, .minor = 9, .patch = 0 } },
         .abi = .gnu,
         .glibc_version = .{ .major = 2, .minor = 17, .patch = 0 },
     } });
@@ -37,6 +38,14 @@ pub fn build(b: *std.Build) void {
     fmt_step.dependOn(&b.addFmt(.{ .paths = &.{ "build.zig", "src", "tests/loader_test.zig", "tests/looper_test.zig", "tests/bundle_test.zig", "tests/audio_test.zig", "tests/sync_test.zig", "tests/signals_test.zig" }, .check = true }).step);
 
     const device_tests = b.step("device-tests", "Build native ARM64 runtime tests");
+    const native_bundle_tests = b.addTest(.{
+        .name = "bundle-test",
+        .root_source_file = b.path("tests/bundle_test.zig"),
+        .target = target,
+        .optimize = .ReleaseSafe,
+    });
+    native_bundle_tests.root_module.addImport("bundle", b.createModule(.{ .root_source_file = b.path("src/assets/bundle.zig") }));
+    device_tests.dependOn(&b.addInstallArtifact(native_bundle_tests, .{}).step);
     const native_metadata_tests = b.addTest(.{
         .name = "metadata-test",
         .root_source_file = b.path("src/runtime/metadata.zig"),

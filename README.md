@@ -36,6 +36,8 @@ monotonic deadlines and read-write locks.
 `metadata-test` checks file-backed pool allocation, reclamation, resizing and fallback.
 `audio-test` checks PCM callbacks, pause/resume and cleanup using SDL's dummy
 driver; it produces no sound. Physical audio output is not yet validated.
+Callback tests are skipped when the firmware's SDL omits the dummy driver.
+Linux builds target kernel 4.9 or newer, including muOS H700 devices.
 
 Packaging uses `tools/package-portmaster.sh` and the official PortMaster-New
 builder, selected with `PORTMASTER_NEW`. It requires a working game executable

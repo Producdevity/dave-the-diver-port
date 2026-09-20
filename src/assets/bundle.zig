@@ -29,7 +29,7 @@ fn rewrite(allocator: std.mem.Allocator, source: std.fs.File, destination: std.f
     const info_size = try cursor.integer(u32);
     const flags = try cursor.integer(u32);
     const header_size = std.mem.alignForward(usize, cursor.position, 16);
-    if (header_size > cursor.bytes.len or size != (try source.stat()).size or
+    if (header_size > cursor.bytes.len or size != @as(u64, @intCast((try std.posix.fstat(source.handle)).size)) or
         packed_info_size > max_info or info_size > max_info or
         flags & ~@as(u32, 0x2ff) != 0 or flags & 0x40 == 0)
         return error.UnsupportedBundle;

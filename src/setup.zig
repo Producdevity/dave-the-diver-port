@@ -62,8 +62,8 @@ fn copyGameFiles(source: std.fs.Dir, destination: std.fs.Dir) !usize {
             const target = if (std.mem.eql(u8, path, "assets/bin/Data/datapack.unity3d")) pack_path else path;
             var input = try directory.openFile(entry.path, .{});
             defer input.close();
-            if ((try input.stat()).size > 512 * 1024 * 1024) return error.AssetTooLarge;
-            try destination.makePath(std.fs.path.dirname(target).?);
+            if (try fileSize(input) > 512 * 1024 * 1024) return error.AssetTooLarge;
+            try makeDirectories(destination, std.fs.path.dirname(target).?);
             var output = try destination.createFile(target, .{ .exclusive = true });
             defer output.close();
             while (true) {
@@ -77,8 +77,35 @@ fn copyGameFiles(source: std.fs.Dir, destination: std.fs.Dir) !usize {
     return count;
 }
 
+// Zig 0.14 File.stat/getEndPos require statx, absent from muOS's Linux 4.9.
+fn fileSize(file: std.fs.File) std.posix.FStatError!u64 {
+    return @intCast((try std.posix.fstat(file.handle)).size);
+}
+
+// Dir.makePath also uses statx when a parent already exists.
+fn makeDirectories(directory: std.fs.Dir, path: []const u8) !void {
+    var components = try std.fs.path.componentIterator(path);
+    while (components.next()) |component| {
+        directory.makeDir(component.path) catch |err| switch (err) {
+            error.PathAlreadyExists => {
+                var existing = try directory.openDir(component.path, .{ .no_follow = true });
+                existing.close();
+            },
+            else => return err,
+        };
+    }
+}
+
 fn extract(file: std.fs.File, destination: std.fs.Dir) !usize {
-    const stream = file.seekableStream();
+    const stream = std.io.SeekableStream(
+        std.fs.File,
+        std.fs.File.SeekError,
+        std.fs.File.GetSeekPosError,
+        std.fs.File.seekTo,
+        std.fs.File.seekBy,
+        std.fs.File.getPos,
+        fileSize,
+    ){ .context = file };
     var archive = try std.zip.Iterator(@TypeOf(stream)).init(stream);
     var name_buffer: [4096]u8 = undefined;
     var count: usize = 0;
@@ -93,7 +120,7 @@ fn extract(file: std.fs.File, destination: std.fs.Dir) !usize {
         defer if (pack) |*directory| directory.close();
         // Unity selects this archive by the asset-pack directory name.
         if (std.mem.eql(u8, name, "assets/bin/Data/datapack.unity3d")) {
-            try destination.makePath("UnityDataAssetPack");
+            try makeDirectories(destination, "UnityDataAssetPack");
             pack = try destination.openDir("UnityDataAssetPack", .{});
         }
         if (try entry.extract(stream, .{}, &name_buffer, pack orelse destination) != entry.crc32)
@@ -124,7 +151,7 @@ fn validate(directory: std.fs.Dir) !void {
     for (files) |path| {
         var file = directory.openFile(path, .{}) catch return error.MissingAssetPack;
         defer file.close();
-        if ((try file.stat()).size == 0) return error.EmptyGameFile;
+        if (try fileSize(file) == 0) return error.EmptyGameFile;
     }
     for ([_][]const u8{ "libmain.so", "libunity.so", "libil2cpp.so" }) |library| {
         var buffer: [128]u8 = undefined;

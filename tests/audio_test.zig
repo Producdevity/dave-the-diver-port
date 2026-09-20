@@ -4,6 +4,20 @@ const expect = std.testing.expect;
 const equal = std.testing.expectEqual;
 extern "c" fn setenv([*:0]const u8, [*:0]const u8, c_int) c_int;
 
+fn requireDummyDriver() !void {
+    var library = try std.DynLib.open("libSDL2-2.0.so.0");
+    defer library.close();
+    const count = library.lookup(*const fn () callconv(.c) c_int, "SDL_GetNumAudioDrivers") orelse return error.MissingSdlSymbol;
+    const name = library.lookup(*const fn (c_int) callconv(.c) ?[*:0]const u8, "SDL_GetAudioDriver") orelse return error.MissingSdlSymbol;
+    var index: c_int = 0;
+    while (index < count()) : (index += 1) {
+        if (name(index)) |driver| {
+            if (std.mem.eql(u8, std.mem.span(driver), "dummy")) return;
+        }
+    }
+    return error.SkipZigTest;
+}
+
 const Context = struct {
     count: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
     stop: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
@@ -59,6 +73,7 @@ test "invalid streams fail before opening a device" {
 }
 
 test "PCM streams advance and pause without callbacks after close" {
+    try requireDummyDriver();
     for ([_]i32{ 1, 2 }) |format| {
         var context = Context{ .format = format };
         const config = try builder(&context);
@@ -92,6 +107,7 @@ test "PCM streams advance and pause without callbacks after close" {
 }
 
 test "callback stop changes state and restart resumes delivery" {
+    try requireDummyDriver();
     var context = Context{};
     const config = try builder(&context);
     defer _ = audio.AAudioStreamBuilder_delete(config);
