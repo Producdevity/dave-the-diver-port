@@ -26,6 +26,8 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(bundle_tests).step);
     const lz4_tests = b.addTest(.{ .root_source_file = b.path("src/assets/lz4.zig"), .target = b.graph.host });
     test_step.dependOn(&b.addRunArtifact(lz4_tests).step);
+    const unity_tests = b.addTest(.{ .root_source_file = b.path("src/runtime/unity.zig"), .target = b.graph.host });
+    test_step.dependOn(&b.addRunArtifact(unity_tests).step);
     const fmt_step = b.step("fmt-check", "Check Zig formatting");
     fmt_step.dependOn(&b.addFmt(.{ .paths = &.{ "build.zig", "src", "tests/loader_test.zig", "tests/looper_test.zig", "tests/bundle_test.zig", "tests/audio_test.zig", "tests/sync_test.zig", "tests/signals_test.zig" }, .check = true }).step);
 
