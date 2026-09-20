@@ -29,6 +29,8 @@ use C because Zig 0.14 disables AArch64 `va_start`. Locale and jump-buffer
 interfaces still need ABI adapters.
 Clock and calendar imports use checked AArch64 layouts and the firmware's time
 and timezone services.
+Semaphores use Android's counter layout and Linux futexes, including process
+sharing, absolute deadlines and signal interruption.
 
 Build with Zig 0.14.1:
 
@@ -78,6 +80,8 @@ directory iteration, descriptor flags and private file mappings in temporary fil
 formatted I/O, redirected stdout and stream error state.
 `time-test` checks monotonic sleeps, clock errors, wall-clock consistency and
 post-2038 calendar conversion without changing the system clock or timezone.
+`semaphore-test` checks contention, count limits, timeout errors, signal handlers
+and a shared-memory handoff between processes.
 
 Packaging uses `tools/package-portmaster.sh` and the official PortMaster-New
 builder, selected with `PORTMASTER_NEW`. It requires a working game executable
