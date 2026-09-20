@@ -17,6 +17,9 @@ images through their declared dependencies and retains mappings until shutdown.
 The Android dynamic-loader bridge supports explicit guest handles and thread-local
 errors; global/default/next scopes remain unsupported. JNI method dispatch and
 Android services remain unfinished.
+Thread adapters translate Android attributes to firmware pthreads and provide
+stack queries, thread-local keys and one-time initialization. Raw Android TLS
+accesses still need integration validation.
 
 Build with Zig 0.14.1:
 
@@ -56,6 +59,8 @@ dependency loading, concurrent handles, constructor reentry and shutdown cleanup
 handle lookup, retained mappings and thread-local errors. Libraries use eager
 relocation for both LAZY and NOW; NOLOAD checks resident images, and NODELETE
 matches the set's existing lifetime policy. GLOBAL and special handles fail explicitly.
+`threads-test` checks Android attribute layout, native stack bounds, default stack
+size, thread-local destructors, concurrent initialization, thread exit and detach.
 
 Packaging uses `tools/package-portmaster.sh` and the official PortMaster-New
 builder, selected with `PORTMASTER_NEW`. It requires a working game executable
