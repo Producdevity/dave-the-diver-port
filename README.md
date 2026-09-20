@@ -29,7 +29,7 @@ use C because Zig 0.14 disables AArch64 `va_start`. Locale handles, encoding
 selection and monetary conventions follow Android's ABI without firmware locale
 data. C-locale numeric/classification operations use firmware libc. Character and
 bulk UTF-8 conversion own Android's byte-aligned state. Unicode-wide classification
-and jump-buffer interfaces still need Android-compatible handling.
+still needs Android-compatible handling.
 Clock and calendar imports use checked AArch64 layouts and the firmware's time
 and timezone services.
 Semaphores use Android's counter layout and Linux futexes, including process
@@ -49,6 +49,8 @@ formatted messages as liblog does. Assertions emit their details and abort.
 firmware lookup for native addresses. Paths remain valid until loader shutdown.
 `dl_iterate_phdr` exposes guest and native program headers for range and unwind
 lookups. Active iterations prevent guest mappings from being destroyed.
+Owned AArch64 jump buffers preserve registers and signal masks within Android's
+buffer size, with corruption and cross-thread checks.
 
 Build with Zig 0.14.1:
 
@@ -109,6 +111,8 @@ bounds checks using local sockets and child processes.
 hint validation and reverse-lookup buffer/error behavior without external DNS.
 `log-test` checks formatted output, truncation, filtering, errno preservation
 and assertion termination.
+`jump-test` uses C callers and an assembly fixture to check return values,
+callee-saved registers, signal masks, buffer bounds and invalid-jump termination.
 `locale-test` checks locale aliases, thread/global selection, byte-width reporting,
 base-handle lifetime, C-locale parsing, collation and Android monetary conventions.
 `multibyte-test` checks split UTF-8 sequences, malformed input, state boundaries,

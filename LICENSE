@@ -30,9 +30,12 @@ Descriptor-set checks in src/runtime/socket.zig follow bionic's fortify.cpp
 and private/bionic_fortify.h.
 Multibyte conversion in src/runtime/multibyte.zig follows bionic's
 mbrtoc32.cpp, c32rtomb.cpp and bionic_mbstate.h.
+Jump-buffer register layout and checksum in src/runtime/jump_aarch64.S
+follow bionic's arch-arm64/bionic/setjmp.S.
 These portions are under the following license:
 
 Copyright (C) 2008 The Android Open Source Project
+Copyright (C) 2013 The Android Open Source Project
 Copyright (C) 2014 The Android Open Source Project
 All rights reserved.
 
