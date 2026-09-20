@@ -15,6 +15,21 @@ fn function(comptime T: type, name: []const u8) T {
     return @ptrFromInt(system.lookup(name) orelse @panic("missing system import"));
 }
 
+test "Android properties describe the guest ABI without inventing firmware values" {
+    const get = function(*const fn ([*:0]const u8, [*]u8) callconv(.c) c_int, "__system_property_get");
+    for ([_][*:0]const u8{ "ro.product.cpu.abi", "ro.product.cpu.abilist", "ro.product.cpu.abilist64", "ro.product.cpu.abi2", "ro.arch", "ro.product.device", "ro.build.version.sdk", "unknown", "" }) |key| {
+        var buffer: [94]u8 = @splat(0xaa);
+        std.c._errno().* = c.E2BIG;
+        const length = get(key, buffer[1..].ptr);
+        try equal(c.E2BIG, std.c._errno().*);
+        const expected: []const u8 = if (std.mem.startsWith(u8, std.mem.span(key), "ro.product.cpu.abi") and !std.mem.eql(u8, std.mem.span(key), "ro.product.cpu.abi2")) "arm64-v8a" else "";
+        try equal(@as(c_int, @intCast(expected.len)), length);
+        try std.testing.expectEqualStrings(expected, std.mem.sliceTo(buffer[1..], 0));
+        try equal(0xaa, buffer[0]);
+        try std.testing.expect(std.mem.allEqual(u8, buffer[expected.len + 2 ..], 0xaa));
+    }
+}
+
 test "Android configuration IDs query actual host page size and processors" {
     try equal(c.sysconf(c._SC_PAGESIZE), system.bionic_sysconf(0x27));
     try equal(c.sysconf(c._SC_PAGESIZE), system.bionic_sysconf(0x28));

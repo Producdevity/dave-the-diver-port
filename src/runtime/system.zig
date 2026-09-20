@@ -18,6 +18,17 @@ const c = @cImport({
 });
 
 pub const Utsname = c.struct_utsname;
+
+pub export fn bionic___system_property_get(name: [*:0]const u8, output: [*]u8) c_int {
+    const key = std.mem.span(name);
+    // Advertise only the guest ABI we implement; other Android properties are absent.
+    const value = if (std.mem.eql(u8, key, "ro.product.cpu.abi") or
+        std.mem.eql(u8, key, "ro.product.cpu.abilist") or
+        std.mem.eql(u8, key, "ro.product.cpu.abilist64")) "arm64-v8a" else "";
+    @memcpy(output[0..value.len], value);
+    output[value.len] = 0;
+    return @intCast(value.len);
+}
 comptime {
     if (@import("builtin").cpu.arch != .aarch64 or @import("builtin").os.tag != .linux)
         @compileError("System query forwarding requires Linux AArch64");
@@ -61,6 +72,7 @@ pub export fn bionic_ioctl(fd: c_int, request: c_int, argument: usize) c_int {
 }
 
 pub fn lookup(name: []const u8) ?usize {
+    if (std.mem.eql(u8, name, "__system_property_get")) return @intFromPtr(&bionic___system_property_get);
     if (std.mem.eql(u8, name, "environ")) return @intFromPtr(&c.environ);
     if (std.mem.eql(u8, name, "sysconf")) return @intFromPtr(&bionic_sysconf);
     if (std.mem.eql(u8, name, "gettid")) return @intFromPtr(&bionic_gettid);
