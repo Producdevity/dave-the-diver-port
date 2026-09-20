@@ -12,8 +12,9 @@ supplied by the user and are not included.
 
 The JNI bootstrap handles native thread attachment, references, Java strings and
 native method registration. Original `libmain.so` registration and string handoff
-are verified on muOS and KNULLI; guest library loading, method dispatch and Android
-services are not implemented yet.
+are verified on muOS and KNULLI. The guest-library set loads explicitly registered
+images through their declared dependencies and retains mappings until shutdown.
+The Android dlopen bridge, JNI method dispatch and Android services remain unfinished.
 
 Build with Zig 0.14.1:
 
@@ -47,6 +48,8 @@ Linux builds target kernel 4.9 or newer, including muOS H700 devices.
 `jni-test` checks thread attachment, native registration, reference lifetime and
 UTF-16/modified UTF-8 strings, including allocation failure cleanup.
 `bundle-test` runs the asset bundle regressions on the device.
+`libraries-test /path/to/libfixture.so /path/to/libdependent.so` checks guest
+dependency loading, concurrent handles, constructor reentry and shutdown cleanup.
 
 Packaging uses `tools/package-portmaster.sh` and the official PortMaster-New
 builder, selected with `PORTMASTER_NEW`. It requires a working game executable

@@ -37,6 +37,8 @@ pub const Image = struct {
     headers: [32]elf.Elf64_Phdr,
     header_count: usize,
     strings: []const u8 = &.{},
+    dynamic: []align(1) const elf.Elf64_Dyn = &.{},
+    soname: ?[:0]const u8 = null,
     symbols: []align(1) const elf.Elf64_Sym = &.{},
     relocations: []align(1) const elf.Elf64_Rela = &.{},
     plt: []align(1) const elf.Elf64_Rela = &.{},
@@ -169,6 +171,12 @@ pub const Image = struct {
             }
         }
         self.strings = try self.bytes(strings, string_size);
+        self.dynamic = tags;
+        for (tags) |tag| {
+            if (tag.d_tag == elf.DT_NULL) break;
+            if (tag.d_tag == elf.DT_SONAME) self.soname = try self.stringAt(tag.d_val);
+            if (tag.d_tag == elf.DT_NEEDED) _ = try self.stringAt(tag.d_val);
+        }
         var count: usize = 0;
         if (hash != 0) {
             count = (try self.array(u32, hash, 8))[1];
@@ -195,14 +203,52 @@ pub const Image = struct {
     }
 
     pub fn symbolName(self: *const Image, symbol: elf.Elf64_Sym) ![:0]const u8 {
-        if (symbol.st_name >= self.strings.len) return error.InvalidElfString;
-        const tail = self.strings[symbol.st_name..];
+        return self.stringAt(symbol.st_name);
+    }
+
+    fn stringAt(self: *const Image, offset: usize) ![:0]const u8 {
+        if (offset >= self.strings.len) return error.InvalidElfString;
+        const tail = self.strings[offset..];
         const end = std.mem.indexOfScalar(u8, tail, 0) orelse return error.InvalidElfString;
         return tail[0..end :0];
     }
 
+    pub const Dependencies = struct {
+        image: *const Image,
+        index: usize = 0,
+
+        pub fn next(self: *Dependencies) !?[:0]const u8 {
+            while (self.index < self.image.dynamic.len) {
+                const tag = self.image.dynamic[self.index];
+                self.index += 1;
+                if (tag.d_tag == elf.DT_NULL) {
+                    self.index = self.image.dynamic.len;
+                    return null;
+                }
+                if (tag.d_tag == elf.DT_NEEDED) return try self.image.stringAt(tag.d_val);
+            }
+            return null;
+        }
+    };
+
+    pub fn dependencies(self: *const Image) Dependencies {
+        return .{ .image = self };
+    }
+
     pub fn findSymbol(self: *const Image, name: []const u8) !?usize {
         for (self.symbols) |symbol| {
+            if (symbol.st_shndx != elf.SHN_UNDEF and std.mem.eql(u8, try self.symbolName(symbol), name))
+                return try self.symbolAddress(symbol);
+        }
+        return null;
+    }
+
+    pub fn findExport(self: *const Image, name: []const u8) !?usize {
+        for (self.symbols) |symbol| {
+            const binding = symbol.st_info >> 4;
+            const visibility: elf.STV = @enumFromInt(symbol.st_other & 3);
+            if (binding != elf.STB_GLOBAL and binding != elf.STB_WEAK) continue;
+            if (visibility != .DEFAULT and visibility != .PROTECTED) continue;
             if (symbol.st_shndx != elf.SHN_UNDEF and std.mem.eql(u8, try self.symbolName(symbol), name))
                 return try self.symbolAddress(symbol);
         }
