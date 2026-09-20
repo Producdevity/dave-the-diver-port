@@ -45,6 +45,8 @@ Android logging writes INFO and higher to stderr, preserves errno and bounds
 formatted messages as liblog does. Assertions emit their details and abort.
 `dladdr` identifies linked guest segments and their dynamic symbols, with
 firmware lookup for native addresses. Paths remain valid until loader shutdown.
+`dl_iterate_phdr` exposes guest and native program headers for range and unwind
+lookups. Active iterations prevent guest mappings from being destroyed.
 
 Build with Zig 0.14.1:
 

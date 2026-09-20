@@ -32,6 +32,8 @@ pub const Set = struct {
     stopping: bool = false,
     finalizing: bool = false,
     load_depth: usize = 0,
+    iterations: usize = 0,
+    additions: u64 = 0,
 
     pub fn create(allocator: std.mem.Allocator, external: elf.Resolver, external_libraries: []const []const u8) !*Set {
         const self = try allocator.create(Set);
@@ -138,6 +140,27 @@ pub const Set = struct {
         return null;
     }
 
+    pub fn beginIteration(self: *Set) struct { count: usize, additions: u64 } {
+        self.lock();
+        defer self.unlock();
+        self.iterations += 1;
+        return .{ .count = self.entries.items.len, .additions = self.additions };
+    }
+
+    pub fn iterationEntry(self: *Set, index: usize) ?*Entry {
+        self.lock();
+        defer self.unlock();
+        const entry = self.entries.items[index];
+        return if (entry.image.linked) entry else null;
+    }
+
+    pub fn endIteration(self: *Set) void {
+        self.lock();
+        defer self.unlock();
+        std.debug.assert(self.iterations != 0);
+        self.iterations -= 1;
+    }
+
     pub fn deinit(self: *Set) !void {
         self.lock();
         const result = self.finish();
@@ -148,7 +171,7 @@ pub const Set = struct {
     }
 
     fn finish(self: *Set) !void {
-        if (self.load_depth != 0 or self.finalizing) return error.LibraryLifecycleActive;
+        if (self.load_depth != 0 or self.finalizing or self.iterations != 0) return error.LibraryLifecycleActive;
         for (self.entries.items) |entry| {
             if (entry.references != 0) return error.LibraryHandlesOpen;
         }
@@ -191,6 +214,7 @@ pub const Set = struct {
         }
         var context = Context{ .set = self, .entry = entry };
         try entry.image.link(.{ .context = &context, .lookup = lookup });
+        self.additions +%= 1;
         try entry.image.initialize();
         self.initialized.appendAssumeCapacity(entry);
         entry.state = .ready;

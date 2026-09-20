@@ -4,6 +4,54 @@ var finalized: u32 = 0;
 var arrived = std.atomic.Value(u32).init(0);
 var gate = std.Thread.ResetEvent{};
 
+fn stopIteration(_: *dl.PhdrInfo, size: usize, _: ?*anyopaque) callconv(.c) c_int {
+    std.debug.assert(size == @sizeOf(dl.PhdrInfo));
+    return 42;
+}
+
+const Iteration = struct {
+    set: *dl.libraries.Set,
+    target: usize,
+    guest_count: usize = 0,
+    native_count: usize = 0,
+
+    fn callback(info: *dl.PhdrInfo, size: usize, data: ?*anyopaque) callconv(.c) c_int {
+        const self: *@This() = @ptrCast(@alignCast(data.?));
+        std.debug.assert(size == 64 and info.headers != null);
+        std.debug.assert(info.additions > info.removals);
+        for (info.headers.?[0..info.count]) |header| {
+            if (header.p_type != std.elf.PT_LOAD) continue;
+            const start = info.address + header.p_vaddr;
+            if (self.target >= start and self.target - start < header.p_memsz) {
+                self.guest_count += 1;
+                std.debug.assert(std.mem.endsWith(u8, std.mem.span(info.name.?), "libfixture.so"));
+                std.debug.assert(info.tls_module == 0 and info.tls_data == null);
+                std.debug.assert(dl.bionic_dl_iterate_phdr(stopIteration, null) == 42);
+                var address: dl.AddressInfo = .{};
+                std.debug.assert(dl.bionic_dladdr(@ptrFromInt(self.target), &address) == 1);
+                std.testing.expectError(error.LibraryLifecycleActive, dl.shutdown(self.set)) catch @panic("iteration allowed loader teardown");
+                return 0;
+            }
+        }
+        self.native_count += 1;
+        return 0;
+    }
+};
+
+const HeldIteration = struct {
+    entered: std.Thread.ResetEvent = .{},
+    release: std.Thread.ResetEvent = .{},
+    fn callback(_: *dl.PhdrInfo, _: usize, data: ?*anyopaque) callconv(.c) c_int {
+        const self: *@This() = @ptrCast(@alignCast(data.?));
+        self.entered.set();
+        self.release.wait();
+        return 67;
+    }
+    fn run(self: *@This()) void {
+        std.debug.assert(dl.bionic_dl_iterate_phdr(callback, self) == 67);
+    }
+};
+
 fn add(a: c_int, b: c_int) callconv(.c) c_int {
     return a + b;
 }
@@ -42,6 +90,7 @@ pub fn main() !void {
     const args = try std.process.argsAlloc(allocator);
     defer std.process.argsFree(allocator, args);
     if (args.len != 2) return error.ExpectedFixture;
+    try std.testing.expectEqual(42, dl.bionic_dl_iterate_phdr(stopIteration, null));
     try std.testing.expectEqual(null, dl.bionic_dlerror());
     try std.testing.expectEqual(null, dl.bionic_dlopen("libfixture.so", 1));
     try expectError("DynamicLoaderNotBound: libfixture.so");
@@ -51,6 +100,9 @@ pub fn main() !void {
     var info: dl.AddressInfo = .{};
     const image = &set.entries.items[0].image;
     try std.testing.expectEqual(0, dl.bionic_dladdr(image.mapping.ptr, &info));
+    var unpublished: Iteration = .{ .set = set, .target = @intFromPtr(image.mapping.ptr) };
+    try std.testing.expectEqual(0, dl.bionic_dl_iterate_phdr(Iteration.callback, &unpublished));
+    try std.testing.expectEqual(0, unpublished.guest_count);
     try std.testing.expectError(error.DynamicLoaderAlreadyBound, dl.bind(set));
     try std.testing.expectEqual(null, dl.bionic_dlopen("libfixture.so", 4));
     try expectError("LibraryNotLoaded: libfixture.so");
@@ -65,6 +117,13 @@ pub fn main() !void {
     try std.testing.expectEqual(12, run());
     try std.testing.expectEqual(1, dl.bionic_dladdr(run, &info));
     try std.testing.expectEqualStrings(args[1], std.mem.span(info.file.?));
+    var iteration: Iteration = .{ .set = set, .target = @intFromPtr(run) };
+    try std.testing.expectEqual(0, dl.bionic_dl_iterate_phdr(Iteration.callback, &iteration));
+    try std.testing.expectEqual(1, iteration.guest_count);
+    try std.testing.expect(iteration.native_count > 0);
+    try std.testing.expectEqual(0, set.iterations);
+    try std.testing.expectEqual(42, dl.bionic_dl_iterate_phdr(stopIteration, null));
+    try std.testing.expectEqual(0, set.iterations);
     try std.testing.expectEqual(@intFromPtr(image.mapping.ptr), @intFromPtr(info.base.?));
     try std.testing.expectEqualStrings("fixture_run", std.mem.span(info.symbol.?));
     try std.testing.expectEqual(@intFromPtr(run), @intFromPtr(info.symbol_address.?));
@@ -127,6 +186,17 @@ pub fn main() !void {
     const long_name: [700:0]u8 = @splat('x');
     try std.testing.expectEqual(null, dl.bionic_dlopen(&long_name, 1));
     try expectError("UnknownLibrary");
+    var held: HeldIteration = .{};
+    const iterator_thread = try std.Thread.spawn(.{}, HeldIteration.run, .{&held});
+    {
+        defer {
+            held.release.set();
+            iterator_thread.join();
+        }
+        try held.entered.timedWait(2 * std.time.ns_per_s);
+        try std.testing.expectError(error.LibraryLifecycleActive, dl.shutdown(set));
+    }
+    try std.testing.expectEqual(0, set.iterations);
     try dl.unbind(set);
     try std.testing.expectError(error.DynamicLoaderBindingMismatch, dl.unbind(set));
     try dl.bind(set);
