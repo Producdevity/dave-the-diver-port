@@ -10,6 +10,10 @@ const c = @cImport({
     @cInclude("sys/utsname.h");
     @cInclude("sys/auxv.h");
     @cInclude("sys/syscall.h");
+    @cInclude("sys/ioctl.h");
+    @cInclude("sys/prctl.h");
+    @cInclude("sys/uio.h");
+    @cInclude("net/if.h");
     @cInclude("errno.h");
 });
 
@@ -23,6 +27,14 @@ comptime {
     }
     std.debug.assert(@sizeOf(c.pid_t) == 4 and @sizeOf(c.uid_t) == 4 and @sizeOf(c.gid_t) == 4);
     std.debug.assert(c.PRIO_PROCESS == 0 and c.PRIO_PGRP == 1 and c.PRIO_USER == 2);
+    std.debug.assert(c.SYS_futex == 98 and c.SYS_sched_setaffinity == 122 and c.SYS_sched_getaffinity == 123);
+    std.debug.assert(c.SYS_gettid == 178 and c.SYS_process_vm_readv == 270);
+    std.debug.assert(c.PR_SET_NAME == 15 and c.PR_GET_NAME == 16);
+    std.debug.assert(c.FIONREAD == 0x541b and c.FIONBIO == 0x5421);
+    std.debug.assert(c.SIOCGIFCONF == 0x8912 and c.SIOCGIFFLAGS == 0x8913 and c.SIOCGIFADDR == 0x8915);
+    std.debug.assert(@sizeOf(c.struct_iovec) == 16 and @alignOf(c.struct_iovec) == 8);
+    std.debug.assert(@sizeOf(c.struct_ifreq) == 40 and @offsetOf(c.struct_ifreq, "ifr_ifru") == 16);
+    std.debug.assert(@sizeOf(c.struct_ifconf) == 16 and @offsetOf(c.struct_ifconf, "ifc_ifcu") == 8);
 }
 
 pub export fn bionic_sysconf(name: c_int) c_long {
@@ -43,11 +55,17 @@ pub export fn bionic_gettid() c_int {
     return @intCast(c.syscall(c.SYS_gettid));
 }
 
+pub export fn bionic_ioctl(fd: c_int, request: c_int, argument: usize) c_int {
+    // Android's request is 32-bit; ioctl forwards the guest's kernel-layout buffer.
+    return c.ioctl(fd, @as(c_ulong, @as(c_uint, @bitCast(request))), argument);
+}
+
 pub fn lookup(name: []const u8) ?usize {
     if (std.mem.eql(u8, name, "environ")) return @intFromPtr(&c.environ);
     if (std.mem.eql(u8, name, "sysconf")) return @intFromPtr(&bionic_sysconf);
     if (std.mem.eql(u8, name, "gettid")) return @intFromPtr(&bionic_gettid);
-    inline for (.{ "getpid", "getuid", "geteuid", "getegid", "getenv", "setenv", "unsetenv", "sched_yield", "getpriority", "setpriority", "getauxval", "uname", "gethostname", "isatty" }) |symbol| {
+    if (std.mem.eql(u8, name, "ioctl")) return @intFromPtr(&bionic_ioctl);
+    inline for (.{ "getpid", "getuid", "geteuid", "getegid", "getenv", "setenv", "unsetenv", "sched_yield", "getpriority", "setpriority", "getauxval", "uname", "gethostname", "isatty", "syscall", "prctl" }) |symbol| {
         if (std.mem.eql(u8, name, symbol)) return @intFromPtr(&@field(c, symbol));
     }
     return null;

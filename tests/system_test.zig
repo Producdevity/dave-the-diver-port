@@ -8,6 +8,7 @@ const c = @cImport({
     @cInclude("stdlib.h");
     @cInclude("string.h");
     @cInclude("errno.h");
+    @cInclude("fcntl.h");
 });
 const equal = std.testing.expectEqual;
 fn function(comptime T: type, name: []const u8) T {
@@ -79,4 +80,39 @@ test "kernel identity layout and thread IDs retain host semantics" {
     try equal(c.getegid(), function(*const fn () callconv(.c) c_uint, "getegid")());
     try equal(c.getpriority(c.PRIO_PROCESS, 0), function(*const fn (c_int, c_uint) callconv(.c) c_int, "getpriority")(0, 0));
     try equal(0, function(*const fn () callconv(.c) c_int, "sched_yield")());
+}
+
+test "raw syscall and ioctl preserve kernel returns and descriptor flags" {
+    const syscall = function(*const fn (c_long, ...) callconv(.c) c_long, "syscall");
+    try equal(system.bionic_gettid(), syscall(@as(c_long, 178)));
+    try equal(-1, syscall(@as(c_long, -1)));
+    try equal(c.ENOSYS, std.c._errno().*);
+    var word: u32 = 1;
+    try equal(-1, syscall(@as(c_long, 98), &word, @as(c_int, 128), @as(c_int, 0), @as(usize, 0), @as(usize, 0), @as(c_int, 0)));
+    try equal(c.EAGAIN, std.c._errno().*);
+    var pipe: [2]c_int = undefined;
+    try equal(0, c.pipe(&pipe));
+    defer _ = c.close(pipe[0]);
+    defer _ = c.close(pipe[1]);
+    try equal(5, c.write(pipe[1], "hello", 5));
+    var count: extern struct { value: c_int = 0, guard: u32 = 0xa5a5a5a5 } = .{};
+    try equal(0, system.bionic_ioctl(pipe[0], 0x541b, @intFromPtr(&count.value)));
+    try equal(5, count.value);
+    try equal(0xa5a5a5a5, count.guard);
+    var enabled: c_int = 1;
+    try equal(0, system.bionic_ioctl(pipe[0], 0x5421, @intFromPtr(&enabled)));
+    try std.testing.expect(c.fcntl(pipe[0], c.F_GETFL) & c.O_NONBLOCK != 0);
+    try equal(-1, system.bionic_ioctl(-1, @bitCast(@as(u32, 0x80045430)), 0));
+    try equal(c.EBADF, std.c._errno().*);
+}
+
+test "prctl changes only the test thread name and restores it" {
+    const prctl = function(*const fn (c_int, ...) callconv(.c) c_int, "prctl");
+    var original: [16]u8 = undefined;
+    try equal(0, prctl(16, &original, @as(c_ulong, 0), @as(c_ulong, 0), @as(c_ulong, 0)));
+    defer _ = prctl(15, &original, @as(c_ulong, 0), @as(c_ulong, 0), @as(c_ulong, 0));
+    try equal(0, prctl(15, @as([*:0]const u8, "dave-abi-test"), @as(c_ulong, 0), @as(c_ulong, 0), @as(c_ulong, 0)));
+    var name: [16]u8 = undefined;
+    try equal(0, prctl(16, &name, @as(c_ulong, 0), @as(c_ulong, 0), @as(c_ulong, 0)));
+    try std.testing.expectEqualStrings("dave-abi-test", std.mem.sliceTo(&name, 0));
 }

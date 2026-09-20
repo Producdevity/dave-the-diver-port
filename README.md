@@ -36,6 +36,8 @@ Semaphores use Android's counter layout and Linux futexes, including process
 sharing, absolute deadlines and signal interruption.
 System queries use firmware values. `sysconf` translates the page-size aliases
 and online-CPU query used by the original binaries; other IDs return `EINVAL`.
+Raw syscalls and `prctl` use firmware libc's Linux AArch64 ABI. `ioctl` widens
+Android's request value and retains the guest's kernel-layout argument buffer.
 Socket operations use checked Linux AArch64 layouts, with Android's 32-bit
 `poll` count and fortified descriptor-set bounds. Address resolution translates
 Android flags, errors and result layouts through firmware libc. Numeric lookups
@@ -100,6 +102,7 @@ post-2038 calendar conversion without changing the system clock or timezone.
 and a shared-memory handoff between processes.
 `system-test` checks configuration-ID translation, environment updates, kernel
 structure bounds and thread identity.
+It also checks raw syscall errors, pipe ioctls and thread-name restoration.
 `socket-test` checks data transfer, readiness, EOF, errno and fatal descriptor-set
 bounds checks using local sockets and child processes.
 `netdb-test` checks numeric IPv4/IPv6 results, independent linked-list lifetimes,
