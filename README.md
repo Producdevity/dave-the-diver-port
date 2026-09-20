@@ -31,6 +31,8 @@ Clock and calendar imports use checked AArch64 layouts and the firmware's time
 and timezone services.
 Semaphores use Android's counter layout and Linux futexes, including process
 sharing, absolute deadlines and signal interruption.
+System queries use firmware values. `sysconf` translates the page-size aliases
+and online-CPU query used by the original binaries; other IDs return `EINVAL`.
 
 Build with Zig 0.14.1:
 
@@ -82,6 +84,8 @@ formatted I/O, redirected stdout and stream error state.
 post-2038 calendar conversion without changing the system clock or timezone.
 `semaphore-test` checks contention, count limits, timeout errors, signal handlers
 and a shared-memory handoff between processes.
+`system-test` checks configuration-ID translation, environment updates, kernel
+structure bounds and thread identity.
 
 Packaging uses `tools/package-portmaster.sh` and the official PortMaster-New
 builder, selected with `PORTMASTER_NEW`. It requires a working game executable
