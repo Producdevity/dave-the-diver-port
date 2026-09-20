@@ -33,7 +33,8 @@ resource data. Encoded audio is unchanged.
 Unknown versions fail without leaving a partial installation.
 Run `python3 tests/setup_test.py <host-dave-setup>` for extraction regressions.
 `tools/zig.sh build device-tests` builds the Linux ARM64 tests. Run
-`loader-test /path/to/libfixture.so` for native loading and `looper-test` for event
+`loader-test /path/to/libfixture.so` for native loading, constructor lifecycle and
+reverse-order finalization, and `looper-test` for event
 dispatch, thread wakeups and cleanup.
 `sync-test` checks mutex ownership, concurrent initialization, condition wakeups,
 monotonic deadlines and read-write locks.

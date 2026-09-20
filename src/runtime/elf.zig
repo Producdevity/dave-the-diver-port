@@ -41,8 +41,10 @@ pub const Image = struct {
     relocations: []align(1) const elf.Elf64_Rela = &.{},
     plt: []align(1) const elf.Elf64_Rela = &.{},
     constructors: []align(1) const usize = &.{},
+    finalizers: []align(1) const usize = &.{},
     linked: bool = false,
     initialized: bool = false,
+    finalized: bool = false,
 
     pub fn open(path: []const u8) !Image {
         var file = try std.fs.cwd().openFile(path, .{});
@@ -131,6 +133,8 @@ pub const Image = struct {
         var plt_size: usize = 0;
         var init: usize = 0;
         var init_size: usize = 0;
+        var fini: usize = 0;
+        var fini_size: usize = 0;
         var hash: usize = 0;
         var gnu_hash: usize = 0;
         for (tags) |tag| {
@@ -155,9 +159,12 @@ pub const Image = struct {
                 },
                 elf.DT_INIT_ARRAY => init = value,
                 elf.DT_INIT_ARRAYSZ => init_size = value,
+                elf.DT_FINI_ARRAY => fini = value,
+                elf.DT_FINI_ARRAYSZ => fini_size = value,
                 elf.DT_HASH => hash = value,
                 elf.DT_GNU_HASH => gnu_hash = value,
-                elf.DT_REL, elf.DT_RELR, 0x6000000f, 0x60000011, elf.DT_INIT => return error.UnsupportedElfRelocations,
+                elf.DT_REL, elf.DT_RELR, 0x6000000f, 0x60000011 => return error.UnsupportedElfRelocations,
+                elf.DT_INIT, elf.DT_FINI => return error.UnsupportedElfLifecycleFunction,
                 else => {},
             }
         }
@@ -184,6 +191,7 @@ pub const Image = struct {
         if (rela_size != 0) self.relocations = try self.array(elf.Elf64_Rela, rela, rela_size);
         if (plt_size != 0) self.plt = try self.array(elf.Elf64_Rela, plt, plt_size);
         if (init_size != 0) self.constructors = try self.array(usize, init, init_size);
+        if (fini_size != 0) self.finalizers = try self.array(usize, fini, fini_size);
     }
 
     pub fn symbolName(self: *const Image, symbol: elf.Elf64_Sym) ![:0]const u8 {
@@ -272,19 +280,46 @@ pub const Image = struct {
             return error.UnsupportedExecutionHost;
         if (!self.linked) return error.ElfNotLinked;
         if (self.initialized) return error.ElfAlreadyInitialized;
+        for (self.constructors) |address| {
+            if (address == 0 or address == std.math.maxInt(usize)) continue;
+            if (!self.executable(address)) return error.InvalidElfConstructor;
+        }
         self.initialized = true;
         for (self.constructors) |address| {
             if (address == 0 or address == std.math.maxInt(usize)) continue;
-            var executable = false;
-            for (self.headers[0..self.header_count]) |segment| {
-                const start = @intFromPtr(self.mapping.ptr) + segment.p_vaddr;
-                if (segment.p_type == elf.PT_LOAD and segment.p_flags & elf.PF_X != 0 and
-                    address >= start and address - start < segment.p_memsz) executable = true;
-            }
-            if (!executable) return error.InvalidElfConstructor;
             const initialize_function: *const fn () callconv(.c) void = @ptrFromInt(address);
             initialize_function();
         }
+    }
+
+    // Call only after guest threads, native callbacks and JNI references are released.
+    pub fn finalize(self: *Image) !void {
+        if (@import("builtin").cpu.arch != .aarch64 or @import("builtin").os.tag != .linux)
+            return error.UnsupportedExecutionHost;
+        if (!self.initialized) return error.ElfNotInitialized;
+        if (self.finalized) return error.ElfAlreadyFinalized;
+        for (self.finalizers) |address| {
+            if (address == 0 or address == std.math.maxInt(usize)) continue;
+            if (!self.executable(address)) return error.InvalidElfFinalizer;
+        }
+        self.finalized = true;
+        var index = self.finalizers.len;
+        while (index != 0) {
+            index -= 1;
+            const address = self.finalizers[index];
+            if (address == 0 or address == std.math.maxInt(usize)) continue;
+            const finalize_function: *const fn () callconv(.c) void = @ptrFromInt(address);
+            finalize_function();
+        }
+    }
+
+    fn executable(self: *const Image, address: usize) bool {
+        for (self.headers[0..self.header_count]) |segment| {
+            const start = @intFromPtr(self.mapping.ptr) + segment.p_vaddr;
+            if (segment.p_type == elf.PT_LOAD and segment.p_flags & elf.PF_X != 0 and
+                address >= start and address - start < segment.p_memsz) return true;
+        }
+        return false;
     }
 };
 
