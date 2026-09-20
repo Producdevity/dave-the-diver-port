@@ -10,6 +10,10 @@ cap, and streaming APK extraction and asset preparation. Setup supports Android
 build 1.0.35, using Unity 6000.0.78f1 and IL2CPP. Game binaries and assets are
 supplied by the user and are not included.
 
+The JNI bootstrap handles native thread attachment, class references and native
+method registration. Original `libmain.so` registration is verified on muOS and
+KNULLI; Java strings, method dispatch and Android services are not implemented yet.
+
 Build with Zig 0.14.1:
 
 ```sh
@@ -38,6 +42,8 @@ monotonic deadlines and read-write locks.
 driver; it produces no sound. Physical audio output is not yet validated.
 Callback tests are skipped when the firmware's SDL omits the dummy driver.
 Linux builds target kernel 4.9 or newer, including muOS H700 devices.
+`jni-test` checks thread attachment, native registration and class-reference lifetime.
+`bundle-test` runs the asset bundle regressions on the device.
 
 Packaging uses `tools/package-portmaster.sh` and the official PortMaster-New
 builder, selected with `PORTMASTER_NEW`. It requires a working game executable
