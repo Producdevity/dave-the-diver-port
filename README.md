@@ -27,6 +27,8 @@ layouts. FILE adapters translate Android standard-stream identities and buffer
 sizes to firmware stdio; ordinary streams stay opaque. Three variadic entry points
 use C because Zig 0.14 disables AArch64 `va_start`. Locale and jump-buffer
 interfaces still need ABI adapters.
+Clock and calendar imports use checked AArch64 layouts and the firmware's time
+and timezone services.
 
 Build with Zig 0.14.1:
 
@@ -74,6 +76,8 @@ error returns and shared-library destructor/fork-callback cleanup.
 directory iteration, descriptor flags and private file mappings in temporary files.
 `stdio-test` checks legacy and modern standard streams, bounded caller buffers,
 formatted I/O, redirected stdout and stream error state.
+`time-test` checks monotonic sleeps, clock errors, wall-clock consistency and
+post-2038 calendar conversion without changing the system clock or timezone.
 
 Packaging uses `tools/package-portmaster.sh` and the official PortMaster-New
 builder, selected with `PORTMASTER_NEW`. It requires a working game executable
