@@ -258,7 +258,8 @@ pub const Image = struct {
     fn symbolAddress(self: *const Image, symbol: elf.Elf64_Sym) !usize {
         if (symbol.st_info & 0xf == elf.STT_GNU_IFUNC) return error.UnsupportedElfIndirectFunction;
         if (symbol.st_shndx == elf.SHN_ABS) return symbol.st_value;
-        _ = try self.bytes(symbol.st_value, @max(symbol.st_size, 1));
+        // Linker markers such as end have zero size at a load segment's boundary.
+        _ = try self.bytes(symbol.st_value, symbol.st_size);
         return @intFromPtr(self.mapping.ptr) + symbol.st_value;
     }
 
@@ -397,6 +398,23 @@ test "rejects unterminated names and addresses outside load segments" {
     try std.testing.expectError(error.InvalidElfString, image.symbolName(symbol));
     try std.testing.expectError(error.ElfAddressOutOfBounds, image.bytes(4090, 8));
     try std.testing.expectError(error.ElfAddressOutOfBounds, image.bytes(std.math.maxInt(usize), 1));
+}
+
+test "zero-size linker markers may name the end of a load segment" {
+    var memory: [4096]u8 align(std.heap.page_size_min) = @splat(0);
+    var image = Image{ .mapping = &memory, .headers = undefined, .header_count = 1 };
+    image.headers[0] = std.mem.zeroes(elf.Elf64_Phdr);
+    image.headers[0].p_type = elf.PT_LOAD;
+    image.headers[0].p_memsz = memory.len;
+    var symbol = std.mem.zeroes(elf.Elf64_Sym);
+    symbol.st_shndx = 1;
+    symbol.st_value = memory.len;
+    try std.testing.expectEqual(@intFromPtr(&memory) + memory.len, try image.symbolAddress(symbol));
+    symbol.st_size = 1;
+    try std.testing.expectError(error.ElfAddressOutOfBounds, image.symbolAddress(symbol));
+    symbol.st_size = 0;
+    symbol.st_value += 1;
+    try std.testing.expectError(error.ElfAddressOutOfBounds, image.symbolAddress(symbol));
 }
 
 test "unresolved imports leave the image unlinked and the destination unchanged" {
