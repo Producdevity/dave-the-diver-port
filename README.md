@@ -25,8 +25,10 @@ functions through the firmware libraries, with Android errno and string adapters
 Filesystem imports use compile-time-checked Linux AArch64 metadata and directory
 layouts. FILE adapters translate Android standard-stream identities and buffer
 sizes to firmware stdio; ordinary streams stay opaque. Three variadic entry points
-use C because Zig 0.14 disables AArch64 `va_start`. Locale and jump-buffer
-interfaces still need ABI adapters.
+use C because Zig 0.14 disables AArch64 `va_start`. Locale handles and C-locale
+numeric/classification operations use firmware libc; monetary conventions follow
+Android's ABI. UTF-8 locale selection, multibyte state and jump-buffer interfaces
+still need integration.
 Clock and calendar imports use checked AArch64 layouts and the firmware's time
 and timezone services.
 Semaphores use Android's counter layout and Linux futexes, including process
@@ -86,6 +88,8 @@ post-2038 calendar conversion without changing the system clock or timezone.
 and a shared-memory handoff between processes.
 `system-test` checks configuration-ID translation, environment updates, kernel
 structure bounds and thread identity.
+`locale-test` checks thread-local locale selection, C-locale parsing, collation
+and Android monetary conventions.
 
 Packaging uses `tools/package-portmaster.sh` and the official PortMaster-New
 builder, selected with `PORTMASTER_NEW`. It requires a working game executable

@@ -24,7 +24,8 @@ Android thread attribute layout and operations in src/runtime/threads.zig
 are adapted from AOSP bionic's pthread_attr.cpp, pthread_internal.h and
 bits/pthread_types.h. Semaphore encoding and synchronization in
 src/runtime/semaphore.zig are adapted from AOSP bionic's semaphore.cpp.
-Both are under the following license:
+Android monetary conventions in src/runtime/locale.zig follow bionic's locale.cpp.
+These portions are under the following license:
 
 Copyright (C) 2008 The Android Open Source Project
 All rights reserved.
