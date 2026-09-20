@@ -11,6 +11,24 @@ fn function(comptime T: type, name: []const u8) T {
     return @ptrFromInt(libc.lookup(name) orelse @panic("missing libc import"));
 }
 
+test "rand48 matches Android seed truncation and 31-bit sequences" {
+    const seed = function(*const fn (c_long) callconv(.c) void, "srand48");
+    const next = function(*const fn () callconv(.c) c_long, "lrand48");
+    for ([_]c_long{ 0, 1, -1, 0x12345678, 0x1234567812345678, std.math.minInt(c_long) }) |value| {
+        var state: u48 = (@as(u48, @truncate(@as(u64, @bitCast(value)))) << 16) | 0x330e;
+        seed(value);
+        for (0..1024) |_| {
+            state = state *% 0x5deece66d +% 11;
+            try equal(@as(c_long, state >> 17), next());
+        }
+    }
+    seed(0);
+    const first = next();
+    _ = next();
+    seed(0);
+    try equal(first, next());
+}
+
 test "memory imports preserve alignment, zeroing and overlapping data" {
     const allocate = function(*const fn (usize, usize) callconv(.c) ?[*]u8, "calloc");
     const release = function(*const fn (?*anyopaque) callconv(.c) void, "free");

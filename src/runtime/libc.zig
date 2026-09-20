@@ -67,7 +67,7 @@ pub fn lookup(name: []const u8) ?usize {
         "log2f",     "logb",    "modf",       "modff",   "nearbyintf",     "nextafter",
         "pow",       "powf",    "scalbn",     "sin",     "sinf",           "sincos",
         "sincosf",   "sinh",    "sqrtf",      "tan",     "tanf",           "tanh",
-        "tanhf",
+        "tanhf",     "srand48", "lrand48",
     }) |symbol| {
         if (std.mem.eql(u8, name, symbol)) return @intFromPtr(&@field(c, symbol));
     }
