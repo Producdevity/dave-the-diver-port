@@ -57,11 +57,21 @@ pub const Set = struct {
     }
 
     pub fn open(self: *Set, name: []const u8) !*Entry {
+        return self.acquire(name, false);
+    }
+
+    pub fn openLoaded(self: *Set, name: []const u8) !*Entry {
+        return self.acquire(name, true);
+    }
+
+    fn acquire(self: *Set, name: []const u8, no_load: bool) !*Entry {
         self.lock();
         defer self.unlock();
         if (self.stopping) return error.LibrarySetStopping;
-        self.started = true;
         const entry = self.find(name) orelse return error.UnknownLibrary;
+        if (no_load and entry.state != .ready and !(entry.state == .loading and entry.image.initialized))
+            return error.LibraryNotLoaded;
+        self.started = true;
         self.load_depth += 1;
         defer self.load_depth -= 1;
         try self.load(entry);

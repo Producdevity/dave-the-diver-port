@@ -1,0 +1,100 @@
+const std = @import("std");
+const dl = @import("dlfcn");
+var finalized: u32 = 0;
+var arrived = std.atomic.Value(u32).init(0);
+var gate = std.Thread.ResetEvent{};
+
+fn add(a: c_int, b: c_int) callconv(.c) c_int {
+    return a + b;
+}
+
+fn finish(value: c_int) callconv(.c) void {
+    std.debug.assert(dl.bionic_dlopen("libfixture.so", 4) == null);
+    expectError("LibrarySetStopping: libfixture.so") catch @panic("bridge unavailable during finalization");
+    finalized = finalized * 10 + @as(u32, @intCast(value));
+}
+
+fn lookup(_: ?*anyopaque, name: [:0]const u8) ?usize {
+    if (std.mem.eql(u8, name, "host_add")) return @intFromPtr(&add);
+    if (std.mem.eql(u8, name, "host_finalize")) return @intFromPtr(&finish);
+    return dl.lookup(name);
+}
+
+fn expectError(message: []const u8) !void {
+    const current = dl.bionic_dlerror() orelse return error.MissingError;
+    try std.testing.expectEqualStrings(message, std.mem.span(current));
+    try std.testing.expectEqual(null, dl.bionic_dlerror());
+}
+
+fn worker(name: [*:0]const u8) void {
+    std.debug.assert(dl.bionic_dlopen(name, 1) == null);
+    _ = arrived.fetchAdd(1, .release);
+    gate.wait();
+    const message = dl.bionic_dlerror() orelse @panic("missing thread error");
+    std.debug.assert(std.mem.endsWith(u8, std.mem.span(message), std.mem.span(name)));
+    std.debug.assert(dl.bionic_dlerror() == null);
+}
+
+pub fn main() !void {
+    var heap = std.heap.GeneralPurposeAllocator(.{}){};
+    defer std.debug.assert(heap.deinit() == .ok);
+    const allocator = heap.allocator();
+    const args = try std.process.argsAlloc(allocator);
+    defer std.process.argsFree(allocator, args);
+    if (args.len != 2) return error.ExpectedFixture;
+    try std.testing.expectEqual(null, dl.bionic_dlerror());
+    try std.testing.expectEqual(null, dl.bionic_dlopen("libfixture.so", 1));
+    try expectError("DynamicLoaderNotBound: libfixture.so");
+    const set = try dl.libraries.Set.create(allocator, .{ .lookup = lookup }, &.{});
+    try set.add(args[1]);
+    try dl.bind(set);
+    try std.testing.expectError(error.DynamicLoaderAlreadyBound, dl.bind(set));
+    try std.testing.expectEqual(null, dl.bionic_dlopen("libfixture.so", 4));
+    try expectError("LibraryNotLoaded: libfixture.so");
+    try std.testing.expectEqual(null, dl.bionic_dlopen("libfixture.so", 0x101));
+    try expectError("UnsupportedDynamicLoaderFlags: libfixture.so");
+    try std.testing.expectEqual(null, dl.bionic_dlopen(null, 1));
+    try expectError("UnsupportedDefaultLibraryHandle: dlopen");
+    const handle = dl.bionic_dlopen("libfixture.so", 1) orelse return error.OpenFailed;
+    try std.testing.expectError(error.LibraryHandlesOpen, dl.shutdown(set));
+    try std.testing.expectEqual(null, dl.bionic_dlerror());
+    const run: *const fn () callconv(.c) c_int = @ptrCast(@alignCast(dl.bionic_dlsym(handle, "fixture_run") orelse return error.LookupFailed));
+    try std.testing.expectEqual(12, run());
+    const second = dl.bionic_dlopen("libfixture.so", 0x1006) orelse return error.NoLoadFailed;
+    try std.testing.expectEqual(handle, second);
+    try std.testing.expectEqual(null, dl.bionic_dlsym(handle, "missing_symbol"));
+    try std.testing.expectEqual(0, dl.bionic_dlclose(second));
+    try expectError("LibrarySymbolNotFound: missing_symbol");
+    try std.testing.expectEqual(null, dl.bionic_dlsym(@ptrFromInt(7), "fixture_run"));
+    try expectError("InvalidLibraryHandle: fixture_run");
+    try std.testing.expectEqual(null, dl.bionic_dlsym(null, "fixture_run"));
+    try expectError("InvalidLibraryHandle: fixture_run");
+    try std.testing.expectEqual(-1, dl.bionic_dlclose(null));
+    try expectError("InvalidLibraryHandle: dlclose");
+    try std.testing.expectEqual(0, dl.bionic_dlclose(handle));
+    try std.testing.expectEqual(-1, dl.bionic_dlclose(handle));
+    try expectError("LibraryHandleClosed: dlclose");
+    try std.testing.expectEqual(0, finalized);
+    const retained = dl.bionic_dlopen("libfixture.so", 4) orelse return error.RetainedNoLoadFailed;
+    try std.testing.expectEqual(handle, retained);
+    try std.testing.expectEqual(0, dl.bionic_dlclose(retained));
+    try std.testing.expectEqual(null, dl.bionic_dlopen("main-thread", 1));
+    const first_thread = try std.Thread.spawn(.{}, worker, .{"first-thread"});
+    const second_thread = try std.Thread.spawn(.{}, worker, .{"second-thread"});
+    while (arrived.load(.acquire) != 2) std.Thread.yield() catch {};
+    gate.set();
+    first_thread.join();
+    second_thread.join();
+    try expectError("UnknownLibrary: main-thread");
+    const long_name: [700:0]u8 = @splat('x');
+    try std.testing.expectEqual(null, dl.bionic_dlopen(&long_name, 1));
+    try expectError("UnknownLibrary");
+    try dl.unbind(set);
+    try std.testing.expectError(error.DynamicLoaderBindingMismatch, dl.unbind(set));
+    try dl.bind(set);
+    try dl.shutdown(set);
+    try std.testing.expectEqual(21, finalized);
+    try std.testing.expectEqual(null, dl.bionic_dlopen("libfixture.so", 1));
+    try expectError("DynamicLoaderNotBound: libfixture.so");
+    std.debug.print("Passed: Android dynamic-loader ABI, flags, symbol calls, handles, bounded errors and thread-local error consumption\n", .{});
+}

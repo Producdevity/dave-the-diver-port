@@ -14,7 +14,9 @@ The JNI bootstrap handles native thread attachment, references, Java strings and
 native method registration. Original `libmain.so` registration and string handoff
 are verified on muOS and KNULLI. The guest-library set loads explicitly registered
 images through their declared dependencies and retains mappings until shutdown.
-The Android dlopen bridge, JNI method dispatch and Android services remain unfinished.
+The Android dynamic-loader bridge supports explicit guest handles and thread-local
+errors; global/default/next scopes remain unsupported. JNI method dispatch and
+Android services remain unfinished.
 
 Build with Zig 0.14.1:
 
@@ -50,6 +52,10 @@ UTF-16/modified UTF-8 strings, including allocation failure cleanup.
 `bundle-test` runs the asset bundle regressions on the device.
 `libraries-test /path/to/libfixture.so /path/to/libdependent.so` checks guest
 dependency loading, concurrent handles, constructor reentry and shutdown cleanup.
+`dlfcn-test /path/to/libfixture.so` checks the Android loader ABI, supported flags,
+handle lookup, retained mappings and thread-local errors. Libraries use eager
+relocation for both LAZY and NOW; NOLOAD checks resident images, and NODELETE
+matches the set's existing lifetime policy. GLOBAL and special handles fail explicitly.
 
 Packaging uses `tools/package-portmaster.sh` and the official PortMaster-New
 builder, selected with `PORTMASTER_NEW`. It requires a working game executable
