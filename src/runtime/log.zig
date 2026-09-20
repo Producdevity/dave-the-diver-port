@@ -42,6 +42,24 @@ var syslog_tag: ?[*:0]const u8 = null;
 var syslog_options: c_int = 0;
 var syslog_mask: c_int = 0xff;
 
+var abort_mutex: std.Thread.Mutex = .{};
+var abort_message = std.atomic.Value(?[*:0]const u8).init(null);
+
+pub export fn bionic_android_set_abort_message(message: ?[*:0]const u8) void {
+    const saved_errno = std.c._errno().*;
+    defer std.c._errno().* = saved_errno;
+    abort_mutex.lock();
+    defer abort_mutex.unlock();
+    if (abort_message.load(.acquire) != null) return;
+    // The first diagnostic remains owned and readable until process exit.
+    const copy = std.heap.page_allocator.dupeZ(u8, std.mem.span(message orelse "(null)")) catch return;
+    abort_message.store(copy.ptr, .release);
+}
+
+pub fn abortMessage() ?[:0]const u8 {
+    return std.mem.span(abort_message.load(.acquire) orelse return null);
+}
+
 pub export fn bionic_openlog(tag: ?[*:0]const u8, options: c_int, _: c_int) void {
     syslog_mutex.lock();
     defer syslog_mutex.unlock();
@@ -105,6 +123,7 @@ pub export fn bionic___assert2(file: [*:0]const u8, line: c_int, function: [*:0]
 }
 
 pub fn lookup(name: []const u8) ?usize {
+    if (std.mem.eql(u8, name, "android_set_abort_message")) return @intFromPtr(&bionic_android_set_abort_message);
     inline for (.{ "openlog", "closelog", "setlogmask", "syslog", "vsyslog" }) |symbol| {
         if (std.mem.eql(u8, name, symbol)) return @intFromPtr(&@field(@This(), "bionic_" ++ symbol));
     }

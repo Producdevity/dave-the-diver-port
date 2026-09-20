@@ -111,3 +111,59 @@ test "syslog bounds messages and avoids an extra PERROR newline" {
     try std.testing.expectEqualStrings("\ntest: ", output[prefix.len + 1023 .. prefix.len + 1030]);
     try std.testing.expect(std.mem.allEqual(u8, output[prefix.len + 1030 .. output.len - 1], 'x'));
 }
+
+test "abort metadata copies the first message without terminating or logging" {
+    const capture = try Capture.start();
+    defer capture.stop();
+    for ([_]bool{ false, true }) |null_message| {
+        const child = c.fork();
+        if (child == 0) {
+            if (log.abortMessage() != null) c._exit(1);
+            var message: [4096:0]u8 = @splat('x');
+            std.c._errno().* = c.E2BIG;
+            log.bionic_android_set_abort_message(if (null_message) null else &message);
+            if (std.c._errno().* != c.E2BIG) c._exit(2);
+            @memset(&message, 'y');
+            log.bionic_android_set_abort_message("later failure");
+            const retained = log.abortMessage() orelse c._exit(3);
+            if (null_message) {
+                if (!std.mem.eql(u8, retained, "(null)")) c._exit(4);
+            } else {
+                if (retained.len != 4096 or !std.mem.allEqual(u8, retained, 'x')) c._exit(5);
+            }
+            c._exit(0);
+        }
+        try std.testing.expect(child > 0);
+        var status: c_int = 0;
+        try std.testing.expectEqual(child, c.waitpid(child, &status, 0));
+        try std.testing.expectEqual(0, status);
+    }
+    var output: [32]u8 = undefined;
+    try std.testing.expectEqual(0, capture.read(&output).len);
+    try std.testing.expect(log.abortMessage() == null);
+}
+
+fn publishAbort(message: [*:0]const u8) void {
+    log.bionic_android_set_abort_message(message);
+}
+
+test "concurrent abort messages publish one complete diagnostic" {
+    const child = c.fork();
+    if (child == 0) {
+        var workers: [8]std.Thread = undefined;
+        for (&workers, 0..) |*worker, index| {
+            worker.* = std.Thread.spawn(.{}, publishAbort, .{if (index % 2 == 0) @as([*:0]const u8, "first contender") else @as([*:0]const u8, "second contender")}) catch c._exit(1);
+        }
+        for (workers) |worker| worker.join();
+        const retained = log.abortMessage() orelse c._exit(2);
+        if (!std.mem.eql(u8, retained, "first contender") and !std.mem.eql(u8, retained, "second contender")) c._exit(3);
+        const pointer = retained.ptr;
+        log.bionic_android_set_abort_message("replacement");
+        if (log.abortMessage().?.ptr != pointer) c._exit(4);
+        c._exit(0);
+    }
+    try std.testing.expect(child > 0);
+    var status: c_int = 0;
+    try std.testing.expectEqual(child, c.waitpid(child, &status, 0));
+    try std.testing.expectEqual(0, status);
+}
