@@ -33,6 +33,48 @@ fn allocationLifecycle(allocator: std.mem.Allocator) !void {
     defer vm.detach();
     const class = entry(FindClass, environment, 6)(&environment.functions, "test/Allocation") orelse return error.OutOfMemory;
     _ = entry(ReferenceCall, environment, 21)(&environment.functions, class) orelse return error.OutOfMemory;
+    const object = entry(ReferenceCall, environment, 27)(&environment.functions, class) orelse return error.OutOfMemory;
+    _ = entry(ReferenceCall, environment, 21)(&environment.functions, object) orelse return error.OutOfMemory;
+}
+
+test "objects retain identity and class ancestry across local and global references" {
+    var vm = jni.Vm.init(std.testing.allocator);
+    defer vm.deinit() catch unreachable;
+    try vm.defineClass("java/lang/Object", &.{});
+    try vm.defineSubclass("java/lang/Class", "java/lang/Object", &.{});
+    try vm.defineSubclass("java/lang/String", "java/lang/Object", &.{});
+    try vm.defineSubclass("android/content/Context", "java/lang/Object", &.{});
+    try vm.defineSubclass("android/app/Activity", "android/content/Context", &.{});
+    try std.testing.expectError(error.UnknownSuperclass, vm.defineSubclass("invalid", "missing", &.{}));
+    const env = try vm.attach();
+    defer vm.detach();
+    const find = entry(FindClass, env, 6);
+    const activity = find(&env.functions, "android/app/Activity").?;
+    const context = find(&env.functions, "android/content/Context").?;
+    const string_class = find(&env.functions, "java/lang/String").?;
+    const class_class = find(&env.functions, "java/lang/Class").?;
+    const allocate = entry(ReferenceCall, env, 27);
+    const object = allocate(&env.functions, activity).?;
+    const other = allocate(&env.functions, activity).?;
+    const global = entry(ReferenceCall, env, 21)(&env.functions, object).?;
+    const same = entry(*const fn (*jni.EnvironmentHandle, ?*jni.Reference, ?*jni.Reference) callconv(.c) u8, env, 24);
+    const instance = entry(*const fn (*jni.EnvironmentHandle, ?*jni.Reference, *jni.Reference) callconv(.c) u8, env, 32);
+    try equal(1, same(&env.functions, object, global));
+    try equal(0, same(&env.functions, other, global));
+    try equal(1, instance(&env.functions, object, activity));
+    try equal(1, instance(&env.functions, object, context));
+    try equal(0, instance(&env.functions, object, string_class));
+    try equal(1, instance(&env.functions, null, context));
+    entry(DeleteReference, env, 23)(&env.functions, object);
+    const get_class = entry(ReferenceCall, env, 31);
+    try equal(1, same(&env.functions, activity, get_class(&env.functions, global)));
+    try equal(1, same(&env.functions, class_class, get_class(&env.functions, activity)));
+    const text = entry(NewStringUtf, env, 167)(&env.functions, "owned").?;
+    try equal(1, same(&env.functions, string_class, get_class(&env.functions, text)));
+    try equal(1, instance(&env.functions, text, string_class));
+    try expect(allocate(&env.functions, text) == null);
+    try equal(jni.Pending.invalid_argument, env.pending.?);
+    entry(DeleteReference, env, 22)(&env.functions, global);
 }
 
 test "allocation failures release partial classes, environments and references" {

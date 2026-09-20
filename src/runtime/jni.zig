@@ -10,16 +10,23 @@ pub const NativeMethod = extern struct {
 };
 pub const Declaration = struct { name: []const u8, signature: []const u8 };
 const Method = struct { name: []u8, signature: []u8, function: ?*const anyopaque = null };
-const Class = struct { name: []u8, methods: []Method };
+const Class = struct { name: []u8, methods: []Method, parent: ?*Class = null };
+const Instance = struct {
+    class: *Class,
+    references: std.atomic.Value(usize) = .init(1),
+};
 const Object = union(enum) {
     class: *Class,
     string: *String,
+    instance: *Instance,
 
     fn retain(self: Object) void {
         if (self == .string) self.string.retain();
+        if (self == .instance) _ = self.instance.references.fetchAdd(1, .monotonic);
     }
     fn release(self: Object, allocator: std.mem.Allocator) void {
         if (self == .string) self.string.release(allocator);
+        if (self == .instance and self.instance.references.fetchSub(1, .acq_rel) == 1) allocator.destroy(self.instance);
     }
 };
 pub const Reference = struct {
@@ -70,9 +77,14 @@ pub const Vm = struct {
     }
 
     pub fn defineClass(self: *Vm, name: []const u8, declarations: []const Declaration) !void {
+        return self.defineSubclass(name, null, declarations);
+    }
+
+    pub fn defineSubclass(self: *Vm, name: []const u8, parent_name: ?[]const u8, declarations: []const Declaration) !void {
         self.mutex.lock();
         defer self.mutex.unlock();
         if (self.classes.contains(name)) return error.ClassAlreadyDefined;
+        const parent = if (parent_name) |base| self.classes.get(base) orelse return error.UnknownSuperclass else null;
         const class = try self.allocator.create(Class);
         errdefer self.allocator.destroy(class);
         const owned_name = try self.allocator.dupe(u8, name);
@@ -93,7 +105,7 @@ pub const Vm = struct {
             method.function = null;
             initialized += 1;
         }
-        class.* = .{ .name = owned_name, .methods = methods };
+        class.* = .{ .name = owned_name, .methods = methods, .parent = parent };
         try self.classes.put(self.allocator, owned_name, class);
     }
 
@@ -231,6 +243,59 @@ fn findClass(handle: *EnvironmentHandle, name: [*:0]const u8) callconv(.c) ?*Ref
     return environment.local(.{ .class = class });
 }
 
+fn allocateObject(handle: *EnvironmentHandle, reference: *Reference) callconv(.c) ?*Reference {
+    const environment: *Environment = @fieldParentPtr("functions", handle);
+    const vm = environment.vm;
+    vm.mutex.lock();
+    defer vm.mutex.unlock();
+    const object = environment.resolve(reference) orelse return null;
+    if (object != .class) {
+        environment.pending = .invalid_argument;
+        return null;
+    }
+    const instance = vm.allocator.create(Instance) catch {
+        environment.pending = .out_of_memory;
+        return null;
+    };
+    instance.* = .{ .class = object.class };
+    const value = Object{ .instance = instance };
+    defer value.release(vm.allocator);
+    return environment.local(value);
+}
+
+fn objectClass(environment: *Environment, object: Object) ?*Class {
+    return switch (object) {
+        .instance => |instance| instance.class,
+        .class => environment.vm.classes.get("java/lang/Class"),
+        .string => environment.vm.classes.get("java/lang/String"),
+    };
+}
+
+fn getObjectClass(handle: *EnvironmentHandle, reference: *Reference) callconv(.c) ?*Reference {
+    const environment: *Environment = @fieldParentPtr("functions", handle);
+    environment.vm.mutex.lock();
+    defer environment.vm.mutex.unlock();
+    const class = objectClass(environment, environment.resolve(reference) orelse return null) orelse {
+        environment.pending = .class_not_found;
+        return null;
+    };
+    return environment.local(.{ .class = class });
+}
+
+fn isInstanceOf(handle: *EnvironmentHandle, reference: ?*Reference, class_reference: *Reference) callconv(.c) u8 {
+    const environment: *Environment = @fieldParentPtr("functions", handle);
+    environment.vm.mutex.lock();
+    defer environment.vm.mutex.unlock();
+    const target = environment.resolve(class_reference) orelse return 0;
+    if (target != .class) return 0;
+    if (reference == null) return 1;
+    var class = objectClass(environment, environment.resolve(reference) orelse return 0);
+    while (class) |value| : (class = value.parent) {
+        if (value == target.class) return 1;
+    }
+    return 0;
+}
+
 fn newLocal(handle: *EnvironmentHandle, reference: ?*Reference) callconv(.c) ?*Reference {
     const environment: *Environment = @fieldParentPtr("functions", handle);
     environment.vm.mutex.lock();
@@ -293,6 +358,7 @@ fn sameObject(handle: *EnvironmentHandle, a: ?*Reference, b: ?*Reference) callco
     return @intFromBool(switch (first) {
         .class => |class| second == .class and class == second.class,
         .string => |string| second == .string and string == second.string,
+        .instance => |instance| second == .instance and instance == second.instance,
     });
 }
 
@@ -524,6 +590,9 @@ const native_table: [233]Entry = table: {
     entries[24] = @ptrCast(&sameObject);
     entries[25] = @ptrCast(&newLocal);
     entries[26] = @ptrCast(&ensureCapacity);
+    entries[27] = @ptrCast(&allocateObject);
+    entries[31] = @ptrCast(&getObjectClass);
+    entries[32] = @ptrCast(&isInstanceOf);
     entries[163] = @ptrCast(&newString);
     entries[164] = @ptrCast(&stringLength);
     entries[165] = @ptrCast(&stringChars);
