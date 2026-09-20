@@ -37,7 +37,10 @@ sharing, absolute deadlines and signal interruption.
 System queries use firmware values. `sysconf` translates the page-size aliases
 and online-CPU query used by the original binaries; other IDs return `EINVAL`.
 Socket operations use checked Linux AArch64 layouts, with Android's 32-bit
-`poll` count and fortified descriptor-set bounds. DNS adapters remain unfinished.
+`poll` count and fortified descriptor-set bounds. Address resolution translates
+Android flags, errors and result layouts through firmware libc. Numeric lookups
+are tested; hostname DNS remains unverified and legacy host-database adapters
+remain unfinished.
 
 Build with Zig 0.14.1:
 
@@ -93,6 +96,8 @@ and a shared-memory handoff between processes.
 structure bounds and thread identity.
 `socket-test` checks data transfer, readiness, EOF, errno and fatal descriptor-set
 bounds checks using local sockets and child processes.
+`netdb-test` checks numeric IPv4/IPv6 results, independent linked-list lifetimes,
+hint validation and reverse-lookup buffer/error behavior without external DNS.
 `locale-test` checks locale aliases, thread/global selection, byte-width reporting,
 base-handle lifetime, C-locale parsing, collation and Android monetary conventions.
 `multibyte-test` checks split UTF-8 sequences, malformed input, state boundaries,
