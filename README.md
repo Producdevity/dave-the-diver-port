@@ -20,6 +20,9 @@ Android services remain unfinished.
 Thread adapters translate Android attributes to firmware pthreads and provide
 stack queries, thread-local keys and one-time initialization. Raw Android TLS
 accesses still need integration validation.
+An explicit libc resolver provides compatible memory, string, numeric and formatting
+functions through the firmware libraries, with Android errno and string adapters.
+File, directory, locale and jump-buffer interfaces still need ABI adapters.
 
 Build with Zig 0.14.1:
 
@@ -61,6 +64,8 @@ relocation for both LAZY and NOW; NOLOAD checks resident images, and NODELETE
 matches the set's existing lifetime policy. GLOBAL and special handles fail explicitly.
 `threads-test` checks Android attribute layout, native stack bounds, default stack
 size, thread-local destructors, concurrent initialization, thread exit and detach.
+`libc-test` checks memory operations, numeric and variadic calling conventions,
+error returns and shared-library destructor/fork-callback cleanup.
 
 Packaging uses `tools/package-portmaster.sh` and the official PortMaster-New
 builder, selected with `PORTMASTER_NEW`. It requires a working game executable
