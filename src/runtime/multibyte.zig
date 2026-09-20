@@ -13,6 +13,8 @@ threadlocal var decode_state: State = .{};
 threadlocal var length_state: State = .{};
 threadlocal var encode_state: State = .{};
 threadlocal var legacy_state: State = .{};
+threadlocal var bulk_decode_state: State = .{};
+threadlocal var bulk_encode_state: State = .{};
 
 comptime {
     if (@import("builtin").cpu.arch != .aarch64 or @import("builtin").os.tag != .linux)
@@ -110,8 +112,71 @@ pub export fn bionic_mbsinit(state: ?*const State) c_int {
     return @intFromBool(state == null or initial(state.?));
 }
 
+pub export fn bionic_mbsnrtowcs(output: ?[*]u32, source: *?[*]const u8, byte_limit: usize, capacity: usize, supplied: ?*State) usize {
+    const state = supplied orelse &bulk_decode_state;
+    const bytes = source.*.?;
+    if (byte_limit > 0 and !initial(state) and bytes[0] < 0x80) return fail(state, c.EILSEQ);
+    var used: usize = 0;
+    var written: usize = 0;
+    while (used < byte_limit and (output == null or written < capacity)) {
+        var scalar: u32 = undefined;
+        const count = bionic_mbrtowc(&scalar, bytes + used, byte_limit - used, state);
+        if (count == illegal or count == incomplete) {
+            if (output != null) source.* = bytes + (if (count == incomplete) byte_limit else used);
+            return fail(state, c.EILSEQ);
+        }
+        if (output) |destination| destination[written] = scalar;
+        if (count == 0) {
+            if (output != null) source.* = null;
+            reset(state);
+            return written;
+        }
+        used += count;
+        written += 1;
+    }
+    if (output != null) source.* = bytes + used;
+    reset(state);
+    return written;
+}
+
+pub export fn bionic_mbsrtowcs(output: ?[*]u32, source: *?[*]const u8, capacity: usize, supplied: ?*State) usize {
+    return bionic_mbsnrtowcs(output, source, std.math.maxInt(usize), capacity, supplied);
+}
+
+pub export fn bionic_wcsnrtombs(output: ?[*]u8, source: *?[*]const u32, scalar_limit: usize, capacity: usize, supplied: ?*State) usize {
+    const state = supplied orelse &bulk_encode_state;
+    if (!initial(state)) return fail(state, c.EILSEQ);
+    const scalars = source.*.?;
+    var used: usize = 0;
+    var written: usize = 0;
+    while (used < scalar_limit and (output == null or written < capacity)) {
+        var buffer: [4]u8 = undefined;
+        const count = bionic_wcrtomb(&buffer, scalars[used], state);
+        if (count == illegal) {
+            if (output != null) source.* = scalars + used;
+            return illegal;
+        }
+        if (output) |destination| {
+            if (count > capacity - written) break;
+            @memcpy(destination[written..][0..count], buffer[0..count]);
+        }
+        if (scalars[used] == 0) {
+            if (output != null) source.* = null;
+            return written;
+        }
+        written += count;
+        used += 1;
+    }
+    if (output != null) source.* = scalars + used;
+    return written;
+}
+
+pub export fn bionic_wcsrtombs(output: ?[*]u8, source: *?[*]const u32, capacity: usize, supplied: ?*State) usize {
+    return bionic_wcsnrtombs(output, source, std.math.maxInt(usize), capacity, supplied);
+}
+
 pub fn lookup(name: []const u8) ?usize {
-    inline for (.{ "mbrtowc", "mbrlen", "mbtowc", "wcrtomb", "mbsinit" }) |symbol| {
+    inline for (.{ "mbrtowc", "mbrlen", "mbtowc", "wcrtomb", "mbsinit", "mbsnrtowcs", "mbsrtowcs", "wcsnrtombs", "wcsrtombs" }) |symbol| {
         if (std.mem.eql(u8, name, symbol)) return @intFromPtr(&@field(@This(), "bionic_" ++ symbol));
     }
     return null;

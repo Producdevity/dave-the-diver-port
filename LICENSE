@@ -56,8 +56,8 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT
 OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
 SUCH DAMAGE.
 
-The mbrlen and mbtowc wrappers in src/runtime/multibyte.zig follow the
-OpenBSD implementations included by bionic, under the following license:
+The mbrlen and mbtowc wrappers and bulk conversions in src/runtime/multibyte.zig
+follow the OpenBSD implementations and bionic's wchar.cpp, under this license:
 
 Copyright (c) 2002-2004 Tim J. Robbins.
 All rights reserved.
