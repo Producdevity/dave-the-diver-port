@@ -24,6 +24,8 @@ pub fn build(b: *std.Build) void {
     const bundle_tests = b.addTest(.{ .root_source_file = b.path("tests/bundle_test.zig"), .target = b.graph.host });
     bundle_tests.root_module.addImport("bundle", b.createModule(.{ .root_source_file = b.path("src/assets/bundle.zig") }));
     test_step.dependOn(&b.addRunArtifact(bundle_tests).step);
+    const type_tests = b.addTest(.{ .root_source_file = b.path("src/assets/type_trees.zig"), .target = b.graph.host });
+    test_step.dependOn(&b.addRunArtifact(type_tests).step);
     const lz4_tests = b.addTest(.{ .root_source_file = b.path("src/assets/lz4.zig"), .target = b.graph.host });
     test_step.dependOn(&b.addRunArtifact(lz4_tests).step);
     const unity_tests = b.addTest(.{ .root_source_file = b.path("src/runtime/unity.zig"), .target = b.graph.host });

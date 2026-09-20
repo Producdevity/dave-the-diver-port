@@ -1,11 +1,20 @@
 const std = @import("std");
 const lz4 = @import("lz4.zig");
+const type_trees = @import("type_trees.zig");
 
 pub const Change = struct { offset: u64, before: []const u8, after: []const u8 };
 const max_info = 4 * 1024 * 1024;
 const max_block = 8 * 1024 * 1024;
 
 pub fn patch(allocator: std.mem.Allocator, source: std.fs.File, destination: std.fs.File, expected: [32]u8, changes: []const Change) !void {
+    return rewrite(allocator, source, destination, expected, changes, false);
+}
+
+pub fn stripTypes(allocator: std.mem.Allocator, source: std.fs.File, destination: std.fs.File, expected: [32]u8) !void {
+    return rewrite(allocator, source, destination, expected, &.{}, true);
+}
+
+fn rewrite(allocator: std.mem.Allocator, source: std.fs.File, destination: std.fs.File, expected: [32]u8, patches: []const Change, strip_types: bool) !void {
     if (!std.mem.eql(u8, &try hash(source), &expected)) return error.UnsupportedGameVersion;
     try source.seekTo(0);
     var header: [256]u8 = undefined;
@@ -58,14 +67,45 @@ pub fn patch(allocator: std.mem.Allocator, source: std.fs.File, destination: std
         largest_raw = @max(largest_raw, block.raw);
     }
     if (packed_total != data_end - data_start) return error.InvalidBundle;
+    var list = std.ArrayList(Change).init(allocator);
+    defer {
+        for (list.items) |change| {
+            allocator.free(change.before);
+            allocator.free(change.after);
+        }
+        list.deinit();
+    }
+    var metadata_total: usize = 0;
     const node_count = try cursor.integer(u32);
     for (0..node_count) |_| {
         const offset = try cursor.integer(u64);
         const length = try cursor.integer(u64);
         if (offset > total or length > total - offset) return error.InvalidBundle;
-        _ = try cursor.integer(u32);
+        const node_flags = try cursor.integer(u32);
         _ = try cursor.string();
+        if (strip_types and node_flags & 4 != 0) {
+            var prefix: [48]u8 = undefined;
+            if (length < prefix.len) return error.TruncatedMetadata;
+            try readRange(allocator, source, data_start, table, offset, &prefix);
+            const metadata_size = std.mem.readInt(u32, prefix[20..24], .big);
+            if (metadata_size > 4 * 1024 * 1024 or metadata_size + 48 > length) return error.InvalidMetadataSize;
+            metadata_total += metadata_size + 48;
+            if (metadata_total > 16 * 1024 * 1024) return error.InvalidMetadataSize;
+            const before = try allocator.alloc(u8, metadata_size + 48);
+            errdefer allocator.free(before);
+            try readRange(allocator, source, data_start, table, offset, before);
+            const after = try type_trees.strip(allocator, before);
+            errdefer allocator.free(after);
+            try list.append(.{ .offset = offset, .before = before, .after = after });
+        }
     }
+    const changes = if (strip_types) list.items else patches;
+    std.mem.sort(Change, list.items, {}, struct {
+        fn less(_: void, a: Change, b: Change) bool {
+            return a.offset < b.offset;
+        }
+    }.less);
+    if (strip_types and changes.len == 0) return error.MissingSerializedFile;
     if (cursor.position != info.len) return error.InvalidBundle;
     var previous_end: u64 = 0;
     for (changes) |change| {
@@ -180,3 +220,31 @@ const Cursor = struct {
         return (try self.take(size + 1))[0..size];
     }
 };
+
+fn readRange(allocator: std.mem.Allocator, source: std.fs.File, data_start: u64, table: []const u8, offset: u64, destination: []u8) !void {
+    var packed_at = data_start;
+    var raw_at: u64 = 0;
+    var written: usize = 0;
+    for (0..table.len / 10) |index| {
+        const block = readBlock(table[index * 10 ..][0..10]);
+        const end = raw_at + block.raw;
+        if (raw_at < offset + destination.len and end > offset) {
+            const compressed = try allocator.alloc(u8, block.compressed);
+            defer allocator.free(compressed);
+            const raw = try allocator.alloc(u8, block.raw);
+            defer allocator.free(raw);
+            try source.seekTo(packed_at);
+            try source.reader().readNoEof(compressed);
+            try decompress(compressed, raw, block.flags);
+            const start = @max(raw_at, offset);
+            const stop = @min(end, offset + destination.len);
+            const n: usize = @intCast(stop - start);
+            @memcpy(destination[written..][0..n], raw[@intCast(start - raw_at)..][0..n]);
+            written += n;
+        }
+        packed_at += block.compressed;
+        raw_at = end;
+        if (written == destination.len) return;
+    }
+    return error.TruncatedMetadata;
+}

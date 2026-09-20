@@ -1,6 +1,7 @@
 const std = @import("std");
 const bundle = @import("bundle.zig");
 const audio = @import("audio.zig");
+const type_trees = @import("type_trees.zig");
 
 pub fn prepare(directory: std.fs.Dir) !void {
     try patch(directory, "assets/bin/Data/data.unity3d", core_hash, &core_changes);
@@ -19,6 +20,13 @@ pub fn prepare(directory: std.fs.Dir) !void {
             change.* = .{ .offset = offset, .before = "\x00", .after = "\x01" };
         try patch(directory, path, hash, changes[0..bank.offsets.len]);
     }
+    for (type_trees.bundles) |entry| {
+        var path_buffer: [128]u8 = undefined;
+        const path = try std.fmt.bufPrint(&path_buffer, "assets/aa/Android/{s}", .{entry.name});
+        var hash: [32]u8 = undefined;
+        _ = try std.fmt.hexToBytes(&hash, entry.hash);
+        try patch(directory, path, hash, null);
+    }
     // Unity resolves loose resources against the active data pack after startup.
     const resources = [_][]const u8{ "Resources/unity default resources", "resources.resource", "sharedassets0.resource" };
     try directory.makePath("UnityDataAssetPack/assets/bin/Data/Resources");
@@ -31,7 +39,7 @@ pub fn prepare(directory: std.fs.Dir) !void {
     }
 }
 
-fn patch(directory: std.fs.Dir, path: []const u8, hash: [32]u8, changes: []const bundle.Change) !void {
+fn patch(directory: std.fs.Dir, path: []const u8, hash: [32]u8, changes: ?[]const bundle.Change) !void {
     var buffer: [160]u8 = undefined;
     const temporary = try std.fmt.bufPrint(&buffer, "{s}.patch", .{path});
     const source = try directory.openFile(path, .{});
@@ -39,7 +47,10 @@ fn patch(directory: std.fs.Dir, path: []const u8, hash: [32]u8, changes: []const
     const output = try directory.createFile(temporary, .{ .exclusive = true });
     defer output.close();
     errdefer directory.deleteFile(temporary) catch {};
-    try bundle.patch(std.heap.page_allocator, source, output, hash, changes);
+    if (changes) |bytes|
+        try bundle.patch(std.heap.page_allocator, source, output, hash, bytes)
+    else
+        try bundle.stripTypes(std.heap.page_allocator, source, output, hash);
     try directory.rename(temporary, path);
 }
 
