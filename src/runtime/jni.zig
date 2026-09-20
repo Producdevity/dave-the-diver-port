@@ -1,4 +1,6 @@
 const std = @import("std");
+const strings = @import("jni_string.zig");
+const String = strings.String;
 
 pub const version: i32 = 0x00010006;
 pub const NativeMethod = extern struct {
@@ -9,8 +11,26 @@ pub const NativeMethod = extern struct {
 pub const Declaration = struct { name: []const u8, signature: []const u8 };
 const Method = struct { name: []u8, signature: []u8, function: ?*const anyopaque = null };
 const Class = struct { name: []u8, methods: []Method };
-pub const Reference = struct { class: *Class };
-pub const Pending = enum { out_of_memory, class_not_found, no_such_method };
+const Object = union(enum) {
+    class: *Class,
+    string: *String,
+
+    fn retain(self: Object) void {
+        if (self == .string) self.string.retain();
+    }
+    fn release(self: Object, allocator: std.mem.Allocator) void {
+        if (self == .string) self.string.release(allocator);
+    }
+};
+pub const Reference = struct {
+    object: Object,
+    fn destroy(self: *Reference, allocator: std.mem.Allocator) void {
+        self.object.release(allocator);
+        allocator.destroy(self);
+    }
+};
+const Lease = struct { string: *String, utf: bool };
+pub const Pending = enum { out_of_memory, class_not_found, no_such_method, invalid_argument, string_bounds };
 const Entry = ?*const anyopaque;
 pub const VmHandle = *const [8]Entry;
 pub const EnvironmentHandle = *const [233]Entry;
@@ -31,7 +51,7 @@ pub const Vm = struct {
     // Stop and join native workers before releasing the VM or its guest libraries.
     pub fn deinit(self: *Vm) !void {
         if (self.attached != 0) return error.ThreadsStillAttached;
-        for (self.globals.items) |reference| self.allocator.destroy(reference);
+        for (self.globals.items) |reference| reference.destroy(self.allocator);
         self.globals.deinit(self.allocator);
         var classes = self.classes.valueIterator();
         while (classes.next()) |class| self.freeClass(class.*);
@@ -103,6 +123,8 @@ pub const Vm = struct {
         const environment = current orelse return;
         if (environment.vm != self) return;
         environment.clearLocals(0);
+        for (environment.leases.items) |lease| lease.string.release(self.allocator);
+        environment.leases.deinit(self.allocator);
         environment.locals.deinit(self.allocator);
         environment.frames.deinit(self.allocator);
         current = null;
@@ -119,36 +141,38 @@ pub const Environment = struct {
     pending: ?Pending = null,
     locals: std.ArrayListUnmanaged(?*Reference) = .{},
     frames: std.ArrayListUnmanaged(usize) = .{},
+    leases: std.ArrayListUnmanaged(Lease) = .{},
 
-    fn local(self: *Environment, class: *Class) ?*Reference {
+    fn local(self: *Environment, object: Object) ?*Reference {
         const allocator = self.vm.allocator;
         const reference = allocator.create(Reference) catch {
             self.pending = .out_of_memory;
             return null;
         };
-        reference.* = .{ .class = class };
+        reference.* = .{ .object = object };
         self.locals.append(allocator, reference) catch {
             allocator.destroy(reference);
             self.pending = .out_of_memory;
             return null;
         };
+        object.retain();
         return reference;
     }
 
     fn clearLocals(self: *Environment, start: usize) void {
         for (self.locals.items[start..]) |reference| {
-            if (reference) |value| self.vm.allocator.destroy(value);
+            if (reference) |value| value.destroy(self.vm.allocator);
         }
         self.locals.shrinkRetainingCapacity(start);
     }
 
-    fn resolve(self: *Environment, reference: ?*Reference) ?*Class {
+    fn resolve(self: *Environment, reference: ?*Reference) ?Object {
         const value = reference orelse return null;
         for (self.locals.items) |local_reference| {
-            if (local_reference == value) return value.class;
+            if (local_reference == value) return value.object;
         }
         for (self.vm.globals.items) |global_reference| {
-            if (global_reference == value) return value.class;
+            if (global_reference == value) return value.object;
         }
         return null;
     }
@@ -204,7 +228,7 @@ fn findClass(handle: *EnvironmentHandle, name: [*:0]const u8) callconv(.c) ?*Ref
         environment.pending = .class_not_found;
         return null;
     };
-    return environment.local(class);
+    return environment.local(.{ .class = class });
 }
 
 fn newLocal(handle: *EnvironmentHandle, reference: ?*Reference) callconv(.c) ?*Reference {
@@ -219,7 +243,7 @@ fn deleteLocal(handle: *EnvironmentHandle, reference: ?*Reference) callconv(.c) 
     if (reference == null) return;
     for (environment.locals.items) |*entry| {
         if (entry.* == reference) {
-            environment.vm.allocator.destroy(reference.?);
+            reference.?.destroy(environment.vm.allocator);
             entry.* = null;
             return;
         }
@@ -231,17 +255,18 @@ fn newGlobal(handle: *EnvironmentHandle, reference: ?*Reference) callconv(.c) ?*
     const vm = environment.vm;
     vm.mutex.lock();
     defer vm.mutex.unlock();
-    const class = environment.resolve(reference) orelse return null;
+    const object = environment.resolve(reference) orelse return null;
     const result = vm.allocator.create(Reference) catch {
         environment.pending = .out_of_memory;
         return null;
     };
-    result.* = .{ .class = class };
+    result.* = .{ .object = object };
     vm.globals.append(vm.allocator, result) catch {
         vm.allocator.destroy(result);
         environment.pending = .out_of_memory;
         return null;
     };
+    object.retain();
     return result;
 }
 
@@ -252,7 +277,7 @@ fn deleteGlobal(handle: *EnvironmentHandle, reference: ?*Reference) callconv(.c)
     defer vm.mutex.unlock();
     for (vm.globals.items, 0..) |entry, index| {
         if (entry == reference) {
-            vm.allocator.destroy(vm.globals.swapRemove(index));
+            vm.globals.swapRemove(index).destroy(vm.allocator);
             return;
         }
     }
@@ -263,8 +288,12 @@ fn sameObject(handle: *EnvironmentHandle, a: ?*Reference, b: ?*Reference) callco
     if (a == null or b == null) return @intFromBool(a == b);
     environment.vm.mutex.lock();
     defer environment.vm.mutex.unlock();
-    const class = environment.resolve(a) orelse return 0;
-    return @intFromBool(class == environment.resolve(b));
+    const first = environment.resolve(a) orelse return 0;
+    const second = environment.resolve(b) orelse return 0;
+    return @intFromBool(switch (first) {
+        .class => |class| second == .class and class == second.class,
+        .string => |string| second == .string and string == second.string,
+    });
 }
 
 fn ensureCapacity(handle: *EnvironmentHandle, capacity: i32) callconv(.c) i32 {
@@ -292,9 +321,11 @@ fn popFrame(handle: *EnvironmentHandle, result: ?*Reference) callconv(.c) ?*Refe
     const start = environment.frames.pop() orelse return null;
     environment.vm.mutex.lock();
     defer environment.vm.mutex.unlock();
-    const class = environment.resolve(result);
+    const object = environment.resolve(result);
+    if (object) |value| value.retain();
+    defer if (object) |value| value.release(environment.vm.allocator);
     environment.clearLocals(start);
-    return environment.local(class orelse return null);
+    return environment.local(object orelse return null);
 }
 
 fn findMethod(class: *Class, name: []const u8, signature: []const u8) ?*Method {
@@ -309,7 +340,9 @@ fn registerNatives(handle: *EnvironmentHandle, reference: *Reference, methods: [
     const vm = environment.vm;
     vm.mutex.lock();
     defer vm.mutex.unlock();
-    const class = environment.resolve(reference) orelse return -1;
+    const object = environment.resolve(reference) orelse return -1;
+    if (object != .class) return -1;
+    const class = object.class;
     if (count < 0) return -1;
     for (methods[0..@intCast(count)]) |method| {
         if (method.function == null or findMethod(class, std.mem.span(method.name), std.mem.span(method.signature)) == null) {
@@ -326,7 +359,9 @@ fn unregisterNatives(handle: *EnvironmentHandle, reference: *Reference) callconv
     const environment: *Environment = @fieldParentPtr("functions", handle);
     environment.vm.mutex.lock();
     defer environment.vm.mutex.unlock();
-    const class = environment.resolve(reference) orelse return -1;
+    const object = environment.resolve(reference) orelse return -1;
+    if (object != .class) return -1;
+    const class = object.class;
     for (class.methods) |*method| method.function = null;
     return 0;
 }
@@ -334,6 +369,132 @@ fn unregisterNatives(handle: *EnvironmentHandle, reference: *Reference) callconv
 fn exceptionCheck(handle: *EnvironmentHandle) callconv(.c) u8 {
     const environment: *Environment = @fieldParentPtr("functions", handle);
     return @intFromBool(environment.pending != null);
+}
+
+fn localString(environment: *Environment, string: *String) ?*Reference {
+    return environment.local(.{ .string = string }) orelse {
+        string.destroy(environment.vm.allocator);
+        return null;
+    };
+}
+
+fn newString(handle: *EnvironmentHandle, units: ?[*]const u16, length: i32) callconv(.c) ?*Reference {
+    const environment: *Environment = @fieldParentPtr("functions", handle);
+    if (length < 0 or (units == null and length != 0)) {
+        environment.pending = .invalid_argument;
+        return null;
+    }
+    const string = String.create(environment.vm.allocator, if (units) |data| data[0..@intCast(length)] else &.{}) catch {
+        environment.pending = .out_of_memory;
+        return null;
+    };
+    return localString(environment, string);
+}
+
+fn newStringUtf(handle: *EnvironmentHandle, text: [*:0]const u8) callconv(.c) ?*Reference {
+    const environment: *Environment = @fieldParentPtr("functions", handle);
+    const string = String.fromModified(environment.vm.allocator, std.mem.span(text)) catch |err| {
+        environment.pending = if (err == error.InvalidModifiedUtf8) .invalid_argument else .out_of_memory;
+        return null;
+    };
+    return localString(environment, string);
+}
+
+fn resolveString(environment: *Environment, reference: ?*Reference) ?*String {
+    if (environment.resolve(reference)) |object| {
+        if (object == .string) return object.string;
+    }
+    environment.pending = .invalid_argument;
+    return null;
+}
+
+fn stringLength(handle: *EnvironmentHandle, reference: *Reference) callconv(.c) i32 {
+    const environment: *Environment = @fieldParentPtr("functions", handle);
+    environment.vm.mutex.lock();
+    defer environment.vm.mutex.unlock();
+    const string = resolveString(environment, reference) orelse return 0;
+    return @intCast(string.units.len);
+}
+
+fn stringUtfLength(handle: *EnvironmentHandle, reference: *Reference) callconv(.c) i32 {
+    const environment: *Environment = @fieldParentPtr("functions", handle);
+    environment.vm.mutex.lock();
+    defer environment.vm.mutex.unlock();
+    const string = resolveString(environment, reference) orelse return 0;
+    return @intCast(string.utf.len);
+}
+
+fn pinString(environment: *Environment, reference: *Reference, utf: bool, copied: ?*u8) ?*String {
+    environment.vm.mutex.lock();
+    defer environment.vm.mutex.unlock();
+    const string = resolveString(environment, reference) orelse return null;
+    environment.leases.append(environment.vm.allocator, .{ .string = string, .utf = utf }) catch {
+        environment.pending = .out_of_memory;
+        return null;
+    };
+    string.retain();
+    if (copied) |output| output.* = 0;
+    return string;
+}
+
+fn stringChars(handle: *EnvironmentHandle, reference: *Reference, copied: ?*u8) callconv(.c) ?[*]const u16 {
+    const environment: *Environment = @fieldParentPtr("functions", handle);
+    return (pinString(environment, reference, false, copied) orelse return null).units.ptr;
+}
+
+fn stringUtfChars(handle: *EnvironmentHandle, reference: *Reference, copied: ?*u8) callconv(.c) ?[*:0]const u8 {
+    const environment: *Environment = @fieldParentPtr("functions", handle);
+    return (pinString(environment, reference, true, copied) orelse return null).utf.ptr;
+}
+
+fn unpinString(environment: *Environment, reference: *Reference, address: usize, utf: bool) void {
+    environment.vm.mutex.lock();
+    defer environment.vm.mutex.unlock();
+    const string = resolveString(environment, reference) orelse return;
+    const expected = if (utf) @intFromPtr(string.utf.ptr) else @intFromPtr(string.units.ptr);
+    if (address != expected) return;
+    for (environment.leases.items, 0..) |lease, index| {
+        if (lease.string == string and lease.utf == utf) {
+            _ = environment.leases.swapRemove(index);
+            string.release(environment.vm.allocator);
+            return;
+        }
+    }
+}
+
+fn releaseStringChars(handle: *EnvironmentHandle, reference: *Reference, chars: [*]const u16) callconv(.c) void {
+    const environment: *Environment = @fieldParentPtr("functions", handle);
+    unpinString(environment, reference, @intFromPtr(chars), false);
+}
+
+fn releaseStringUtfChars(handle: *EnvironmentHandle, reference: *Reference, chars: [*:0]const u8) callconv(.c) void {
+    const environment: *Environment = @fieldParentPtr("functions", handle);
+    unpinString(environment, reference, @intFromPtr(chars), true);
+}
+
+fn stringRegion(environment: *Environment, reference: *Reference, start: i32, length: i32) ?[]const u16 {
+    const string = resolveString(environment, reference) orelse return null;
+    if (start < 0 or length < 0 or start > string.units.len or length > string.units.len - @as(usize, @intCast(start))) {
+        environment.pending = .string_bounds;
+        return null;
+    }
+    return string.units[@intCast(start)..][0..@intCast(length)];
+}
+
+fn getStringRegion(handle: *EnvironmentHandle, reference: *Reference, start: i32, length: i32, output: [*]u16) callconv(.c) void {
+    const environment: *Environment = @fieldParentPtr("functions", handle);
+    environment.vm.mutex.lock();
+    defer environment.vm.mutex.unlock();
+    const units = stringRegion(environment, reference, start, length) orelse return;
+    @memcpy(output[0..units.len], units);
+}
+
+fn getStringUtfRegion(handle: *EnvironmentHandle, reference: *Reference, start: i32, length: i32, output: [*]u8) callconv(.c) void {
+    const environment: *Environment = @fieldParentPtr("functions", handle);
+    environment.vm.mutex.lock();
+    defer environment.vm.mutex.unlock();
+    const units = stringRegion(environment, reference, start, length) orelse return;
+    _ = strings.encode(units, output);
 }
 
 fn exceptionClear(handle: *EnvironmentHandle) callconv(.c) void {
@@ -348,7 +509,7 @@ fn fatalError(_: *EnvironmentHandle, message: [*:0]const u8) callconv(.c) noretu
 
 const invocation_table: [8]Entry = .{ null, null, null, null, @ptrCast(&attachThread), @ptrCast(&detachThread), @ptrCast(&getEnv), @ptrCast(&attachThread) };
 
-// Class references and native registration only; unsupported JNI entries remain null.
+// Unsupported JNI entries remain null until their Android contracts are implemented.
 const native_table: [233]Entry = table: {
     var entries: [233]Entry = @splat(null);
     entries[4] = @ptrCast(&getVersion);
@@ -363,9 +524,21 @@ const native_table: [233]Entry = table: {
     entries[24] = @ptrCast(&sameObject);
     entries[25] = @ptrCast(&newLocal);
     entries[26] = @ptrCast(&ensureCapacity);
+    entries[163] = @ptrCast(&newString);
+    entries[164] = @ptrCast(&stringLength);
+    entries[165] = @ptrCast(&stringChars);
+    entries[166] = @ptrCast(&releaseStringChars);
+    entries[167] = @ptrCast(&newStringUtf);
+    entries[168] = @ptrCast(&stringUtfLength);
+    entries[169] = @ptrCast(&stringUtfChars);
+    entries[170] = @ptrCast(&releaseStringUtfChars);
     entries[215] = @ptrCast(&registerNatives);
     entries[216] = @ptrCast(&unregisterNatives);
     entries[219] = @ptrCast(&getVm);
+    entries[220] = @ptrCast(&getStringRegion);
+    entries[221] = @ptrCast(&getStringUtfRegion);
+    entries[224] = @ptrCast(&stringChars);
+    entries[225] = @ptrCast(&releaseStringChars);
     entries[228] = @ptrCast(&exceptionCheck);
     break :table entries;
 };
