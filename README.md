@@ -41,6 +41,8 @@ Socket operations use checked Linux AArch64 layouts, with Android's 32-bit
 Android flags, errors and result layouts through firmware libc. Numeric lookups
 are tested; hostname DNS remains unverified and legacy host-database adapters
 remain unfinished.
+Android logging writes INFO and higher to stderr, preserves errno and bounds
+formatted messages as liblog does. Assertions emit their details and abort.
 
 Build with Zig 0.14.1:
 
@@ -98,6 +100,8 @@ structure bounds and thread identity.
 bounds checks using local sockets and child processes.
 `netdb-test` checks numeric IPv4/IPv6 results, independent linked-list lifetimes,
 hint validation and reverse-lookup buffer/error behavior without external DNS.
+`log-test` checks formatted output, truncation, filtering, errno preservation
+and assertion termination.
 `locale-test` checks locale aliases, thread/global selection, byte-width reporting,
 base-handle lifetime, C-locale parsing, collation and Android monetary conventions.
 `multibyte-test` checks split UTF-8 sequences, malformed input, state boundaries,
