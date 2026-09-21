@@ -18,6 +18,20 @@ var region_size: usize = 0;
 var stride: usize = 0;
 var used = std.atomic.Value(usize).init(0);
 
+fn isUnlinked(fd: c_int, info: std.posix.Stat) bool {
+    if (info.nlink == 0) return true;
+    if (@import("builtin").os.tag != .linux) return false;
+
+    // Some FUSE drivers retain nlink=1 after unlink; procfs marks the detached name.
+    var descriptor_buffer: [64]u8 = undefined;
+    const descriptor = std.fmt.bufPrint(&descriptor_buffer, "/proc/self/fd/{d}", .{fd}) catch return false;
+    var target_buffer: [std.fs.max_path_bytes]u8 = undefined;
+    const target = std.posix.readlink(descriptor, &target_buffer) catch return false;
+    if (!std.mem.endsWith(u8, target, " (deleted)")) return false;
+    const named = std.posix.fstatat(std.posix.AT.FDCWD, target, 0) catch |err| return err == error.FileNotFound;
+    return named.dev != info.dev or named.ino != info.ino;
+}
+
 // The caller supplies a new, unlinked file and the verified IL2CPP pool callsite.
 // Install before VM workers start; the mapping must outlive all metadata pools.
 pub export fn metadata_install(fd: c_int, callbacks: *const Callbacks, register: Register, caller: usize, region: usize, capacity: usize) bool {
@@ -25,7 +39,7 @@ pub export fn metadata_install(fd: c_int, callbacks: *const Callbacks, register:
     if (capacity % std.heap.page_size_min != 0) return false;
     const step = std.math.add(usize, region, std.heap.page_size_min - 1) catch return false;
     const info = std.posix.fstat(fd) catch return false;
-    if (info.nlink != 0 or !std.posix.S.ISREG(info.mode) or info.size < 0 or info.size != capacity) return false;
+    if (!std.posix.S.ISREG(info.mode) or info.size < 0 or info.size != capacity or !isUnlinked(fd, info)) return false;
     const memory = std.posix.mmap(null, capacity, std.posix.PROT.READ | std.posix.PROT.WRITE, .{ .TYPE = .SHARED }, fd, 0) catch return false;
     original = callbacks.*;
     pool_return = caller;
@@ -160,11 +174,11 @@ test "rejects unsuitable backing without changing VM callbacks" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     defer Fixture.reset();
-    const file = try tmp.dir.createFile("linked", .{ .read = true });
+    const file = try tmp.dir.createFile("linked (deleted)", .{ .read = true });
     defer file.close();
     try file.setEndPos(65536);
     try std.testing.expect(!metadata_install(file.handle, &Fixture.callbacks, Fixture.register, 123, 65504, 65536));
-    try tmp.dir.deleteFile("linked");
+    try tmp.dir.deleteFile("linked (deleted)");
     try std.testing.expect(!metadata_install(file.handle, &Fixture.callbacks, Fixture.register, 123, 65504, 131072));
     try std.testing.expect(!metadata_install(file.handle, &Fixture.callbacks, Fixture.register, 123, 65504, 65535));
     try std.testing.expect(Fixture.installed == null);
