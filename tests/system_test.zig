@@ -9,6 +9,7 @@ const c = @cImport({
     @cInclude("string.h");
     @cInclude("errno.h");
     @cInclude("fcntl.h");
+    @cInclude("sys/mman.h");
 });
 const equal = std.testing.expectEqual;
 fn function(comptime T: type, name: []const u8) T {
@@ -130,4 +131,45 @@ test "prctl changes only the test thread name and restores it" {
     var name: [16]u8 = undefined;
     try equal(0, prctl(16, &name, @as(c_ulong, 0), @as(c_ulong, 0), @as(c_ulong, 0)));
     try std.testing.expectEqualStrings("dave-abi-test", std.mem.sliceTo(&name, 0));
+}
+
+test "process memory reads preserve vectors, partial results and kernel errors" {
+    const Iovec = extern struct { base: ?*anyopaque, length: usize };
+    const read = function(*const fn (c_int, [*]const Iovec, c_ulong, [*]const Iovec, c_ulong, c_ulong) callconv(.c) isize, "process_vm_readv");
+    const source = [_]u8{ 1, 2, 3, 4, 5, 6, 7, 8 };
+    var output: [10]u8 = @splat(0xa5);
+    const local = [_]Iovec{
+        .{ .base = &output[1], .length = 3 },
+        .{ .base = &output[4], .length = 5 },
+    };
+    const remote = [_]Iovec{
+        .{ .base = @constCast(&source[0]), .length = 5 },
+        .{ .base = @constCast(&source[5]), .length = 3 },
+    };
+    try equal(8, read(c.getpid(), &local, local.len, &remote, remote.len, 0));
+    try std.testing.expectEqualSlices(u8, &source, output[1..9]);
+    try equal(0xa5, output[0]);
+    try equal(0xa5, output[9]);
+    output = @splat(0xa5);
+    try equal(0, read(c.getpid(), &local, 0, &remote, remote.len, 0));
+    try equal(-1, read(c.getpid(), &local, local.len, &remote, remote.len, 1));
+    try equal(c.EINVAL, std.c._errno().*);
+    try std.testing.expect(std.mem.allEqual(u8, &output, 0xa5));
+
+    const page_size: usize = @intCast(c.sysconf(c._SC_PAGESIZE));
+    const inaccessible = c.mmap(null, page_size, c.PROT_NONE, c.MAP_PRIVATE | c.MAP_ANONYMOUS, -1, 0);
+    try std.testing.expect(inaccessible != c.MAP_FAILED);
+    defer _ = c.munmap(inaccessible, page_size);
+    const bad = [_]Iovec{.{ .base = inaccessible, .length = 5 }};
+    try equal(-1, read(c.getpid(), &local, local.len, &bad, bad.len, 0));
+    try equal(c.EFAULT, std.c._errno().*);
+    try std.testing.expect(std.mem.allEqual(u8, &output, 0xa5));
+    try equal(-1, read(c.getpid(), &bad, bad.len, &remote, remote.len, 0));
+    try equal(c.EFAULT, std.c._errno().*);
+
+    const partial = [_]Iovec{ .{ .base = @constCast(&source[0]), .length = 3 }, bad[0] };
+    try equal(3, read(c.getpid(), &local, local.len, &partial, partial.len, 0));
+    try std.testing.expectEqualSlices(u8, source[0..3], output[1..4]);
+    try equal(0xa5, output[0]);
+    try std.testing.expect(std.mem.allEqual(u8, output[4..], 0xa5));
 }

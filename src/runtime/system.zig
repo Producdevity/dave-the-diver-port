@@ -44,6 +44,7 @@ comptime {
     std.debug.assert(c.FIONREAD == 0x541b and c.FIONBIO == 0x5421);
     std.debug.assert(c.SIOCGIFCONF == 0x8912 and c.SIOCGIFFLAGS == 0x8913 and c.SIOCGIFADDR == 0x8915);
     std.debug.assert(@sizeOf(c.struct_iovec) == 16 and @alignOf(c.struct_iovec) == 8);
+    std.debug.assert(@offsetOf(c.struct_iovec, "iov_base") == 0 and @offsetOf(c.struct_iovec, "iov_len") == 8);
     std.debug.assert(@sizeOf(c.struct_ifreq) == 40 and @offsetOf(c.struct_ifreq, "ifr_ifru") == 16);
     std.debug.assert(@sizeOf(c.struct_ifconf) == 16 and @offsetOf(c.struct_ifconf, "ifc_ifcu") == 8);
 }
@@ -77,7 +78,7 @@ pub fn lookup(name: []const u8) ?usize {
     if (std.mem.eql(u8, name, "sysconf")) return @intFromPtr(&bionic_sysconf);
     if (std.mem.eql(u8, name, "gettid")) return @intFromPtr(&bionic_gettid);
     if (std.mem.eql(u8, name, "ioctl")) return @intFromPtr(&bionic_ioctl);
-    inline for (.{ "getpid", "getuid", "geteuid", "getegid", "getenv", "setenv", "unsetenv", "sched_yield", "getpriority", "setpriority", "getauxval", "uname", "gethostname", "isatty", "syscall", "prctl" }) |symbol| {
+    inline for (.{ "getpid", "getuid", "geteuid", "getegid", "getenv", "setenv", "unsetenv", "sched_yield", "getpriority", "setpriority", "getauxval", "uname", "gethostname", "isatty", "syscall", "prctl", "process_vm_readv" }) |symbol| {
         if (std.mem.eql(u8, name, symbol)) return @intFromPtr(&@field(c, symbol));
     }
     return null;
