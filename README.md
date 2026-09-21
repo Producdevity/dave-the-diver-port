@@ -53,6 +53,9 @@ Owned AArch64 jump buffers preserve registers and signal masks within Android's
 buffer size, with corruption and cross-thread checks.
 Unity's inflate imports use the firmware's zlib with the Android AArch64 stream
 layout, including guest allocation callbacks and zlib's version/size checks.
+Compiled Android resource tables resolve package/type/name identifiers directly
+from stored or deflated APK entries. Resource values and configuration selection
+remain unfinished.
 
 Build with Zig 0.14.1:
 
