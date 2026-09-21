@@ -11,9 +11,11 @@ build 1.0.35, using Unity 6000.0.78f1 and IL2CPP. Game binaries and assets are
 supplied by the user and are not included.
 
 The JNI bootstrap handles native thread attachment, references, Java strings and
-native method registration. Original `libmain.so` registration and string handoff
-are verified on muOS and KNULLI. The guest-library set loads explicitly registered
-images through their declared dependencies and retains mappings until shutdown.
+native method registration. String decoding preserves UTF-16 and JNI modified
+UTF-8, with replacement of malformed ordinary UTF-8 input. Original `libmain.so`
+registration and string handoff are verified on muOS and KNULLI. The guest-library
+set loads explicitly registered images through their declared dependencies and
+retains mappings until shutdown.
 The Android dynamic-loader bridge supports explicit guest handles and thread-local
 errors; global/default/next scopes remain unsupported. JNI method dispatch and
 Android services remain unfinished.

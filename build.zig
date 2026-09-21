@@ -42,10 +42,17 @@ pub fn build(b: *std.Build) void {
     const jni_tests = b.addTest(.{ .root_source_file = b.path("tests/jni_test.zig"), .target = b.graph.host });
     jni_tests.root_module.addImport("jni", b.createModule(.{ .root_source_file = b.path("src/runtime/jni.zig") }));
     test_step.dependOn(&b.addRunArtifact(jni_tests).step);
+    const string_module = b.createModule(.{ .root_source_file = b.path("src/runtime/jni_string.zig") });
+    const string_tests = b.addTest(.{ .root_source_file = b.path("tests/jni_string_test.zig"), .target = b.graph.host });
+    string_tests.root_module.addImport("jni_string", string_module);
+    test_step.dependOn(&b.addRunArtifact(string_tests).step);
     const fmt_step = b.step("fmt-check", "Check Zig formatting");
-    fmt_step.dependOn(&b.addFmt(.{ .paths = &.{ "build.zig", "src", "tests/loader_test.zig", "tests/libraries_test.zig", "tests/dlfcn_test.zig", "tests/threads_test.zig", "tests/libc_test.zig", "tests/filesystem_test.zig", "tests/stdio_test.zig", "tests/time_test.zig", "tests/semaphore_test.zig", "tests/system_test.zig", "tests/zlib_test.zig", "tests/resources_test.zig", "tests/socket_test.zig", "tests/netdb_test.zig", "tests/log_test.zig", "tests/jump_test.zig", "tests/locale_test.zig", "tests/multibyte_test.zig", "tests/looper_test.zig", "tests/bundle_test.zig", "tests/audio_test.zig", "tests/sync_test.zig", "tests/signals_test.zig", "tests/jni_test.zig" }, .check = true }).step);
+    fmt_step.dependOn(&b.addFmt(.{ .paths = &.{ "build.zig", "src", "tests/loader_test.zig", "tests/libraries_test.zig", "tests/dlfcn_test.zig", "tests/threads_test.zig", "tests/libc_test.zig", "tests/filesystem_test.zig", "tests/stdio_test.zig", "tests/time_test.zig", "tests/semaphore_test.zig", "tests/system_test.zig", "tests/zlib_test.zig", "tests/resources_test.zig", "tests/socket_test.zig", "tests/netdb_test.zig", "tests/log_test.zig", "tests/jump_test.zig", "tests/locale_test.zig", "tests/multibyte_test.zig", "tests/looper_test.zig", "tests/bundle_test.zig", "tests/audio_test.zig", "tests/sync_test.zig", "tests/signals_test.zig", "tests/jni_test.zig", "tests/jni_string_test.zig" }, .check = true }).step);
 
     const device_tests = b.step("device-tests", "Build native ARM64 runtime tests");
+    const native_string_tests = b.addTest(.{ .name = "jni-string-test", .root_source_file = b.path("tests/jni_string_test.zig"), .target = target, .optimize = .ReleaseSafe });
+    native_string_tests.root_module.addImport("jni_string", string_module);
+    device_tests.dependOn(&b.addInstallArtifact(native_string_tests, .{}).step);
     const native_resource_tests = b.addTest(.{ .name = "resources-test", .root_source_file = b.path("tests/resources_test.zig"), .target = target, .optimize = .ReleaseSafe });
     native_resource_tests.root_module.addImport("resources", resource_module);
     native_resource_tests.linkLibC();

@@ -39,6 +39,50 @@ pub const String = struct {
         return create(allocator, units.items);
     }
 
+    // Ordinary UTF-8 replaces each maximal ill-formed prefix with U+FFFD.
+    pub fn fromUtf8(allocator: std.mem.Allocator, bytes: []const u8) !*String {
+        if (bytes.len > std.math.maxInt(i32)) return error.OutOfMemory;
+        var units = std.ArrayList(u16).init(allocator);
+        defer units.deinit();
+        var index: usize = 0;
+        while (index < bytes.len) {
+            const first = bytes[index];
+            index += 1;
+            if (first < 0x80) {
+                try units.append(first);
+                continue;
+            }
+            const count: usize = switch (first) {
+                0xc2...0xdf => 2,
+                0xe0...0xef => 3,
+                0xf0...0xf4 => 4,
+                else => {
+                    try units.append(0xfffd);
+                    continue;
+                },
+            };
+            var point: u21 = first & @as(u8, if (count == 2) 0x1f else if (count == 3) 0x0f else 0x07);
+            var consumed: usize = 1;
+            while (consumed < count and index < bytes.len) : (consumed += 1) {
+                const next = bytes[index];
+                const lower: u8 = if (consumed == 1 and first == 0xe0) 0xa0 else if (consumed == 1 and first == 0xf0) 0x90 else 0x80;
+                const upper: u8 = if (consumed == 1 and first == 0xed) 0x9f else if (consumed == 1 and first == 0xf4) 0x8f else 0xbf;
+                if (next < lower or next > upper) break;
+                point = (point << 6) | (next & 0x3f);
+                index += 1;
+            }
+            if (consumed != count) {
+                try units.append(0xfffd);
+            } else if (point < 0x10000) {
+                try units.append(@intCast(point));
+            } else {
+                try units.append(@intCast(0xd800 + ((point - 0x10000) >> 10)));
+                try units.append(@intCast(0xdc00 + ((point - 0x10000) & 0x3ff)));
+            }
+        }
+        return create(allocator, units.items);
+    }
+
     pub fn retain(self: *String) void {
         _ = self.references.fetchAdd(1, .monotonic);
     }
