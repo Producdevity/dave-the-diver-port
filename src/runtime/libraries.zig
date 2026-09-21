@@ -5,7 +5,7 @@ const c = @cImport({
 });
 
 pub const Entry = struct {
-    image: elf.Image,
+    image: ?elf.Image,
     path: [:0]const u8,
     scope: std.ArrayListUnmanaged(*Entry) = .{},
     state: enum { registered, loading, ready, failed } = .registered,
@@ -77,8 +77,8 @@ pub const Set = struct {
         self.lock();
         defer self.unlock();
         if (self.stopping) return error.LibrarySetStopping;
-        const entry = self.find(name) orelse return error.UnknownLibrary;
-        if (no_load and entry.state != .ready and !(entry.state == .loading and entry.image.initialized))
+        const entry = self.find(name) orelse if (self.isExternal(name)) try self.externalEntry(name) else return error.UnknownLibrary;
+        if (no_load and entry.state != .ready and !(entry.state == .loading and entry.image.?.initialized))
             return error.LibraryNotLoaded;
         self.started = true;
         self.load_depth += 1;
@@ -102,7 +102,9 @@ pub const Set = struct {
         defer self.unlock();
         const entry = try self.check(handle);
         if (entry.references == 0) return error.LibraryHandleClosed;
-        if (try entry.image.findExport(name)) |address| return address;
+        if (entry.image) |*image| {
+            if (try image.findExport(name)) |address| return address;
+        }
         return self.lookupScope(entry, name);
     }
 
@@ -110,7 +112,7 @@ pub const Set = struct {
         self.lock();
         defer self.unlock();
         for (self.entries.items) |entry| {
-            const image = &entry.image;
+            const image = if (entry.image) |*value| value else continue;
             if (!image.linked) continue;
             const base = @intFromPtr(image.mapping.ptr);
             if (address < base) continue;
@@ -151,7 +153,7 @@ pub const Set = struct {
         self.lock();
         defer self.unlock();
         const entry = self.entries.items[index];
-        return if (entry.image.linked) entry else null;
+        return if (entry.image != null and entry.image.?.linked) entry else null;
     }
 
     pub fn endIteration(self: *Set) void {
@@ -181,11 +183,11 @@ pub const Set = struct {
         var index = self.initialized.items.len;
         while (index != 0) {
             index -= 1;
-            const image = &self.initialized.items[index].image;
+            const image = &self.initialized.items[index].image.?;
             if (!image.finalized) try image.finalize();
         }
         for (self.entries.items) |entry| {
-            entry.image.close();
+            if (entry.image) |*image| image.close();
             entry.scope.deinit(self.allocator);
             self.allocator.free(entry.path);
             self.allocator.destroy(entry);
@@ -198,7 +200,7 @@ pub const Set = struct {
         switch (entry.state) {
             .ready => return,
             .failed => return error.LibraryLoadFailed,
-            .loading => return if (entry.image.initialized) {} else error.CyclicLibraryDependency,
+            .loading => return if (entry.image.?.initialized) {} else error.CyclicLibraryDependency,
             .registered => {},
         }
         entry.state = .loading;
@@ -208,20 +210,20 @@ pub const Set = struct {
         while (index < entry.scope.items.len) : (index += 1) {
             try self.appendDependencies(entry, entry.scope.items[index]);
         }
-        var dependencies = entry.image.dependencies();
+        var dependencies = entry.image.?.dependencies();
         while (try dependencies.next()) |name| {
             if (self.find(name)) |dependency| try self.load(dependency);
         }
         var context = Context{ .set = self, .entry = entry };
-        try entry.image.link(.{ .context = &context, .lookup = lookup });
+        try entry.image.?.link(.{ .context = &context, .lookup = lookup });
         self.additions +%= 1;
-        try entry.image.initialize();
+        try entry.image.?.initialize();
         self.initialized.appendAssumeCapacity(entry);
         entry.state = .ready;
     }
 
     fn appendDependencies(self: *Set, root: *Entry, parent: *Entry) !void {
-        var dependencies = parent.image.dependencies();
+        var dependencies = parent.image.?.dependencies();
         while (try dependencies.next()) |name| {
             if (self.isExternal(name)) continue;
             const dependency = self.find(name) orelse return error.UnknownLibraryDependency;
@@ -239,14 +241,15 @@ pub const Set = struct {
 
     fn lookupScope(self: *Set, entry: *Entry, name: [:0]const u8) !?usize {
         for (entry.scope.items) |dependency| {
-            if (try dependency.image.findExport(name)) |address| return address;
+            if (try dependency.image.?.findExport(name)) |address| return address;
         }
         return self.external.lookup(self.external.context, name);
     }
 
     fn find(self: *Set, name: []const u8) ?*Entry {
         for (self.entries.items) |entry| {
-            if (std.mem.eql(u8, entry.path, name) or std.mem.eql(u8, entry.image.soname.?, name)) return entry;
+            if (std.mem.eql(u8, entry.path, name) or
+                (entry.image != null and std.mem.eql(u8, entry.image.?.soname.?, name))) return entry;
         }
         return null;
     }
@@ -256,6 +259,17 @@ pub const Set = struct {
             if (std.mem.eql(u8, library, name)) return true;
         }
         return false;
+    }
+
+    fn externalEntry(self: *Set, name: []const u8) !*Entry {
+        const path = try self.allocator.dupeZ(u8, name);
+        errdefer self.allocator.free(path);
+        const entry = try self.allocator.create(Entry);
+        errdefer self.allocator.destroy(entry);
+        // Configured external libraries are resident in the resolver's host runtime.
+        entry.* = .{ .image = null, .path = path, .state = .ready };
+        try self.entries.append(self.allocator, entry);
+        return entry;
     }
 
     fn check(self: *Set, handle: *Entry) !*Entry {

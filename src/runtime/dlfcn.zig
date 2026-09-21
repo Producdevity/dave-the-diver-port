@@ -173,10 +173,10 @@ pub export fn bionic_dl_iterate_phdr(callback: PhdrCallback, data: ?*anyopaque) 
         for (0..snapshot.count) |index| {
             const library = set.iterationEntry(index) orelse continue;
             var info: PhdrInfo = .{
-                .address = @intFromPtr(library.image.mapping.ptr),
+                .address = @intFromPtr(library.image.?.mapping.ptr),
                 .name = library.path.ptr,
-                .headers = &library.image.headers,
-                .count = @intCast(library.image.header_count),
+                .headers = &library.image.?.headers,
+                .count = @intCast(library.image.?.header_count),
                 .additions = counts[0] +% snapshot.additions,
                 .removals = counts[1],
                 .tls_module = 0,

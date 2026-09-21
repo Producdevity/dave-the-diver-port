@@ -24,13 +24,38 @@ fn lookup(_: ?*anyopaque, name: [:0]const u8) ?usize {
     return null;
 }
 
-fn worker(set: *libraries.Set) void {
+fn worker(set: *libraries.Set, name: []const u8, symbol: [:0]const u8) void {
     for (0..100) |_| {
-        const handle = set.open("libdependent.so") catch @panic("concurrent open failed");
-        const address = set.symbol(handle, "fixture_run") catch @panic("concurrent lookup failed");
+        const handle = set.open(name) catch @panic("concurrent open failed");
+        const address = set.symbol(handle, symbol) catch @panic("concurrent lookup failed");
         std.debug.assert(address != null);
         set.close(handle) catch @panic("concurrent close failed");
     }
+}
+
+fn externalScenario(allocator: std.mem.Allocator) !void {
+    const set = try libraries.Set.create(allocator, .{ .lookup = lookup }, &.{"libhost.so"});
+    defer set.deinit() catch @panic("external cleanup failed");
+    try std.testing.expectError(error.UnknownLibrary, set.open("libunknown.so"));
+    const handle = try set.openLoaded("libhost.so");
+    try std.testing.expectEqual(null, handle.image);
+    const second = try set.open("libhost.so");
+    try std.testing.expectEqual(handle, second);
+    try std.testing.expectEqual(@intFromPtr(&finalized), try set.symbol(handle, "host_finalize"));
+    try std.testing.expectEqual(null, try set.symbol(handle, "unknown_symbol"));
+    try std.testing.expectError(error.LibraryHandlesOpen, set.deinit());
+    const snapshot = set.beginIteration();
+    try std.testing.expectEqual(0, snapshot.additions);
+    for (0..snapshot.count) |index| try std.testing.expectEqual(null, set.iterationEntry(index));
+    set.endIteration();
+    try std.testing.expectEqual(null, set.addressInfo(@intFromPtr(&finalized)));
+    try set.close(handle);
+    try set.close(second);
+    try std.testing.expectError(error.LibraryHandleClosed, set.close(handle));
+    try std.testing.expectError(error.LibraryHandleClosed, set.symbol(handle, "host_finalize"));
+    const reopened = try set.openLoaded("libhost.so");
+    try std.testing.expectEqual(handle, reopened);
+    try set.close(reopened);
 }
 
 fn allocationScenario(allocator: std.mem.Allocator, fixture: []const u8, dependent: []const u8) !void {
@@ -66,7 +91,7 @@ pub fn main() !void {
     try std.testing.expectError(error.LibraryHandlesOpen, active.deinit());
     try std.testing.expectError(error.InvalidLibraryHandle, active.close(@ptrFromInt(16)));
     var threads: [4]std.Thread = undefined;
-    for (&threads) |*thread| thread.* = try std.Thread.spawn(.{}, worker, .{active});
+    for (&threads) |*thread| thread.* = try std.Thread.spawn(.{}, worker, .{ active, "libdependent.so", "fixture_run" });
     for (threads) |thread| thread.join();
     const second = try active.open(args[2]);
     try std.testing.expect(second == dependent);
@@ -88,5 +113,11 @@ pub fn main() !void {
     try std.testing.expectError(error.LibraryLoadFailed, incomplete.open("libdependent.so"));
     try incomplete.deinit();
     try std.testing.checkAllAllocationFailures(allocator, allocationScenario, .{ args[1], args[2] });
-    std.debug.print("Passed: guest dependencies, scoped symbols, constructor reentry, concurrent handles, retained mappings, ordered shutdown and allocation-failure cleanup\n", .{});
+    try externalScenario(allocator);
+    try std.testing.checkAllAllocationFailures(allocator, externalScenario, .{});
+    const external = try libraries.Set.create(allocator, .{ .lookup = lookup }, &.{"libhost.so"});
+    for (&threads) |*thread| thread.* = try std.Thread.spawn(.{}, worker, .{ external, "libhost.so", "host_finalize" });
+    for (threads) |thread| thread.join();
+    try external.deinit();
+    std.debug.print("Passed: guest dependencies, scoped symbols, constructor reentry, concurrent guest/external handles, retained mappings, ordered shutdown and allocation-failure cleanup\n", .{});
 }

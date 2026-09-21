@@ -16,9 +16,9 @@ UTF-8, with replacement of malformed ordinary UTF-8 input. Original `libmain.so`
 registration and string handoff are verified on muOS and KNULLI. The guest-library
 set loads explicitly registered images through their declared dependencies and
 retains mappings until shutdown.
-The Android dynamic-loader bridge supports explicit guest handles and thread-local
-errors; global/default/next scopes remain unsupported. JNI method dispatch and
-Android services remain unfinished.
+The Android dynamic-loader bridge supports handles for guest images and configured
+resident firmware libraries, with thread-local errors; global/default/next scopes
+remain unsupported. JNI method dispatch and Android services remain unfinished.
 Thread adapters translate Android attributes to firmware pthreads and provide
 stack queries, thread-local keys and one-time initialization. Raw Android TLS
 accesses still need integration validation.
@@ -92,7 +92,8 @@ Linux builds target kernel 4.9 or newer, including muOS H700 devices.
 UTF-16/modified UTF-8 strings, including allocation failure cleanup.
 `bundle-test` runs the asset bundle regressions on the device.
 `libraries-test /path/to/libfixture.so /path/to/libdependent.so` checks guest
-dependency loading, concurrent handles, constructor reentry and shutdown cleanup.
+dependency loading, concurrent guest/firmware handles, constructor reentry and
+shutdown cleanup.
 `dlfcn-test /path/to/libfixture.so` checks the Android loader ABI, supported flags,
 handle lookup, retained mappings and thread-local errors. Libraries use eager
 relocation for both LAZY and NOW; NOLOAD checks resident images, and NODELETE
