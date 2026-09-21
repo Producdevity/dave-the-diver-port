@@ -51,6 +51,8 @@ firmware lookup for native addresses. Paths remain valid until loader shutdown.
 lookups. Active iterations prevent guest mappings from being destroyed.
 Owned AArch64 jump buffers preserve registers and signal masks within Android's
 buffer size, with corruption and cross-thread checks.
+Unity's inflate imports use the firmware's zlib with the Android AArch64 stream
+layout, including guest allocation callbacks and zlib's version/size checks.
 
 Build with Zig 0.14.1:
 
@@ -113,6 +115,8 @@ hint validation and reverse-lookup buffer/error behavior without external DNS.
 and assertion termination.
 `jump-test` uses C callers and an assembly fixture to check return values,
 callee-saved registers, signal masks, buffer bounds and invalid-jump termination.
+`zlib-test` checks fragmented raw/zlib/gzip input, corrupt streams, ABI mismatch,
+guest allocation callbacks and allocation failure against the firmware library.
 `locale-test` checks locale aliases, thread/global selection, byte-width reporting,
 base-handle lifetime, C-locale parsing, collation and Android monetary conventions.
 `multibyte-test` checks split UTF-8 sequences, malformed input, state boundaries,
