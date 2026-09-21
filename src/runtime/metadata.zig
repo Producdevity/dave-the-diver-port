@@ -11,6 +11,7 @@ pub const Callbacks = extern struct {
 };
 pub const Register = *const fn (*const Callbacks) callconv(.c) void;
 
+var snapshot_fd: c_int = -1;
 var backing: ?[]align(std.heap.page_size_min) u8 = null;
 var original: Callbacks = undefined;
 var pool_return: usize = 0;
@@ -33,14 +34,28 @@ fn isUnlinked(fd: c_int, info: std.posix.Stat) bool {
 }
 
 // The caller supplies a new, unlinked file and the verified IL2CPP pool callsite.
-// Install before VM workers start; the mapping must outlive all metadata pools.
+// Install before VM workers start or while paused; the mapping must outlive all pools.
 pub export fn metadata_install(fd: c_int, callbacks: *const Callbacks, register: Register, caller: usize, region: usize, capacity: usize) bool {
+    return install(fd, callbacks, register, caller, region, capacity, false);
+}
+
+pub export fn metadata_install_snapshot(fd: c_int, callbacks: *const Callbacks, register: Register, caller: usize, region: usize, capacity: usize) bool {
+    return install(fd, callbacks, register, caller, region, capacity, true);
+}
+
+fn install(fd: c_int, callbacks: *const Callbacks, register: Register, caller: usize, region: usize, capacity: usize, snapshot: bool) bool {
     if (backing != null or caller == 0 or region == 0 or region > capacity) return false;
     if (capacity % std.heap.page_size_min != 0) return false;
     const step = std.math.add(usize, region, std.heap.page_size_min - 1) catch return false;
     const info = std.posix.fstat(fd) catch return false;
     if (!std.posix.S.ISREG(info.mode) or info.size < 0 or info.size != capacity or !isUnlinked(fd, info)) return false;
-    const memory = std.posix.mmap(null, capacity, std.posix.PROT.READ | std.posix.PROT.WRITE, .{ .TYPE = .SHARED }, fd, 0) catch return false;
+    const owned_fd = if (snapshot) std.posix.dup(fd) catch return false else -1;
+    const flags: std.posix.MAP = if (snapshot) .{ .TYPE = .PRIVATE, .ANONYMOUS = true } else .{ .TYPE = .SHARED };
+    const memory = std.posix.mmap(null, capacity, std.posix.PROT.READ | std.posix.PROT.WRITE, flags, if (snapshot) -1 else fd, 0) catch {
+        if (owned_fd >= 0) std.posix.close(owned_fd);
+        return false;
+    };
+    snapshot_fd = owned_fd;
     original = callbacks.*;
     pool_return = caller;
     region_size = region;
@@ -111,11 +126,31 @@ pub export fn metadata_bytes() usize {
 }
 
 pub export fn metadata_reclaim() bool {
+    if (snapshot_fd >= 0) return false;
     const memory = backing orelse return false;
     const length = used.load(.monotonic);
     if (length == 0) return true;
     std.posix.msync(memory[0..length], std.posix.MSF.SYNC) catch return false;
     std.posix.madvise(memory.ptr, length, std.posix.MADV.DONTNEED) catch return false;
+    return true;
+}
+
+// Pause VM threads for the whole call; remapping would discard concurrent writes.
+pub export fn metadata_snapshot() bool {
+    if (snapshot_fd < 0) return false;
+    const memory = backing orelse return false;
+    const length = used.load(.monotonic);
+    if (length == 0) return true;
+    const scratch = std.heap.page_allocator.alloc(u8, 1024 * 1024) catch return false;
+    defer std.heap.page_allocator.free(scratch);
+    var offset: usize = 0;
+    while (offset < length) {
+        const size = @min(scratch.len, length - offset);
+        @memcpy(scratch[0..size], memory[offset..][0..size]);
+        (std.fs.File{ .handle = snapshot_fd }).pwriteAll(scratch[0..size], offset) catch return false;
+        _ = std.posix.mmap(@alignCast(memory.ptr + offset), size, std.posix.PROT.READ | std.posix.PROT.WRITE, .{ .TYPE = .PRIVATE, .FIXED = true }, snapshot_fd, offset) catch return false;
+        offset += size;
+    }
     return true;
 }
 
@@ -155,6 +190,8 @@ const Fixture = struct {
 
     fn reset() void {
         if (backing) |memory| std.posix.munmap(memory);
+        if (snapshot_fd >= 0) std.posix.close(snapshot_fd);
+        snapshot_fd = -1;
         backing = null;
         used.store(0, .monotonic);
         installed = null;
@@ -255,4 +292,39 @@ test "concurrent pool allocations reserve distinct regions" {
         for (pointers[0..i]) |previous| try std.testing.expect(previous != pointer);
     }
     try std.testing.expectEqual(@as(usize, 8 * 65536), metadata_bytes());
+}
+
+test "repeated snapshots preserve modified pages, new regions and closed caller fd" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    defer Fixture.reset();
+    const capacity = 40 * 65536;
+    const file = try Fixture.file(tmp.dir, capacity);
+    var open = true;
+    defer if (open) file.close();
+    try std.testing.expect(metadata_install_snapshot(file.handle, &Fixture.callbacks, Fixture.register, 123, 65504, capacity));
+    try std.testing.expect(!metadata_reclaim());
+    file.close();
+    open = false;
+    var regions: [40][*]u8 = undefined;
+    for (regions[0..20], 0..) |*region, i| {
+        region.* = @ptrCast(reserve(65504, 123).?);
+        @memset(region.*[0..65504], @intCast(i + 1));
+    }
+    try std.testing.expect(metadata_snapshot());
+    for (regions[0..20], 0..) |region, i| {
+        for (region[0..65504]) |byte| try std.testing.expectEqual(@as(u8, @intCast(i + 1)), byte);
+        @memset(region[0..65504], @intCast(i + 21));
+    }
+    for (regions[20..], 20..) |*region, i| {
+        region.* = @ptrCast(reserve(65504, 123).?);
+        @memset(region.*[0..65504], @intCast(i + 21));
+    }
+    try std.testing.expect(metadata_snapshot());
+    for (regions, 0..) |region, i| {
+        for (region[0..65504]) |byte| try std.testing.expectEqual(@as(u8, @intCast(i + 21)), byte);
+        var stored: [1]u8 = undefined;
+        try std.testing.expectEqual(@as(usize, 1), try std.posix.pread(snapshot_fd, &stored, i * 65536));
+        try std.testing.expectEqual(@as(u8, @intCast(i + 21)), stored[0]);
+    }
 }
