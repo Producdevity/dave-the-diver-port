@@ -4,6 +4,7 @@ const audio = @import("audio.zig");
 const type_trees = @import("type_trees.zig");
 
 pub fn prepare(directory: std.fs.Dir) !void {
+    try @import("boot.zig").prepare(directory);
     try patch(directory, "assets/bin/Data/data.unity3d", core_hash, &core_changes);
     const max_changes = comptime count: {
         var largest: usize = 0;
