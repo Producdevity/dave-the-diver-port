@@ -57,6 +57,7 @@ pub export fn bionic_pthread_attr_getstack(attr: *const Attributes, base: *?*any
 
 fn configure(attr: *const Attributes, native: *c.pthread_attr_t) c_int {
     if (attr.flags & ~@as(u32, 0xd) != 0 or attr.flags & 0xc == 0xc) return c.EINVAL;
+    if (attr.stack_size < 16384) return c.EINVAL;
     var result = c.pthread_attr_setdetachstate(native, if (attr.flags & 1 != 0) c.PTHREAD_CREATE_DETACHED else c.PTHREAD_CREATE_JOINABLE);
     if (result != 0) return result;
     result = c.pthread_attr_setguardsize(native, attr.guard_size);
@@ -64,7 +65,7 @@ fn configure(attr: *const Attributes, native: *c.pthread_attr_t) c_int {
     result = if (attr.stack_base) |base|
         c.pthread_attr_setstack(native, base, attr.stack_size)
     else
-        c.pthread_attr_setstacksize(native, attr.stack_size);
+        c.pthread_attr_setstacksize(native, @max(attr.stack_size, c.PTHREAD_STACK_MIN));
     if (result != 0) return result;
     result = c.pthread_attr_setschedpolicy(native, attr.sched_policy);
     if (result != 0) return result;
@@ -82,6 +83,15 @@ pub export fn bionic_pthread_create(thread: *Thread, attr: ?*const Attributes, s
     defer _ = c.pthread_attr_destroy(&native);
     const defaults = Attributes{};
     result = configure(attr orelse &defaults, &native);
+    if (result != 0) return result;
+    result = c.pthread_create(thread, &native, start, argument);
+    const requested = attr orelse &defaults;
+    if (result != c.EINVAL or requested.stack_base != null or
+        requested.stack_size >= defaults.stack_size or requested.sched_policy != c.SCHED_OTHER or
+        requested.sched_priority != 0) return result;
+
+    // Native static TLS can exceed a small Android stack; reuse the default budget.
+    result = c.pthread_attr_setstacksize(&native, defaults.stack_size);
     if (result != 0) return result;
     return c.pthread_create(thread, &native, start, argument);
 }

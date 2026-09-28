@@ -6,6 +6,36 @@ const c = @cImport({
     @cInclude("errno.h");
 });
 const equal = std.testing.expectEqual;
+threadlocal var tls_padding: [160 * 1024]u8 = @splat(0);
+
+fn smallStackWorker(raw: ?*anyopaque) callconv(.c) ?*anyopaque {
+    @memset(&tls_padding, 0xa5);
+    const observed: *threads.Attributes = @ptrCast(@alignCast(raw.?));
+    success(threads.bionic_pthread_getattr_np(threads.bionic_pthread_self(), observed));
+    std.mem.doNotOptimizeAway(&tls_padding);
+    return raw;
+}
+
+test "small Android stacks accommodate native static TLS" {
+    const attr = threads.Attributes{ .stack_size = 96 * 1024 };
+    var observed: threads.Attributes = undefined;
+    var handle: threads.Thread = undefined;
+    try equal(0, threads.bionic_pthread_create(&handle, &attr, smallStackWorker, &observed));
+    var result: ?*anyopaque = null;
+    success(threads.bionic_pthread_join(handle, &result));
+    try equal(@as(?*anyopaque, &observed), result);
+    try std.testing.expect(observed.stack_size >= attr.stack_size);
+    try equal(attr.guard_size, observed.guard_size);
+}
+
+test "caller-provided stacks are never enlarged" {
+    const stack = try std.heap.page_allocator.alloc(u8, 96 * 1024);
+    defer std.heap.page_allocator.free(stack);
+    const attr = threads.Attributes{ .stack_base = stack.ptr, .stack_size = stack.len };
+    var observed: threads.Attributes = undefined;
+    var handle: threads.Thread = undefined;
+    try equal(c.EINVAL, threads.bionic_pthread_create(&handle, &attr, smallStackWorker, &observed));
+}
 
 fn success(result: c_int) void {
     std.debug.assert(result == 0);
@@ -97,7 +127,7 @@ test "created workers translate stacks and preserve TLS destructors, once and re
         success(threads.bionic_pthread_join(handle, &result));
         try equal(@as(?*anyopaque, worker), result);
         try std.testing.expect(worker.destroyed);
-        try equal(512 * 1024, worker.observed.stack_size);
+        try std.testing.expect(worker.observed.stack_size >= 512 * 1024);
         try equal(attr.guard_size, worker.observed.guard_size);
         try equal(handle, worker.id);
     }
