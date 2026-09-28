@@ -40,6 +40,8 @@ pub const Image = struct {
     dynamic: []align(1) const elf.Elf64_Dyn = &.{},
     soname: ?[:0]const u8 = null,
     symbols: []align(1) const elf.Elf64_Sym = &.{},
+    gnu_hash: ?GnuHash = null,
+    sysv_hash: ?SysvHash = null,
     relocations: []align(1) const elf.Elf64_Rela = &.{},
     plt: []align(1) const elf.Elf64_Rela = &.{},
     constructors: []align(1) const usize = &.{},
@@ -47,6 +49,18 @@ pub const Image = struct {
     linked: bool = false,
     initialized: bool = false,
     finalized: bool = false,
+
+    const GnuHash = struct {
+        bloom: []align(1) const u64,
+        shift: u5,
+        buckets: []align(1) const u32,
+        chains: []align(1) const u32,
+        first: u32,
+    };
+    const SysvHash = struct {
+        buckets: []align(1) const u32,
+        chains: []align(1) const u32,
+    };
 
     pub fn open(path: []const u8) !Image {
         var file = try std.fs.cwd().openFile(path, .{});
@@ -196,6 +210,29 @@ pub const Image = struct {
             }
         } else return error.MissingElfHash;
         self.symbols = try self.array(elf.Elf64_Sym, symbols, count * @sizeOf(elf.Elf64_Sym));
+        if (gnu_hash != 0) {
+            const h = try self.array(u32, gnu_hash, 16);
+            if (h[0] == 0 or !std.math.isPowerOfTwo(h[2]) or h[3] >= 32 or h[1] > count)
+                return error.InvalidElfHash;
+            const bloom_size = @as(usize, h[2]) * 8;
+            const bucket_size = @as(usize, h[0]) * 4;
+            self.gnu_hash = .{
+                .bloom = try self.array(u64, gnu_hash + 16, bloom_size),
+                .shift = @intCast(h[3]),
+                .buckets = try self.array(u32, gnu_hash + 16 + bloom_size, bucket_size),
+                .chains = try self.array(u32, gnu_hash + 16 + bloom_size + bucket_size, (count - h[1]) * 4),
+                .first = h[1],
+            };
+        }
+        if (hash != 0) {
+            const h = try self.array(u32, hash, 8);
+            if (h[0] == 0) return error.InvalidElfHash;
+            const bucket_size = @as(usize, h[0]) * 4;
+            self.sysv_hash = .{
+                .buckets = try self.array(u32, hash + 8, bucket_size),
+                .chains = try self.array(u32, hash + 8 + bucket_size, count * 4),
+            };
+        }
         if (rela_size != 0) self.relocations = try self.array(elf.Elf64_Rela, rela, rela_size);
         if (plt_size != 0) self.plt = try self.array(elf.Elf64_Rela, plt, plt_size);
         if (init_size != 0) self.constructors = try self.array(usize, init, init_size);
@@ -244,14 +281,56 @@ pub const Image = struct {
     }
 
     pub fn findExport(self: *const Image, name: []const u8) !?usize {
-        for (self.symbols) |symbol| {
-            const binding = symbol.st_info >> 4;
-            const visibility: elf.STV = @enumFromInt(symbol.st_other & 3);
-            if (binding != elf.STB_GLOBAL and binding != elf.STB_WEAK) continue;
-            if (visibility != .DEFAULT and visibility != .PROTECTED) continue;
-            if (symbol.st_shndx != elf.SHN_UNDEF and std.mem.eql(u8, try self.symbolName(symbol), name))
-                return try self.symbolAddress(symbol);
+        if (self.gnu_hash) |table| {
+            var hash: u32 = 5381;
+            for (name) |byte| hash = hash *% 33 +% byte;
+            const bloom = table.bloom[(hash / 64) & (table.bloom.len - 1)];
+            const mask = (@as(u64, 1) << @as(u6, @truncate(hash))) |
+                (@as(u64, 1) << @as(u6, @truncate(hash >> table.shift)));
+            if (bloom & mask != mask) return null;
+            var index: usize = table.buckets[hash % table.buckets.len];
+            if (index == 0) return null;
+            if (index < table.first) return error.InvalidElfHash;
+            while (index < self.symbols.len and index - table.first < table.chains.len) : (index += 1) {
+                const chain = table.chains[index - table.first];
+                if ((chain | 1) == (hash | 1)) {
+                    if (try self.matchExport(self.symbols[index], name)) |address| return address;
+                }
+                if (chain & 1 != 0) return null;
+            }
+            return error.InvalidElfHash;
         }
+        if (self.sysv_hash) |table| {
+            var hash: u32 = 0;
+            for (name) |byte| {
+                hash = (hash << 4) +% byte;
+                const high = hash & 0xf0000000;
+                hash ^= high >> 24;
+                hash &= ~high;
+            }
+            var index: usize = table.buckets[hash % table.buckets.len];
+            var visited: usize = 0;
+            while (index != 0) : (visited += 1) {
+                if (index >= self.symbols.len or index >= table.chains.len or visited >= table.chains.len)
+                    return error.InvalidElfHash;
+                if (try self.matchExport(self.symbols[index], name)) |address| return address;
+                index = table.chains[index];
+            }
+            return null;
+        }
+        for (self.symbols) |symbol| {
+            if (try self.matchExport(symbol, name)) |address| return address;
+        }
+        return null;
+    }
+
+    fn matchExport(self: *const Image, symbol: elf.Elf64_Sym, name: []const u8) !?usize {
+        const binding = symbol.st_info >> 4;
+        const visibility: elf.STV = @enumFromInt(symbol.st_other & 3);
+        if (binding != elf.STB_GLOBAL and binding != elf.STB_WEAK) return null;
+        if (visibility != .DEFAULT and visibility != .PROTECTED) return null;
+        if (symbol.st_shndx != elf.SHN_UNDEF and std.mem.eql(u8, try self.symbolName(symbol), name))
+            return try self.symbolAddress(symbol);
         return null;
     }
 
@@ -437,6 +516,57 @@ test "unresolved imports leave the image unlinked and the destination unchanged"
     try std.testing.expectError(error.UnresolvedElfSymbols, image.link(.{ .lookup = resolver.lookup }));
     try std.testing.expect(!image.linked);
     try std.testing.expectEqual(@as(u64, 0), std.mem.readInt(u64, memory[32..40], .little));
+}
+
+test "GNU export lookup preserves visibility and checks chain bounds" {
+    var memory: [4096]u8 align(std.heap.page_size_min) = @splat(0);
+    var image = Image{ .mapping = &memory, .headers = undefined, .header_count = 0 };
+    image.strings = "\x00value\x00other\x00";
+    var symbols = [_]elf.Elf64_Sym{std.mem.zeroes(elf.Elf64_Sym)} ** 4;
+    for (symbols[1..], 1..) |*symbol, index| {
+        symbol.st_name = 1;
+        symbol.st_info = elf.STB_GLOBAL << 4;
+        symbol.st_shndx = elf.SHN_ABS;
+        symbol.st_value = index * 16;
+    }
+    symbols[1].st_other = @intFromEnum(elf.STV.HIDDEN);
+    symbols[2].st_shndx = elf.SHN_UNDEF;
+    symbols[3].st_info = elf.STB_WEAK << 4;
+    symbols[3].st_other = @intFromEnum(elf.STV.PROTECTED);
+    image.symbols = &symbols;
+    var hash: u32 = 5381;
+    for ("value") |byte| hash = hash *% 33 +% byte;
+    var chains = [_]u32{ hash & ~@as(u32, 1), hash & ~@as(u32, 1), hash | 1 };
+    var buckets = [_]u32{1};
+    var bloom = [_]u64{std.math.maxInt(u64)};
+    image.gnu_hash = .{ .bloom = &bloom, .shift = 5, .buckets = &buckets, .chains = &chains, .first = 1 };
+    try std.testing.expectEqual(@as(?usize, 48), try image.findExport("value"));
+    try std.testing.expectEqual(@as(?usize, null), try image.findExport("absent"));
+    symbols[3].st_name = 7;
+    try std.testing.expectEqual(@as(?usize, null), try image.findExport("value"));
+    chains[2] &= ~@as(u32, 1);
+    try std.testing.expectError(error.InvalidElfHash, image.findExport("value"));
+    buckets[0] = 99;
+    try std.testing.expectError(error.InvalidElfHash, image.findExport("value"));
+    bloom[0] = 0;
+    try std.testing.expectEqual(@as(?usize, null), try image.findExport("value"));
+}
+
+test "SysV export lookup rejects cyclic and out of bounds chains" {
+    var memory: [4096]u8 align(std.heap.page_size_min) = @splat(0);
+    var image = Image{ .mapping = &memory, .headers = undefined, .header_count = 0 };
+    image.strings = "\x00value\x00";
+    var symbols = [_]elf.Elf64_Sym{std.mem.zeroes(elf.Elf64_Sym)} ** 2;
+    symbols[1] = .{ .st_name = 1, .st_info = elf.STB_GLOBAL << 4, .st_other = 0, .st_shndx = elf.SHN_ABS, .st_value = 42, .st_size = 0 };
+    image.symbols = &symbols;
+    var chains = [_]u32{ 0, 0 };
+    image.sysv_hash = .{ .buckets = &.{1}, .chains = &chains };
+    try std.testing.expectEqual(@as(?usize, 42), try image.findExport("value"));
+    try std.testing.expectEqual(@as(?usize, null), try image.findExport("absent"));
+    chains[1] = 1;
+    try std.testing.expectError(error.InvalidElfHash, image.findExport("absent"));
+    chains[1] = 2;
+    try std.testing.expectError(error.InvalidElfHash, image.findExport("absent"));
 }
 
 test "rejects truncated, overflowing, misaligned and writable executable segments" {
