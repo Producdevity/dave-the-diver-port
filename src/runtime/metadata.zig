@@ -140,6 +140,20 @@ pub export fn metadata_bytes() usize {
     return used.load(.monotonic);
 }
 
+pub export fn metadata_anonymous_range(pointer: *?*anyopaque) usize {
+    pointer.* = null;
+    if (!anonymous_backing) return 0;
+    const memory = backing orelse return 0;
+    pointer.* = @ptrCast(memory.ptr);
+    return used.load(.acquire);
+}
+
+pub export fn metadata_anonymous_capacity() usize {
+    if (!anonymous_backing) return 0;
+    const memory = backing orelse return 0;
+    return memory.len;
+}
+
 pub export fn metadata_reclaim() bool {
     if (snapshot_fd >= 0 or anonymous_backing) return false;
     const memory = backing orelse return false;
@@ -253,6 +267,36 @@ test "anonymous pool preserves metadata and never enables backing operations" {
     try std.testing.expectEqual(@as(usize, 65536), metadata_bytes());
 }
 
+test "reports anonymous allocation growth separately from reserved capacity" {
+    defer Fixture.reset();
+    var pointer: ?*anyopaque = @ptrFromInt(1);
+    try std.testing.expectEqual(@as(usize, 0), metadata_anonymous_range(&pointer));
+    try std.testing.expect(pointer == null);
+    try std.testing.expectEqual(@as(usize, 0), metadata_anonymous_capacity());
+
+    const capacity = 3 * 65536;
+    try std.testing.expect(metadata_install_anonymous(&Fixture.callbacks, Fixture.register, 123, 65504, capacity));
+    try std.testing.expectEqual(@as(usize, capacity), metadata_anonymous_capacity());
+    try std.testing.expectEqual(@as(usize, 0), metadata_anonymous_range(&pointer));
+    const base = pointer.?;
+    for (0..3) |index| {
+        const allocation = reserve(65504, 123).?;
+        try std.testing.expectEqual(@intFromPtr(base) + index * 65536, @intFromPtr(allocation));
+        @memset(@as([*]u8, @ptrCast(allocation))[0..65504], @intCast(index + 1));
+        try std.testing.expectEqual((index + 1) * 65536, metadata_anonymous_range(&pointer));
+        try std.testing.expectEqual(base, pointer.?);
+        try std.testing.expectEqual(@as(usize, capacity), metadata_anonymous_capacity());
+    }
+    const fallback = reserve(65504, 123).?;
+    defer Fixture.installed.?.free(fallback);
+    try std.testing.expect(!owns(fallback));
+    try std.testing.expectEqual(@as(usize, capacity), metadata_anonymous_range(&pointer));
+    for (0..3) |index| {
+        const bytes = @as([*]const u8, @ptrCast(base))[index * 65536 ..][0..65504];
+        for (bytes) |byte| try std.testing.expectEqual(@as(u8, @intCast(index + 1)), byte);
+    }
+}
+
 test "rejects unsuitable backing without changing VM callbacks" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -267,6 +311,10 @@ test "rejects unsuitable backing without changing VM callbacks" {
     try std.testing.expect(Fixture.installed == null);
     try std.testing.expect(metadata_install(file.handle, &Fixture.callbacks, Fixture.register, 123, 65504, 65536));
     try std.testing.expect(!metadata_install(file.handle, &Fixture.callbacks, Fixture.register, 123, 65504, 65536));
+    var pointer: ?*anyopaque = @ptrFromInt(1);
+    try std.testing.expectEqual(@as(usize, 0), metadata_anonymous_range(&pointer));
+    try std.testing.expect(pointer == null);
+    try std.testing.expectEqual(@as(usize, 0), metadata_anonymous_capacity());
 }
 
 test "metadata survives reclamation and realloc failure preserves the source" {
