@@ -28,6 +28,8 @@ pub fn prepare(directory: std.fs.Dir) !void {
         _ = try std.fmt.hexToBytes(&hash, entry.hash);
         try patch(directory, path, hash, null);
     }
+    const layout = @import("layout.zig");
+    try patch(directory, "assets/aa/Android/" ++ layout.results_name, layout.results_hash, &layout.results_changes);
     // Unity resolves loose resources against the active data pack after startup.
     const resources = [_][]const u8{ "Resources/unity default resources", "resources.resource", "sharedassets0.resource" };
     try directory.makePath("UnityDataAssetPack/assets/bin/Data/Resources");

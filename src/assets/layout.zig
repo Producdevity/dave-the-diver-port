@@ -1,0 +1,110 @@
+const std = @import("std");
+const bundle = @import("bundle.zig");
+
+pub const results_name = "d9bea7adfc96ce8055feff3e091663a1.bundle";
+pub const results_hash = hash: {
+    var bytes: [32]u8 = undefined;
+    _ = std.fmt.hexToBytes(&bytes, "d139fbadd0fcbd2b9a24c5674a41bbc73536703814ab357438b319753af6606a") catch unreachable;
+    break :hash bytes;
+};
+
+pub fn apply(allocator: std.mem.Allocator, source: std.fs.File, output: std.fs.File) !void {
+    try bundle.patch(allocator, source, output, results_hash, &results_changes);
+}
+
+fn word(comptime offset: u64, comptime before: u32, comptime after: u32) bundle.Change {
+    const Bytes = struct {
+        const old = encode(before);
+        const new = encode(after);
+    };
+    return .{ .offset = offset, .before = &Bytes.old, .after = &Bytes.new };
+}
+
+fn encode(value: u32) [4]u8 {
+    var bytes: [4]u8 = undefined;
+    std.mem.writeInt(u32, &bytes, value, .little);
+    return bytes;
+}
+
+fn number(comptime offset: u64, comptime before: f32, comptime after: f32) bundle.Change {
+    return word(offset, @bitCast(before), @bitCast(after));
+}
+
+// Android 1.0.35 results prefab: wider record panel, fixed label sizes and visible confirmation.
+pub const results_changes = [_]bundle.Change{
+    number(724020, 16.0, 24.0),
+    number(724024, 16.0, 24.0),
+    word(724032, 1, 0),
+    number(724036, 1.0, 24.0),
+    number(724040, 16.0, 24.0),
+    number(758132, 16.0, 24.0),
+    number(758136, 16.0, 24.0),
+    word(758144, 1, 0),
+    number(758148, 1.0, 24.0),
+    number(758152, 16.0, 24.0),
+    number(803932, 100.0, 160.0),
+    number(1453504, 16.0, 24.0),
+    number(1453508, 16.0, 24.0),
+    word(1453516, 1, 0),
+    number(1453520, 1.0, 24.0),
+    number(1453524, 16.0, 24.0),
+    number(1467364, 16.0, 24.0),
+    number(1467368, 16.0, 24.0),
+    word(1467376, 1, 0),
+    number(1467380, 1.0, 24.0),
+    number(1467384, 16.0, 24.0),
+    number(1509420, 72.0, 160.0),
+    number(1531512, -135.0, -209.0),
+    number(1531520, 275.0, 414.0),
+    number(1811244, 100.0, 160.0),
+    number(2044328, 1.0, 1.4),
+    number(2044332, 1.0, 1.4),
+    number(2044436, 0.0, 45.0),
+    number(2044440, 624.0, 900.0),
+    number(2127668, 30.0, 70.0),
+    number(2178420, 16.0, 24.0),
+    number(2178424, 16.0, 24.0),
+    word(2178432, 1, 0),
+    number(2178436, 1.0, 24.0),
+    number(2178440, 16.0, 24.0),
+    number(2238568, -135.0, -209.0),
+    number(2238576, 275.0, 414.0),
+    number(2242988, 91.259766, -80.0),
+    number(2478564, 16.0, 24.0),
+    number(2478568, 16.0, 24.0),
+    word(2478576, 1, 0),
+    number(2478580, 1.0, 24.0),
+    number(2478584, 16.0, 24.0),
+    number(2598188, 100.0, 160.0),
+    number(2655212, 100.0, 160.0),
+    number(2707208, 140.0, 209.0),
+    number(2707216, 275.0, 414.0),
+    number(2932840, 140.0, 209.0),
+    number(2932848, 275.0, 414.0),
+    number(3119676, -452.0, -280.0),
+    number(3119680, 54.0, 70.0),
+    number(3158844, 560.0, 836.0),
+    number(3186456, 15.55, 24.0),
+    number(3186460, 16.0, 24.0),
+    word(3186468, 1, 0),
+    number(3186472, 1.0, 24.0),
+    number(3186476, 16.0, 24.0),
+    number(3224568, 140.0, 209.0),
+    number(3224576, 275.0, 414.0),
+    number(3330140, 140.0, 209.0),
+    number(3330148, 275.0, 414.0),
+    number(3396476, 100.0, 160.0),
+    number(3607020, 560.0, 836.0),
+    number(3627580, 72.0, 160.0),
+    number(3643864, -135.0, -209.0),
+    number(3643872, 270.0, 414.0),
+    number(3664220, 100.0, 160.0),
+    number(3694200, -135.0, -209.0),
+    number(3694208, 275.0, 414.0),
+    number(3778848, 16.0, 24.0),
+    number(3778852, 16.0, 24.0),
+    word(3778860, 1, 0),
+    number(3778864, 1.0, 24.0),
+    number(3778868, 16.0, 24.0),
+    number(3863948, 160.0, 480.0),
+};
