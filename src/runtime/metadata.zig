@@ -18,6 +18,7 @@ var pool_return: usize = 0;
 var region_size: usize = 0;
 var stride: usize = 0;
 var used = std.atomic.Value(usize).init(0);
+var anonymous_backing = false;
 
 fn isUnlinked(fd: c_int, info: std.posix.Stat) bool {
     if (info.nlink == 0) return true;
@@ -43,6 +44,16 @@ pub export fn metadata_install_snapshot(fd: c_int, callbacks: *const Callbacks, 
     return install(fd, callbacks, register, caller, region, capacity, true);
 }
 
+pub export fn metadata_install_anonymous(callbacks: *const Callbacks, register: Register, caller: usize, region: usize, capacity: usize) bool {
+    if (backing != null or caller == 0 or region == 0 or region > capacity) return false;
+    if (capacity % std.heap.page_size_min != 0) return false;
+    const step = std.math.add(usize, region, std.heap.page_size_min - 1) catch return false;
+    const memory = std.posix.mmap(null, capacity, std.posix.PROT.READ | std.posix.PROT.WRITE, .{ .TYPE = .PRIVATE, .ANONYMOUS = true }, -1, 0) catch return false;
+    anonymous_backing = true;
+    configure(memory, callbacks, register, caller, region, step);
+    return true;
+}
+
 fn install(fd: c_int, callbacks: *const Callbacks, register: Register, caller: usize, region: usize, capacity: usize, snapshot: bool) bool {
     if (backing != null or caller == 0 or region == 0 or region > capacity) return false;
     if (capacity % std.heap.page_size_min != 0) return false;
@@ -56,6 +67,11 @@ fn install(fd: c_int, callbacks: *const Callbacks, register: Register, caller: u
         return false;
     };
     snapshot_fd = owned_fd;
+    configure(memory, callbacks, register, caller, region, step);
+    return true;
+}
+
+fn configure(memory: []align(std.heap.page_size_min) u8, callbacks: *const Callbacks, register: Register, caller: usize, region: usize, step: usize) void {
     original = callbacks.*;
     pool_return = caller;
     region_size = region;
@@ -69,7 +85,6 @@ fn install(fd: c_int, callbacks: *const Callbacks, register: Register, caller: u
     adapted.realloc = realloc;
     adapted.aligned_realloc = alignedRealloc;
     register(&adapted);
-    return true;
 }
 
 fn reserve(size: usize, caller: usize) ?*anyopaque {
@@ -126,7 +141,7 @@ pub export fn metadata_bytes() usize {
 }
 
 pub export fn metadata_reclaim() bool {
-    if (snapshot_fd >= 0) return false;
+    if (snapshot_fd >= 0 or anonymous_backing) return false;
     const memory = backing orelse return false;
     const length = used.load(.monotonic);
     if (length == 0) return true;
@@ -193,6 +208,7 @@ const Fixture = struct {
         if (snapshot_fd >= 0) std.posix.close(snapshot_fd);
         snapshot_fd = -1;
         backing = null;
+        anonymous_backing = false;
         used.store(0, .monotonic);
         installed = null;
         fail_allocation = false;
@@ -206,6 +222,36 @@ const Fixture = struct {
         return result;
     }
 };
+
+test "anonymous pool preserves metadata and never enables backing operations" {
+    defer Fixture.reset();
+    try std.testing.expect(!metadata_install_anonymous(&Fixture.callbacks, Fixture.register, 0, 65504, 65536));
+    try std.testing.expect(!metadata_install_anonymous(&Fixture.callbacks, Fixture.register, 123, 0, 65536));
+    try std.testing.expect(!metadata_install_anonymous(&Fixture.callbacks, Fixture.register, 123, 65504, 65535));
+    try std.testing.expect(Fixture.installed == null);
+    try std.testing.expect(metadata_install_anonymous(&Fixture.callbacks, Fixture.register, 123, 65504, 65536));
+    try std.testing.expect(!metadata_install_anonymous(&Fixture.callbacks, Fixture.register, 123, 65504, 65536));
+    const pointer = reserve(65504, 123).?;
+    const bytes = @as([*]u8, @ptrCast(pointer))[0..65504];
+    for (bytes) |byte| try std.testing.expectEqual(@as(u8, 0), byte);
+    @memset(bytes, 0xa7);
+    try std.testing.expect(!metadata_reclaim());
+    try std.testing.expect(!metadata_snapshot());
+    try std.testing.expectEqual(@as(c_int, -1), snapshot_fd);
+    Fixture.fail_allocation = true;
+    try std.testing.expect(reserve(65504, 123) == null);
+    try std.testing.expect(Fixture.installed.?.realloc(pointer, 131072) == null);
+    Fixture.fail_allocation = false;
+    const overflow = reserve(65504, 123).?;
+    defer Fixture.installed.?.free(overflow);
+    try std.testing.expect(!owns(overflow));
+    const copy = Fixture.installed.?.realloc(pointer, 1024).?;
+    defer Fixture.installed.?.free(copy);
+    try std.testing.expectEqualSlices(u8, bytes[0..1024], @as([*]const u8, @ptrCast(copy))[0..1024]);
+    Fixture.installed.?.free(pointer);
+    for (bytes) |byte| try std.testing.expectEqual(@as(u8, 0xa7), byte);
+    try std.testing.expectEqual(@as(usize, 65536), metadata_bytes());
+}
 
 test "rejects unsuitable backing without changing VM callbacks" {
     var tmp = std.testing.tmpDir(.{});
