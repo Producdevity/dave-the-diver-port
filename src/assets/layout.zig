@@ -30,7 +30,7 @@ fn number(comptime offset: u64, comptime before: f32, comptime after: f32) bundl
     return word(offset, @bitCast(before), @bitCast(after));
 }
 
-// Android 1.0.35 results prefab: wider record panel, fixed label sizes and visible confirmation.
+// Android 1.0.35 results prefab: readable record labels and a two-line ingredients heading.
 pub const results_changes = [_]bundle.Change{
     number(724020, 16.0, 24.0),
     number(724024, 16.0, 24.0),
@@ -56,6 +56,10 @@ pub const results_changes = [_]bundle.Change{
     number(1509420, 72.0, 160.0),
     number(1531512, -135.0, -209.0),
     number(1531520, 275.0, 414.0),
+    number(1583720, 20.0, 24.0),
+    number(1583724, 20.0, 24.0),
+    number(1583736, 1.0, 24.0),
+    number(1583740, 40.0, 24.0),
     number(1811244, 100.0, 160.0),
     number(2044328, 1.0, 1.4),
     number(2044332, 1.0, 1.4),
@@ -67,6 +71,7 @@ pub const results_changes = [_]bundle.Change{
     word(2178432, 1, 0),
     number(2178436, 1.0, 24.0),
     number(2178440, 16.0, 24.0),
+    number(2229800, 36.0, 48.0),
     number(2238568, -135.0, -209.0),
     number(2238576, 275.0, 414.0),
     number(2242988, 91.259766, -80.0),
@@ -77,6 +82,8 @@ pub const results_changes = [_]bundle.Change{
     number(2478584, 16.0, 24.0),
     number(2598188, 100.0, 160.0),
     number(2655212, 100.0, 160.0),
+    number(2706164, 50.0, 40.0),
+    number(2706172, -250.0, -200.0),
     number(2707208, 140.0, 209.0),
     number(2707216, 275.0, 414.0),
     number(2932840, 140.0, 209.0),
@@ -84,6 +91,7 @@ pub const results_changes = [_]bundle.Change{
     number(3119676, -452.0, -280.0),
     number(3119680, 54.0, 70.0),
     number(3158844, 560.0, 836.0),
+    number(3183060, 36.0, 144.0),
     number(3186456, 15.55, 24.0),
     number(3186460, 16.0, 24.0),
     word(3186468, 1, 0),
@@ -94,17 +102,32 @@ pub const results_changes = [_]bundle.Change{
     number(3330140, 140.0, 209.0),
     number(3330148, 275.0, 414.0),
     number(3396476, 100.0, 160.0),
+    number(3397144, 20.0, 24.0),
+    number(3397148, 20.0, 24.0),
+    number(3397160, 1.0, 24.0),
+    number(3397164, 40.0, 24.0),
     number(3607020, 560.0, 836.0),
     number(3627580, 72.0, 160.0),
     number(3643864, -135.0, -209.0),
     number(3643872, 270.0, 414.0),
     number(3664220, 100.0, 160.0),
+    number(3669420, 36.0, 144.0),
     number(3694200, -135.0, -209.0),
     number(3694208, 275.0, 414.0),
+    number(3717708, 36.0, 48.0),
     number(3778848, 16.0, 24.0),
     number(3778852, 16.0, 24.0),
     word(3778860, 1, 0),
     number(3778864, 1.0, 24.0),
     number(3778868, 16.0, 24.0),
+    number(3862868, 50.0, 40.0),
     number(3863948, 160.0, 480.0),
 };
+
+comptime {
+    var end: u64 = 0;
+    for (results_changes) |change| {
+        if (change.offset < end) @compileError("Result layout patches must be ordered and disjoint");
+        end = change.offset + change.before.len;
+    }
+}
