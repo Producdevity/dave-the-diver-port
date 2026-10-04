@@ -18,16 +18,51 @@ const c = @cImport({
 });
 
 pub const Utsname = c.struct_utsname;
+pub const Property = opaque {};
+const PropertyEntry = struct { name: [:0]const u8, value: [:0]const u8 };
+// Only the implemented guest ABI is advertised; Android firmware properties are absent.
+const properties = [_]PropertyEntry{
+    .{ .name = "ro.product.cpu.abi", .value = "arm64-v8a" },
+    .{ .name = "ro.product.cpu.abilist", .value = "arm64-v8a" },
+    .{ .name = "ro.product.cpu.abilist64", .value = "arm64-v8a" },
+};
+
+pub export fn bionic___system_property_find(name: [*:0]const u8) ?*const Property {
+    for (&properties) |*entry| {
+        if (std.mem.eql(u8, std.mem.span(name), entry.name)) return @ptrCast(entry);
+    }
+    return null;
+}
+
+fn propertyEntry(property: *const Property) *const PropertyEntry {
+    return @ptrCast(@alignCast(property));
+}
+
+pub export fn bionic___system_property_serial(property: *const Property) u32 {
+    return @as(u32, @intCast(propertyEntry(property).value.len)) << 24;
+}
+
+pub export fn bionic___system_property_read_callback(property: *const Property, callback: *const fn (?*anyopaque, [*:0]const u8, [*:0]const u8, u32) callconv(.c) void, cookie: ?*anyopaque) void {
+    const entry = propertyEntry(property);
+    callback(cookie, entry.name.ptr, entry.value.ptr, bionic___system_property_serial(property));
+}
+
+pub export fn bionic___system_property_read(property: *const Property, name: ?[*]u8, output: [*]u8) c_int {
+    const entry = propertyEntry(property);
+    if (name) |buffer| {
+        @memcpy(buffer[0..entry.name.len], entry.name);
+        buffer[entry.name.len] = 0;
+    }
+    @memcpy(output[0..entry.value.len], entry.value);
+    output[entry.value.len] = 0;
+    return @intCast(entry.value.len);
+}
 
 pub export fn bionic___system_property_get(name: [*:0]const u8, output: [*]u8) c_int {
-    const key = std.mem.span(name);
-    // Advertise only the guest ABI we implement; other Android properties are absent.
-    const value = if (std.mem.eql(u8, key, "ro.product.cpu.abi") or
-        std.mem.eql(u8, key, "ro.product.cpu.abilist") or
-        std.mem.eql(u8, key, "ro.product.cpu.abilist64")) "arm64-v8a" else "";
-    @memcpy(output[0..value.len], value);
-    output[value.len] = 0;
-    return @intCast(value.len);
+    if (bionic___system_property_find(name)) |property|
+        return bionic___system_property_read(property, null, output);
+    output[0] = 0;
+    return 0;
 }
 comptime {
     if (@import("builtin").cpu.arch != .aarch64 or @import("builtin").os.tag != .linux)
@@ -74,6 +109,10 @@ pub export fn bionic_ioctl(fd: c_int, request: c_int, argument: usize) c_int {
 
 pub fn lookup(name: []const u8) ?usize {
     if (std.mem.eql(u8, name, "__system_property_get")) return @intFromPtr(&bionic___system_property_get);
+    if (std.mem.eql(u8, name, "__system_property_find")) return @intFromPtr(&bionic___system_property_find);
+    if (std.mem.eql(u8, name, "__system_property_read")) return @intFromPtr(&bionic___system_property_read);
+    if (std.mem.eql(u8, name, "__system_property_read_callback")) return @intFromPtr(&bionic___system_property_read_callback);
+    if (std.mem.eql(u8, name, "__system_property_serial")) return @intFromPtr(&bionic___system_property_serial);
     if (std.mem.eql(u8, name, "environ")) return @intFromPtr(&c.environ);
     if (std.mem.eql(u8, name, "sysconf")) return @intFromPtr(&bionic_sysconf);
     if (std.mem.eql(u8, name, "gettid")) return @intFromPtr(&bionic_gettid);

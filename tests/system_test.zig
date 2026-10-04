@@ -31,6 +31,64 @@ test "Android properties describe the guest ABI without inventing firmware value
     }
 }
 
+test "cached Android properties preserve lookup, read and callback semantics" {
+    const find = function(*const fn ([*:0]const u8) callconv(.c) ?*const system.Property, "__system_property_find");
+    const read = function(*const fn (*const system.Property, ?[*]u8, [*]u8) callconv(.c) c_int, "__system_property_read");
+    const serial = function(*const fn (*const system.Property) callconv(.c) u32, "__system_property_serial");
+    const Callback = *const fn (?*anyopaque, [*:0]const u8, [*:0]const u8, u32) callconv(.c) void;
+    const invoke = function(*const fn (*const system.Property, Callback, ?*anyopaque) callconv(.c) void, "__system_property_read_callback");
+    const Result = struct {
+        var null_calls: usize = 0;
+        name: [32]u8 = @splat(0xaa),
+        value: [92]u8 = @splat(0xaa),
+        serial: u32 = 0,
+        tid: c_int = 0,
+        calls: usize = 0,
+        fn receive(cookie: ?*anyopaque, name: [*:0]const u8, value: [*:0]const u8, number: u32) callconv(.c) void {
+            if (cookie) |pointer| {
+                const self: *@This() = @ptrCast(@alignCast(pointer));
+                const key = std.mem.span(name);
+                const text = std.mem.span(value);
+                @memcpy(self.name[0 .. key.len + 1], name[0 .. key.len + 1]);
+                @memcpy(self.value[0 .. text.len + 1], value[0 .. text.len + 1]);
+                self.serial = number;
+                self.tid = system.bionic_gettid();
+                self.calls += 1;
+            } else null_calls += 1;
+        }
+    };
+    for ([_][*:0]const u8{ "", "unknown", "ro.build.fingerprint", "ro.build.version.sdk", "ro.product.cpu.abi2" }) |key| {
+        std.c._errno().* = c.E2BIG;
+        try equal(null, find(key));
+        try equal(c.E2BIG, std.c._errno().*);
+    }
+    for ([_][*:0]const u8{ "ro.product.cpu.abi", "ro.product.cpu.abilist", "ro.product.cpu.abilist64" }) |key| {
+        const property = find(key).?;
+        try equal(property, find(key).?);
+        var name: [34]u8 = @splat(0xaa);
+        var value: [94]u8 = @splat(0xaa);
+        try equal(9, read(property, name[1..].ptr, value[1..].ptr));
+        try std.testing.expectEqualStrings(std.mem.span(key), std.mem.sliceTo(name[1..], 0));
+        try std.testing.expectEqualStrings("arm64-v8a", std.mem.sliceTo(value[1..], 0));
+        try equal(0xaa, name[0]);
+        try equal(0xaa, value[0]);
+        try std.testing.expect(std.mem.allEqual(u8, name[std.mem.len(key) + 2 ..], 0xaa));
+        try std.testing.expect(std.mem.allEqual(u8, value[11..], 0xaa));
+        try equal(9, read(property, null, value[1..].ptr));
+        var result: Result = .{};
+        invoke(property, Result.receive, &result);
+        try equal(1, result.calls);
+        try equal(system.bionic_gettid(), result.tid);
+        try std.testing.expectEqualStrings(std.mem.span(key), std.mem.sliceTo(&result.name, 0));
+        try std.testing.expectEqualStrings("arm64-v8a", std.mem.sliceTo(&result.value, 0));
+        try equal(serial(property), result.serial);
+        try equal(@as(u32, 9) << 24, serial(property));
+        Result.null_calls = 0;
+        invoke(property, Result.receive, null);
+        try equal(1, Result.null_calls);
+    }
+}
+
 test "Android configuration IDs query actual host page size and processors" {
     try equal(c.sysconf(c._SC_PAGESIZE), system.bionic_sysconf(0x27));
     try equal(c.sysconf(c._SC_PAGESIZE), system.bionic_sysconf(0x28));
