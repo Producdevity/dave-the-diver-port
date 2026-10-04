@@ -14,6 +14,10 @@ pub fn stripTypes(allocator: std.mem.Allocator, source: std.fs.File, destination
     return rewrite(allocator, source, destination, expected, &.{}, true);
 }
 
+pub fn patchAndStripTypes(allocator: std.mem.Allocator, source: std.fs.File, destination: std.fs.File, expected: [32]u8, changes: []const Change) !void {
+    return rewrite(allocator, source, destination, expected, changes, true);
+}
+
 fn rewrite(allocator: std.mem.Allocator, source: std.fs.File, destination: std.fs.File, expected: [32]u8, patches: []const Change, strip_types: bool) !void {
     if (!std.mem.eql(u8, &try hash(source), &expected)) return error.UnsupportedGameVersion;
     try source.seekTo(0);
@@ -99,8 +103,14 @@ fn rewrite(allocator: std.mem.Allocator, source: std.fs.File, destination: std.f
             try list.append(.{ .offset = offset, .before = before, .after = after });
         }
     }
-    const changes = if (strip_types) list.items else patches;
-    std.mem.sort(Change, list.items, {}, struct {
+    var combined = std.ArrayList(Change).init(allocator);
+    defer combined.deinit();
+    if (strip_types) {
+        try combined.appendSlice(list.items);
+        try combined.appendSlice(patches);
+    }
+    const changes = if (strip_types) combined.items else patches;
+    std.mem.sort(Change, combined.items, {}, struct {
         fn less(_: void, a: Change, b: Change) bool {
             return a.offset < b.offset;
         }
