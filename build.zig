@@ -32,6 +32,8 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(bundle_tests).step);
     const type_tests = b.addTest(.{ .root_source_file = b.path("src/assets/type_trees.zig"), .target = b.graph.host });
     test_step.dependOn(&b.addRunArtifact(type_tests).step);
+    const scene_tests = b.addTest(.{ .root_source_file = b.path("src/assets/scene.zig"), .target = b.graph.host });
+    test_step.dependOn(&b.addRunArtifact(scene_tests).step);
     const lz4_tests = b.addTest(.{ .root_source_file = b.path("src/assets/lz4.zig"), .target = b.graph.host });
     test_step.dependOn(&b.addRunArtifact(lz4_tests).step);
     const unity_tests = b.addTest(.{ .root_source_file = b.path("src/runtime/unity.zig"), .target = b.graph.host });
@@ -50,6 +52,8 @@ pub fn build(b: *std.Build) void {
     fmt_step.dependOn(&b.addFmt(.{ .paths = &.{ "build.zig", "src", "tests/loader_test.zig", "tests/libraries_test.zig", "tests/dlfcn_test.zig", "tests/threads_test.zig", "tests/libc_test.zig", "tests/filesystem_test.zig", "tests/stdio_test.zig", "tests/time_test.zig", "tests/semaphore_test.zig", "tests/system_test.zig", "tests/zlib_test.zig", "tests/resources_test.zig", "tests/socket_test.zig", "tests/netdb_test.zig", "tests/log_test.zig", "tests/jump_test.zig", "tests/locale_test.zig", "tests/multibyte_test.zig", "tests/looper_test.zig", "tests/bundle_test.zig", "tests/audio_test.zig", "tests/sync_test.zig", "tests/signals_test.zig", "tests/jni_test.zig", "tests/jni_string_test.zig" }, .check = true }).step);
 
     const device_tests = b.step("device-tests", "Build native ARM64 runtime tests");
+    const native_scene_tests = b.addTest(.{ .name = "scene-test", .root_source_file = b.path("src/assets/scene.zig"), .target = target, .optimize = .ReleaseSafe });
+    device_tests.dependOn(&b.addInstallArtifact(native_scene_tests, .{}).step);
     const native_string_tests = b.addTest(.{ .name = "jni-string-test", .root_source_file = b.path("tests/jni_string_test.zig"), .target = target, .optimize = .ReleaseSafe });
     native_string_tests.root_module.addImport("jni_string", string_module);
     device_tests.dependOn(&b.addInstallArtifact(native_string_tests, .{}).step);

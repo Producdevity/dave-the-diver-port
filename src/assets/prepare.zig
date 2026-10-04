@@ -30,6 +30,7 @@ pub fn prepare(directory: std.fs.Dir) !void {
     }
     const layout = @import("layout.zig");
     try patch(directory, "assets/aa/Android/" ++ layout.results_name, layout.results_hash, &layout.results_changes);
+    try @import("scene.zig").prepare(directory);
     // Unity resolves loose resources against the active data pack after startup.
     const resources = [_][]const u8{ "Resources/unity default resources", "resources.resource", "sharedassets0.resource" };
     try directory.makePath("UnityDataAssetPack/assets/bin/Data/Resources");

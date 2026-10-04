@@ -74,6 +74,8 @@ Setup verifies asset hashes before applying GLES3 and texture upload settings
 and keeping common sound effects compressed in memory. It also removes unused
 serialized type descriptions from verified bundles without changing object or
 resource data. Encoded audio is unchanged.
+For the A01 scene, setup removes an eager event-prefab reference and prunes its
+bundle dependencies. The game retains its original loading path for that event.
 Unknown versions fail without leaving a partial installation.
 Run `python3 tests/setup_test.py <host-dave-setup>` for extraction regressions.
 `tools/zig.sh build device-tests` builds the Linux ARM64 tests. Run
