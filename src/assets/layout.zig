@@ -29,9 +29,22 @@ pub const hud_hash = hash: {
     _ = std.fmt.hexToBytes(&bytes, "66c813ccad569fdb0b3b95c63b2b394be11c12fc46b436a5eb4c96a340eec05e") catch unreachable;
     break :hash bytes;
 };
-// The mission switch routine restores opacity when automatic fading is disabled.
+// Android 1.0.35 secondary depth and carry-weight labels.
 pub const hud_changes = [_]bundle.Change{
+    word(2477560, 0xffbb976e, 0xffffffff),
+    word(2477564, 0x3edcdcdd, 0x3f800000),
+    word(2477568, 0x3f179798, 0x3f800000),
+    word(2477572, 0x3f3bbbbc, 0x3f800000),
+    // The mission switch restores opacity when automatic fading is disabled.
     .{ .offset = 4466944, .before = "\x01", .after = "\x00" },
+    word(7641476, 0xffe5b986, 0xffffffff),
+    word(7641480, 0x3f068687, 0x3f800000),
+    word(7641484, 0x3f39b9ba, 0x3f800000),
+    word(7641488, 0x3f65e5e6, 0x3f800000),
+    word(10351364, 0xffe5b986, 0xffffffff),
+    word(10351368, 0x3f068687, 0x3f800000),
+    word(10351372, 0x3f39b9ba, 0x3f800000),
+    word(10351376, 0x3f65e5e6, 0x3f800000),
 };
 
 pub fn applyHud(allocator: std.mem.Allocator, source: std.fs.File, output: std.fs.File) !void {
