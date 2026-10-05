@@ -8,6 +8,21 @@ pub const results_hash = hash: {
     break :hash bytes;
 };
 
+pub const mission_name = "facec91d23f468c7d8a18d0d6892fad4.bundle";
+pub const mission_hash = hash: {
+    var bytes: [32]u8 = undefined;
+    _ = std.fmt.hexToBytes(&bytes, "0a6b90db1f85d46ffeabc961ee407e2568f9f396649330b1f596d0463df0680c") catch unreachable;
+    break :hash bytes;
+};
+pub const mission_changes = [_]bundle.Change{
+    number(9023420, 1.0, 2.0),
+    number(9023424, 1.0, 2.0),
+};
+
+pub fn applyMission(allocator: std.mem.Allocator, source: std.fs.File, output: std.fs.File) !void {
+    try bundle.patchAndStripTypes(allocator, source, output, mission_hash, &mission_changes);
+}
+
 pub fn apply(allocator: std.mem.Allocator, source: std.fs.File, output: std.fs.File) !void {
     try bundle.patch(allocator, source, output, results_hash, &results_changes);
 }

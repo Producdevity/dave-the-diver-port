@@ -2,10 +2,11 @@ const std = @import("std");
 const bundle = @import("bundle.zig");
 const audio = @import("audio.zig");
 const type_trees = @import("type_trees.zig");
+const layout = @import("layout.zig");
 
 pub fn prepare(directory: std.fs.Dir) !void {
     try @import("boot.zig").prepare(directory);
-    try patch(directory, "assets/bin/Data/data.unity3d", core_hash, &core_changes);
+    try patch(directory, "assets/bin/Data/data.unity3d", core_hash, &core_changes, false);
     const max_changes = comptime count: {
         var largest: usize = 0;
         for (audio.banks) |bank| largest = @max(largest, bank.offsets.len);
@@ -19,17 +20,17 @@ pub fn prepare(directory: std.fs.Dir) !void {
         _ = try std.fmt.hexToBytes(&hash, bank.hash);
         for (bank.offsets, changes[0..bank.offsets.len]) |offset, *change|
             change.* = .{ .offset = offset, .before = "\x00", .after = "\x01" };
-        try patch(directory, path, hash, changes[0..bank.offsets.len]);
+        try patch(directory, path, hash, changes[0..bank.offsets.len], false);
     }
     for (type_trees.bundles) |entry| {
         var path_buffer: [128]u8 = undefined;
         const path = try std.fmt.bufPrint(&path_buffer, "assets/aa/Android/{s}", .{entry.name});
         var hash: [32]u8 = undefined;
         _ = try std.fmt.hexToBytes(&hash, entry.hash);
-        try patch(directory, path, hash, null);
+        const changes_for_bundle: ?[]const bundle.Change = if (std.mem.eql(u8, entry.name, layout.mission_name)) &layout.mission_changes else null;
+        try patch(directory, path, hash, changes_for_bundle, true);
     }
-    const layout = @import("layout.zig");
-    try patch(directory, "assets/aa/Android/" ++ layout.results_name, layout.results_hash, &layout.results_changes);
+    try patch(directory, "assets/aa/Android/" ++ layout.results_name, layout.results_hash, &layout.results_changes, false);
     try @import("scene.zig").prepare(directory);
     // Unity resolves loose resources against the active data pack after startup.
     const resources = [_][]const u8{ "Resources/unity default resources", "resources.resource", "sharedassets0.resource" };
@@ -43,7 +44,7 @@ pub fn prepare(directory: std.fs.Dir) !void {
     }
 }
 
-fn patch(directory: std.fs.Dir, path: []const u8, hash: [32]u8, changes: ?[]const bundle.Change) !void {
+fn patch(directory: std.fs.Dir, path: []const u8, hash: [32]u8, changes: ?[]const bundle.Change, strip_types: bool) !void {
     var buffer: [160]u8 = undefined;
     const temporary = try std.fmt.bufPrint(&buffer, "{s}.patch", .{path});
     const source = try directory.openFile(path, .{});
@@ -51,10 +52,14 @@ fn patch(directory: std.fs.Dir, path: []const u8, hash: [32]u8, changes: ?[]cons
     const output = try directory.createFile(temporary, .{ .exclusive = true });
     defer output.close();
     errdefer directory.deleteFile(temporary) catch {};
-    if (changes) |bytes|
-        try bundle.patch(std.heap.page_allocator, source, output, hash, bytes)
-    else
+    if (changes) |bytes| {
+        if (strip_types)
+            try bundle.patchAndStripTypes(std.heap.page_allocator, source, output, hash, bytes)
+        else
+            try bundle.patch(std.heap.page_allocator, source, output, hash, bytes);
+    } else {
         try bundle.stripTypes(std.heap.page_allocator, source, output, hash);
+    }
     try directory.rename(temporary, path);
 }
 
