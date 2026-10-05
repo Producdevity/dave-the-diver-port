@@ -61,6 +61,8 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(lz4_tests).step);
     const unity_tests = b.addTest(.{ .root_source_file = b.path("src/runtime/unity.zig"), .target = b.graph.host });
     test_step.dependOn(&b.addRunArtifact(unity_tests).step);
+    const loading_tests = b.addTest(.{ .root_source_file = b.path("src/runtime/loading_window.zig"), .target = b.graph.host });
+    test_step.dependOn(&b.addRunArtifact(loading_tests).step);
     const metadata_tests = b.addTest(.{ .root_source_file = b.path("src/runtime/metadata.zig"), .target = b.graph.host });
     metadata_tests.linkLibC();
     test_step.dependOn(&b.addRunArtifact(metadata_tests).step);
