@@ -1,5 +1,19 @@
 const std = @import("std");
 
+pub export fn dave_string_from_utf8(bytes: ?[*]const u8, length: usize, output: *?[*]const u16, count: *usize) ?*String {
+    output.* = null;
+    count.* = 0;
+    const input = if (bytes) |data| data[0..length] else if (length == 0) &.{} else return null;
+    const value = String.fromUtf8(std.heap.c_allocator, input) catch return null;
+    output.* = value.units.ptr;
+    count.* = value.units.len;
+    return value;
+}
+
+pub export fn dave_string_destroy(value: *String) void {
+    value.destroy(std.heap.c_allocator);
+}
+
 pub const String = struct {
     units: []u16,
     utf: [:0]u8,

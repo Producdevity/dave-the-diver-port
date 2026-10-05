@@ -72,6 +72,7 @@ pub fn build(b: *std.Build) void {
     const string_module = b.createModule(.{ .root_source_file = b.path("src/runtime/jni_string.zig") });
     const string_tests = b.addTest(.{ .root_source_file = b.path("tests/jni_string_test.zig"), .target = b.graph.host });
     string_tests.root_module.addImport("jni_string", string_module);
+    string_tests.linkLibC();
     test_step.dependOn(&b.addRunArtifact(string_tests).step);
     const fmt_step = b.step("fmt-check", "Check Zig formatting");
     fmt_step.dependOn(&b.addFmt(.{ .paths = &.{ "build.zig", "src", "tests" }, .check = true }).step);
@@ -111,6 +112,7 @@ pub fn build(b: *std.Build) void {
     device_tests.dependOn(&b.addInstallArtifact(native_scene_tests, .{}).step);
     const native_string_tests = b.addTest(.{ .name = "jni-string-test", .root_source_file = b.path("tests/jni_string_test.zig"), .target = target, .optimize = .ReleaseSafe });
     native_string_tests.root_module.addImport("jni_string", string_module);
+    native_string_tests.linkLibC();
     device_tests.dependOn(&b.addInstallArtifact(native_string_tests, .{}).step);
     const native_resource_tests = b.addTest(.{ .name = "resources-test", .root_source_file = b.path("tests/resources_test.zig"), .target = target, .optimize = .ReleaseSafe });
     native_resource_tests.root_module.addImport("resources", resource_module);

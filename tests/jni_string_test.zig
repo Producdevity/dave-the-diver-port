@@ -54,3 +54,34 @@ fn allocationLifecycle(a: std.mem.Allocator) !void {
 test "UTF-8 decoding releases every partial allocation on failure" {
     try std.testing.checkAllAllocationFailures(allocator, allocationLifecycle, .{});
 }
+
+test "native string bridge resets rejected output and owns independent UTF-16 buffers" {
+    const bridge = @import("jni_string");
+    var units: ?[*]const u16 = undefined;
+    var count: usize = 123;
+    try std.testing.expect(bridge.dave_string_from_utf8(null, 1, &units, &count) == null);
+    try std.testing.expect(units == null);
+    try std.testing.expectEqual(@as(usize, 0), count);
+    try std.testing.expect(bridge.dave_string_from_utf8("x", @as(usize, std.math.maxInt(i32)) + 1, &units, &count) == null);
+    try std.testing.expect(units == null);
+    try std.testing.expectEqual(@as(usize, 0), count);
+
+    const empty = bridge.dave_string_from_utf8(null, 0, &units, &count).?;
+    defer bridge.dave_string_destroy(empty);
+    try std.testing.expectEqual(@as(usize, 0), count);
+
+    var bytes = [_]u8{ 'A', 0, 0xf0, 0x9f, 0x8c, 0x8a };
+    const value = bridge.dave_string_from_utf8(&bytes, bytes.len, &units, &count).?;
+    defer bridge.dave_string_destroy(value);
+    const owned = units.?[0..count];
+    @memset(&bytes, 0xff);
+    const expected = [_]u16{ 'A', 0, 0xd83c, 0xdf0a };
+    try std.testing.expectEqualSlices(u16, &expected, owned);
+
+    for (0..256) |_| {
+        const other = bridge.dave_string_from_utf8("route\xe2\x82\xac", 8, &units, &count).?;
+        try std.testing.expectEqualSlices(u16, &.{ 'r', 'o', 'u', 't', 'e', 0x20ac }, units.?[0..count]);
+        bridge.dave_string_destroy(other);
+        try std.testing.expectEqualSlices(u16, &expected, owned);
+    }
+}
