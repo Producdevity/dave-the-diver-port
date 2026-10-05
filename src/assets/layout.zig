@@ -23,6 +23,21 @@ pub fn applyMission(allocator: std.mem.Allocator, source: std.fs.File, output: s
     try bundle.patchAndStripTypes(allocator, source, output, mission_hash, &mission_changes);
 }
 
+pub const hud_name = "2d89176e3c1ff855b792cf7922800ac1.bundle";
+pub const hud_hash = hash: {
+    var bytes: [32]u8 = undefined;
+    _ = std.fmt.hexToBytes(&bytes, "66c813ccad569fdb0b3b95c63b2b394be11c12fc46b436a5eb4c96a340eec05e") catch unreachable;
+    break :hash bytes;
+};
+// The mission switch routine restores opacity when automatic fading is disabled.
+pub const hud_changes = [_]bundle.Change{
+    .{ .offset = 4466944, .before = "\x01", .after = "\x00" },
+};
+
+pub fn applyHud(allocator: std.mem.Allocator, source: std.fs.File, output: std.fs.File) !void {
+    try bundle.patch(allocator, source, output, hud_hash, &hud_changes);
+}
+
 pub fn apply(allocator: std.mem.Allocator, source: std.fs.File, output: std.fs.File) !void {
     try bundle.patch(allocator, source, output, results_hash, &results_changes);
 }
