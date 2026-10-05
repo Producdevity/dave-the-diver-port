@@ -29,14 +29,19 @@ pub const hud_hash = hash: {
     _ = std.fmt.hexToBytes(&bytes, "66c813ccad569fdb0b3b95c63b2b394be11c12fc46b436a5eb4c96a340eec05e") catch unreachable;
     break :hash bytes;
 };
-// Android 1.0.35 secondary depth and carry-weight labels.
+// Android 1.0.35 mission panels and secondary depth and carry-weight labels.
 pub const hud_changes = [_]bundle.Change{
+    number(1868952, 1.0, 1.8),
+    number(1868956, 1.0, 1.8),
+    number(2395972, 100.0, 20.0),
     word(2477560, 0xffbb976e, 0xffffffff),
     word(2477564, 0x3edcdcdd, 0x3f800000),
     word(2477568, 0x3f179798, 0x3f800000),
     word(2477572, 0x3f3bbbbc, 0x3f800000),
     // The mission switch restores opacity when automatic fading is disabled.
     .{ .offset = 4466944, .before = "\x01", .after = "\x00" },
+    number(5461560, 1.21875, 2.25),
+    number(5461564, 1.21875, 2.25),
     word(7641476, 0xffe5b986, 0xffffffff),
     word(7641480, 0x3f068687, 0x3f800000),
     word(7641484, 0x3f39b9ba, 0x3f800000),
