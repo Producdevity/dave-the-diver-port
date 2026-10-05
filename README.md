@@ -28,6 +28,8 @@ unfinished.
 
 `tools/zig.sh build device-tests` builds the native ARM64 adapter tests;
 `player-tests` builds the sensor, memory-interception and resident-page tests.
+`memory-cache-tests` builds `compressed-pages-test`, a Linux test executable for
+compressed-page restoration, mapping changes, concurrent access and storage accounting.
 Run `python3 tests/setup_test.py <host-dave-setup>` for extraction regressions.
 Tests do not establish complete gameplay or physical audio compatibility.
 
