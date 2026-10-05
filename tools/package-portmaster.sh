@@ -6,7 +6,7 @@ ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 OUTPUT=${1:-$ROOT/zig-out/davethediver.zip}
 PORTMASTER_NEW=${PORTMASTER_NEW:?set PORTMASTER_NEW to a current PortMaster-New checkout}
 SOURCE="$ROOT/packaging/portmaster/davethediver"
-for path in "$ROOT/zig-out/bin/dave.aarch64" "$ROOT/zig-out/bin/dave-setup" \
+for path in "$ROOT/zig-out/bin/dave.aarch64" "$ROOT/zig-out/bin/dave-setup" "$ROOT/zig-out/bin/jni-library.so" \
     "$SOURCE/screenshot.png" "$SOURCE/cover.png" "$PORTMASTER_NEW/tools/build_release.py"; do
     [ -f "$path" ] || { echo "Missing package input: $path" >&2; exit 1; }
 done
@@ -22,7 +22,7 @@ cp -R "$SOURCE" "$stage/ports/davethediver"
 payload="$stage/ports/davethediver/davethediver"
 mkdir -p "$payload/licenses"
 cp "$ROOT/LICENSE" "$payload/licenses/LICENSE.Port.txt"
-cp "$ROOT/zig-out/bin/dave.aarch64" "$ROOT/zig-out/bin/dave-setup" "$payload/"
+cp "$ROOT/zig-out/bin/dave.aarch64" "$ROOT/zig-out/bin/dave-setup" "$ROOT/zig-out/bin/jni-library.so" "$payload/"
 find "$stage/ports" -type f -exec chmod 644 {} +
 : > "$stage/.github_check"
 (

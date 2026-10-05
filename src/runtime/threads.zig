@@ -11,6 +11,21 @@ pub const Thread = c.pthread_t;
 pub const Key = c.pthread_key_t;
 pub const Once = c.pthread_once_t;
 pub const Start = *const fn (?*anyopaque) callconv(.c) ?*anyopaque;
+var initialize_guest_tls: ?*const fn () callconv(.c) void = null;
+
+pub fn configureGuestTls(initialize: *const fn () callconv(.c) void) void {
+    initialize_guest_tls = initialize;
+}
+
+const GuestStart = struct { start: Start, argument: ?*anyopaque };
+
+fn guestStart(raw: ?*anyopaque) callconv(.c) ?*anyopaque {
+    const allocation: *GuestStart = @ptrCast(@alignCast(raw.?));
+    const context = allocation.*;
+    std.heap.c_allocator.destroy(allocation);
+    initialize_guest_tls.?();
+    return context.start(context.argument);
+}
 pub const Attributes = extern struct {
     flags: u32 = 0,
     stack_base: ?*anyopaque = null,
@@ -84,16 +99,25 @@ pub export fn bionic_pthread_create(thread: *Thread, attr: ?*const Attributes, s
     const defaults = Attributes{};
     result = configure(attr orelse &defaults, &native);
     if (result != 0) return result;
-    result = c.pthread_create(thread, &native, start, argument);
+    const context = if (initialize_guest_tls != null) std.heap.c_allocator.create(GuestStart) catch return c.ENOMEM else null;
+    if (context) |entry| entry.* = .{ .start = start, .argument = argument };
+    const entry_point: Start = if (context != null) guestStart else start;
+    const entry_argument: ?*anyopaque = if (context) |entry| entry else argument;
+    result = c.pthread_create(thread, &native, entry_point, entry_argument);
     const requested = attr orelse &defaults;
     if (result != c.EINVAL or requested.stack_base != null or
         requested.stack_size >= defaults.stack_size or requested.sched_policy != c.SCHED_OTHER or
-        requested.sched_priority != 0) return result;
+        requested.sched_priority != 0)
+    {
+        if (result != 0) if (context) |entry| std.heap.c_allocator.destroy(entry);
+        return result;
+    }
 
     // Native static TLS can exceed a small Android stack; reuse the default budget.
     result = c.pthread_attr_setstacksize(&native, defaults.stack_size);
-    if (result != 0) return result;
-    return c.pthread_create(thread, &native, start, argument);
+    if (result == 0) result = c.pthread_create(thread, &native, entry_point, entry_argument);
+    if (result != 0) if (context) |entry| std.heap.c_allocator.destroy(entry);
+    return result;
 }
 
 pub export fn bionic_pthread_getattr_np(thread: Thread, attr: *Attributes) c_int {

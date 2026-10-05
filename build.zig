@@ -16,6 +16,29 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     b.installArtifact(setup);
+    const runtime_step = b.step("runtime", "Build the Unity player (requires FFmpeg 4.4 headers)");
+    if (b.option([]const u8, "ffmpeg-include", "Directory containing FFmpeg 4.4 development headers")) |include| {
+        const player = b.addExecutable(.{
+            .name = "dave.aarch64",
+            .root_source_file = b.path("src/main.zig"),
+            .target = target,
+            .optimize = optimize,
+        });
+        player.addIncludePath(.{ .cwd_relative = include });
+        player.addCSourceFiles(.{ .files = &.{ "src/runtime/stdio_variadic.c", "src/runtime/log_variadic.c", "src/runtime/guest_memory.c", "src/runtime/guest_tls.c" }, .flags = &.{"-O2"} });
+        player.addAssemblyFile(b.path("src/runtime/jump_aarch64.S"));
+        player.linkLibC();
+        player.linkSystemLibrary("m");
+        player.linkSystemLibrary("dl");
+        inline for (.{ "dlfcn", "threads", "sync", "signals", "looper", "libc", "filesystem", "stdio", "time", "semaphore", "system", "locale", "multibyte", "socket", "netdb", "log", "jump", "zlib" }) |name| {
+            player.root_module.addImport(name, b.createModule(.{ .root_source_file = b.path("src/runtime/" ++ name ++ ".zig") }));
+        }
+        const install_player = b.addInstallArtifact(player, .{});
+        runtime_step.dependOn(&install_player.step);
+        b.getInstallStep().dependOn(&install_player.step);
+    } else {
+        runtime_step.dependOn(&b.addFail("Set -Dffmpeg-include to FFmpeg 4.4 development headers").step);
+    }
     const tests = b.addTest(.{
         .root_source_file = b.path("src/setup.zig"),
         .target = b.graph.host,
@@ -49,9 +72,39 @@ pub fn build(b: *std.Build) void {
     string_tests.root_module.addImport("jni_string", string_module);
     test_step.dependOn(&b.addRunArtifact(string_tests).step);
     const fmt_step = b.step("fmt-check", "Check Zig formatting");
-    fmt_step.dependOn(&b.addFmt(.{ .paths = &.{ "build.zig", "src", "tests/loader_test.zig", "tests/libraries_test.zig", "tests/dlfcn_test.zig", "tests/threads_test.zig", "tests/libc_test.zig", "tests/filesystem_test.zig", "tests/stdio_test.zig", "tests/time_test.zig", "tests/semaphore_test.zig", "tests/system_test.zig", "tests/zlib_test.zig", "tests/resources_test.zig", "tests/socket_test.zig", "tests/netdb_test.zig", "tests/log_test.zig", "tests/jump_test.zig", "tests/locale_test.zig", "tests/multibyte_test.zig", "tests/looper_test.zig", "tests/bundle_test.zig", "tests/audio_test.zig", "tests/sync_test.zig", "tests/signals_test.zig", "tests/jni_test.zig", "tests/jni_string_test.zig" }, .check = true }).step);
+    fmt_step.dependOn(&b.addFmt(.{ .paths = &.{ "build.zig", "src", "tests" }, .check = true }).step);
 
     const device_tests = b.step("device-tests", "Build native ARM64 runtime tests");
+    const player_tests = b.step("player-tests", "Build native player memory and sensor tests");
+    const page_tests = b.addTest(.{ .name = "resident-pages-test", .root_source_file = b.path("src/runtime/resident_pages.zig"), .target = target, .optimize = .ReleaseSafe });
+    const install_pages = b.addInstallArtifact(page_tests, .{});
+    device_tests.dependOn(&install_pages.step);
+    player_tests.dependOn(&install_pages.step);
+    const sensor_looper = b.createModule(.{ .root_source_file = b.path("src/runtime/looper.zig") });
+    const sensors_module = b.createModule(.{ .root_source_file = b.path("src/runtime/sensors.zig") });
+    sensors_module.addImport("looper", sensor_looper);
+    const sensor_tests = b.addTest(.{ .name = "sensors-test", .root_source_file = b.path("tests/sensors_test.zig"), .target = target, .optimize = .ReleaseSafe });
+    sensor_tests.root_module.addImport("sensors", sensors_module);
+    sensor_tests.root_module.addImport("looper", sensor_looper);
+    sensor_tests.linkLibC();
+    const install_sensors = b.addInstallArtifact(sensor_tests, .{});
+    device_tests.dependOn(&install_sensors.step);
+    player_tests.dependOn(&install_sensors.step);
+    const memory_tests = b.addTest(.{ .name = "guest-memory-test", .root_source_file = b.path("tests/guest_memory_test.zig"), .target = target, .optimize = .ReleaseSafe });
+    memory_tests.addCSourceFile(.{ .file = b.path("src/runtime/guest_memory.c"), .flags = &.{"-O2"} });
+    memory_tests.linkLibC();
+    const install_memory = b.addInstallArtifact(memory_tests, .{});
+    device_tests.dependOn(&install_memory.step);
+    player_tests.dependOn(&install_memory.step);
+    const tls_tests = b.addTest(.{ .name = "guest-tls-test", .root_source_file = b.path("tests/guest_tls_test.zig"), .target = target, .optimize = .ReleaseSafe });
+    tls_tests.root_module.addImport("dlfcn", b.createModule(.{ .root_source_file = b.path("src/runtime/dlfcn.zig") }));
+    tls_tests.root_module.addImport("threads", b.createModule(.{ .root_source_file = b.path("src/runtime/threads.zig") }));
+    tls_tests.addCSourceFile(.{ .file = b.path("src/runtime/guest_tls.c"), .flags = &.{"-O2"} });
+    tls_tests.linkLibC();
+    tls_tests.linkSystemLibrary("dl");
+    const install_tls = b.addInstallArtifact(tls_tests, .{});
+    device_tests.dependOn(&install_tls.step);
+    player_tests.dependOn(&install_tls.step);
     const native_scene_tests = b.addTest(.{ .name = "scene-test", .root_source_file = b.path("src/assets/scene.zig"), .target = target, .optimize = .ReleaseSafe });
     device_tests.dependOn(&b.addInstallArtifact(native_scene_tests, .{}).step);
     const native_string_tests = b.addTest(.{ .name = "jni-string-test", .root_source_file = b.path("tests/jni_string_test.zig"), .target = target, .optimize = .ReleaseSafe });
