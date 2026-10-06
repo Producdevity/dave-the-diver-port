@@ -1,6 +1,23 @@
 const std = @import("std");
 const bundle = @import("bundle.zig");
 
+pub const guide_name = "d1406149de3bb2d6c44e087f5d4c96af.bundle";
+pub const guide_hash = hash: {
+    var bytes: [32]u8 = undefined;
+    _ = std.fmt.hexToBytes(&bytes, "3a9b70ab3c89f0c88c4f0f1d8f8a5d43af2a5bc83d6ff8824cae30a54c2a6353") catch unreachable;
+    break :hash bytes;
+};
+pub const guide_changes = [_]bundle.Change{
+    number(216944, -414.0, -454.0),
+    number(248556, 664.0, 792.0),
+    number(251704, 0.0, 64.0),
+    number(251712, 0.0, -128.0),
+};
+
+pub fn applyGuide(allocator: std.mem.Allocator, source: std.fs.File, output: std.fs.File) !void {
+    try bundle.patchAndStripTypes(allocator, source, output, guide_hash, &guide_changes);
+}
+
 pub const results_name = "d9bea7adfc96ce8055feff3e091663a1.bundle";
 pub const results_hash = hash: {
     var bytes: [32]u8 = undefined;
