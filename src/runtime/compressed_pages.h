@@ -37,6 +37,8 @@ template <class Codec, class RestoreScope = NoRestoreScope> struct Store {
     inline static size_t count, capacity, used;
     inline static int memory_fd = -1;
     inline static bool (*eligible)(uintptr_t);
+    inline static bool deferred_protection = false;
+    inline static std::atomic<uint64_t> fault_restores{0};
     inline static struct sigaction previous;
     inline static std::atomic_flag gate = ATOMIC_FLAG_INIT;
     inline static std::atomic<bool> active{false};
@@ -125,6 +127,7 @@ template <class Codec, class RestoreScope = NoRestoreScope> struct Store {
                 auto &page = pages[i];
                 if (page.state.load() == 1) {
                     restore(page, 1);
+                    ++fault_restores;
                     owned = true;
                 } else if (page.protection == (PROT_READ | PROT_WRITE))
                     owned = true;
@@ -383,6 +386,25 @@ template <class Codec, class RestoreScope = NoRestoreScope> struct Store {
                     page.protection = protection;
             }
             return result;
+        }
+        if (deferred_protection && operation == SYS_mprotect && aligned &&
+            (protection == PROT_READ || protection == (PROT_READ | PROT_WRITE))) {
+            size_t index = first;
+            for (uintptr_t cursor = begin; cursor < rounded; cursor += 4096) {
+                while (index < count && pages[index].address < cursor)
+                    ++index;
+                Page *page = index < count && pages[index].address == cursor ? &pages[index] : nullptr;
+                if (page && page->state.load() == 1) {
+                    unsigned char resident;
+                    if (syscall(SYS_mincore, reinterpret_cast<void *>(cursor), 4096, &resident))
+                        return -1;
+                } else if (syscall(SYS_mprotect, reinterpret_cast<void *>(cursor), 4096, protection))
+                    return -1;
+                // Cached pages retain PROT_NONE until the original bytes are needed.
+                if (page)
+                    page->protection = protection;
+            }
+            return 0;
         }
         for (size_t i = first; i < count && pages[i].address < end; ++i)
             restore(pages[i]);

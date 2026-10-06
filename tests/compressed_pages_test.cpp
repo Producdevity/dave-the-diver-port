@@ -169,6 +169,69 @@ static void mappings() {
     assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 73);
 }
 
+static volatile sig_atomic_t barrier_writes;
+static void write_barrier(int, siginfo_t *info, void *) {
+    ++barrier_writes;
+    auto page = reinterpret_cast<void *>(uintptr_t(info->si_addr) & ~uintptr_t(4095));
+    if (Store::memory_operation(SYS_mprotect, page, 4096, PROT_READ | PROT_WRITE))
+        _exit(74);
+}
+static void deferred_barrier() {
+    char *data = allocate(4);
+    volatile char *access = data;
+    uintptr_t addresses[4];
+    for (size_t i = 0; i < 4; ++i) {
+        addresses[i] = uintptr_t(data + i * 4096);
+        std::memset(data + i * 4096, char(40 + i), 4096);
+    }
+    struct sigaction previous{};
+    previous.sa_sigaction = write_barrier;
+    previous.sa_flags = SA_SIGINFO;
+    sigemptyset(&previous.sa_mask);
+    assert(!sigaction(SIGSEGV, &previous, nullptr));
+    assert(Store::install(addresses, 4, eligible));
+    assert(Store::compress(0) && Store::compress(2));
+    auto decoded = DecodeCounter::decoded.load();
+    assert(!Store::memory_operation(SYS_mprotect, data, 4 * 4096, PROT_READ));
+    assert(DecodeCounter::decoded == decoded && Store::pages[0].state == 1 &&
+           Store::pages[2].state == 1);
+    assert(access[0] == 40 && DecodeCounter::decoded == decoded + 1 && barrier_writes == 0);
+    access[0] = 70;
+    assert(barrier_writes == 1 && access[0] == 70);
+    access[2 * 4096] = 72;
+    assert(barrier_writes == 2 && DecodeCounter::decoded == decoded + 2 && access[2 * 4096] == 72);
+    access[4096] = 71;
+    assert(barrier_writes == 3 && access[4096] == 71);
+    assert(!Store::memory_operation(SYS_mprotect, data, 4 * 4096, PROT_READ | PROT_WRITE));
+    assert(Store::compress(0) && Store::compress(2));
+    decoded = DecodeCounter::decoded.load();
+    assert(!Store::memory_operation(SYS_mprotect, data, 4 * 4096, PROT_READ | PROT_WRITE));
+    assert(DecodeCounter::decoded == decoded && Store::pages[0].state == 1 &&
+           Store::pages[2].state == 1);
+    assert(access[0] == 70 && access[2 * 4096] == 72 && barrier_writes == 3);
+    assert(!Store::memory_operation(SYS_munmap, data + 4096, 4096));
+    assert(Store::compress(0));
+    decoded = DecodeCounter::decoded.load();
+    assert(Store::memory_operation(SYS_mprotect, data, 4 * 4096, PROT_READ) == -1 && errno == ENOMEM);
+    assert(Store::pages[0].state == 1 && Store::pages[0].protection == PROT_READ &&
+           DecodeCounter::decoded == decoded);
+    assert(access[0] == 70);
+    access[0] = 80;
+    assert(barrier_writes == 4 && access[0] == 80);
+    assert(Store::memory_operation(SYS_mmap, data + 4096, 4096, PROT_READ | PROT_WRITE,
+                                  MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1) == intptr_t(data + 4096));
+    assert(!Store::memory_operation(SYS_munmap, data + 2 * 4096, 4096));
+    assert(Store::compress(0) && Store::compress(3));
+    decoded = DecodeCounter::decoded.load();
+    assert(Store::memory_operation(SYS_mprotect, data, 4 * 4096, PROT_READ) == -1 && errno == ENOMEM);
+    assert(Store::pages[0].protection == PROT_READ && Store::pages[1].protection == PROT_READ);
+    assert(Store::pages[3].protection == (PROT_READ | PROT_WRITE) && DecodeCounter::decoded == decoded);
+    access[4096] = 81;
+    assert(barrier_writes == 5 && access[4096] == 81);
+    access[3 * 4096] = 83;
+    assert(barrier_writes == 5 && access[3 * 4096] == 83);
+}
+
 static void growth() {
     constexpr size_t count = 512;
     char *data = allocate(count);
@@ -233,17 +296,23 @@ int main() {
         {"payload accounting and compaction", storage},
         {"discard, mapping failures, reuse and protection", mappings},
         {"growth, concurrent faults, writes and ownership", growth},
+        {"deferred protection and original write barriers", deferred_barrier},
     };
-    for (auto test : tests) {
-        pid_t child = fork();
-        assert(child >= 0);
-        if (!child) {
-            test.test();
-            _exit(0);
+    for (bool deferred : {false, true}) {
+        for (auto test : tests) {
+            if (!deferred && test.test == deferred_barrier)
+                continue;
+            pid_t child = fork();
+            assert(child >= 0);
+            if (!child) {
+                Store::deferred_protection = deferred;
+                test.test();
+                _exit(0);
+            }
+            int status;
+            assert(waitpid(child, &status, 0) == child && WIFEXITED(status) &&
+                   WEXITSTATUS(status) == 0);
+            std::printf("PASS %s deferred=%d\n", test.name, deferred);
         }
-        int status;
-        assert(waitpid(child, &status, 0) == child && WIFEXITED(status) &&
-               WEXITSTATUS(status) == 0);
-        std::printf("PASS %s\n", test.name);
     }
 }
