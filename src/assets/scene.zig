@@ -27,13 +27,53 @@ pub fn prepare(directory: std.fs.Dir) !void {
     const cat_output = try directory.createFile(catalogue ++ ".patch", .{ .exclusive = true });
     defer cat_output.close();
     errdefer directory.deleteFile(catalogue ++ ".patch") catch {};
-    try replaceDependencies(cat_input, cat_output, catalogue_hash, 6038579, 542, &dependencies);
+    try replaceSceneDependencies(cat_input, cat_output, catalogue_hash, &scene_dependencies);
     try directory.rename(catalogue ++ ".patch", catalogue);
 }
 
 fn replaceDependencies(source: std.fs.File, output: std.fs.File, expected: [32]u8, location: u64, count: usize, kept: []const u32) !void {
+    try replaceSceneDependencies(source, output, expected, &.{.{ .location = location, .count = count, .kept = kept }});
+}
+
+const DependencySelection = struct { location: u64, count: usize, kept: []const u32 };
+
+fn replaceSceneDependencies(source: std.fs.File, output: std.fs.File, expected: [32]u8, selections: []const DependencySelection) !void {
     if (!std.mem.eql(u8, &try bundle.hash(source), &expected)) return error.UnsupportedGameVersion;
     const size: u64 = @intCast((try std.posix.fstat(source.handle)).size);
+    if (selections.len == 0 or selections.len > 32) return error.InvalidCatalogue;
+    for (selections, 0..) |selection, index| {
+        for (selections[0..index]) |previous| {
+            if (previous.location == selection.location) return error.InvalidCatalogue;
+        }
+        try validateDependencies(source, size, selection);
+    }
+    try source.seekTo(0);
+    var buffer: [64 * 1024]u8 = undefined;
+    var copied: u64 = 0;
+    while (true) {
+        const n = try source.read(&buffer);
+        if (n == 0) break;
+        copied += n;
+        try output.writeAll(buffer[0..n]);
+    }
+    if (copied != size) return error.InvalidCatalogue;
+    var end = size;
+    for (selections) |selection| {
+        try output.seekTo(end);
+        const aligned = std.mem.alignForward(u64, end, 4);
+        try output.writer().writeByteNTimes(0, @intCast(aligned - end));
+        try output.writer().writeInt(u32, @intCast(selection.kept.len * 4), .little);
+        for (selection.kept) |value| try output.writer().writeInt(u32, value, .little);
+        end = aligned + 4 + selection.kept.len * 4;
+        try output.seekTo(selection.location + 12);
+        try output.writer().writeInt(u32, @intCast(aligned + 4), .little);
+    }
+}
+
+fn validateDependencies(source: std.fs.File, size: u64, selection: DependencySelection) !void {
+    const location = selection.location;
+    const count = selection.count;
+    const kept = selection.kept;
     if (size > 32 * 1024 * 1024 or size < 28 or location > size - 28 or count > 1024 or kept.len == 0 or kept.len > count)
         return error.InvalidCatalogue;
     var pointer: [4]u8 = undefined;
@@ -54,22 +94,6 @@ fn replaceDependencies(source: std.fs.File, output: std.fs.File, expected: [32]u
         for (0..count) |i| found = found or std.mem.readInt(u32, original[i * 4 ..][0..4], .little) == value;
         if (!found) return error.InvalidCatalogue;
     }
-    try source.seekTo(0);
-    var buffer: [64 * 1024]u8 = undefined;
-    var copied: u64 = 0;
-    while (true) {
-        const n = try source.read(&buffer);
-        if (n == 0) break;
-        copied += n;
-        try output.writeAll(buffer[0..n]);
-    }
-    if (copied != size) return error.InvalidCatalogue;
-    const aligned = std.mem.alignForward(u64, size, 4);
-    try output.writer().writeByteNTimes(0, @intCast(aligned - size));
-    try output.writer().writeInt(u32, @intCast(kept.len * 4), .little);
-    for (kept) |value| try output.writer().writeInt(u32, value, .little);
-    try output.seekTo(location + 12);
-    try output.writer().writeInt(u32, @intCast(aligned + 4), .little);
 }
 
 // Android 1.0.35: the addressable event prefab loads by key when its mission selects it.
@@ -90,6 +114,31 @@ pub const changes = [_]bundle.Change{
     .{ .offset = 122668, .before = "\x33\x00\x00\x00\xb8\xfe\xd2\x59\xbd\x2a\x92\xe5", .after = "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" },
     .{ .offset = 123136, .before = "\x3c\x00\x00\x00\xb8\x33\xb7\x70\xe6\x49\x61\xfc", .after = "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" },
     .{ .offset = 5188052, .before = "\x2e\x00\x00\x00\xb8\xfe\x0d\x31\x81\xd5\x2e\xc8", .after = "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" },
+};
+
+const scene_dependencies = [_]DependencySelection{
+    .{ .location = 6038579, .count = 542, .kept = &dependencies },
+    .{ .location = 6374886, .count = 380, .kept = &title_dependencies },
+    .{ .location = 6224374, .count = 380, .kept = &restaurant_dependencies },
+};
+
+const title_dependencies = [_]u32{
+    1519145, 925255,  1376840, 1004914, 1177785, 1351572, 1197660, 1552535,
+    1408958, 1189710, 1412774, 994738,  1104766, 1150596, 1360463, 1340919,
+    1148968, 1501496, 1526777, 1019860, 1487345, 1490048, 1239159, 1096021,
+    985039,  1413569, 1534727,
+};
+
+const restaurant_dependencies = [_]u32{
+    1519145, 1187643, 925255,  1376840, 1289085, 1004914, 1177785, 939406,
+    1351572, 1197660, 1109377, 1552535, 1408958, 1277637, 1496408, 1189710,
+    977566,  1033375, 1492592, 1412774, 994738,  1104766, 1230096, 1150596,
+    1360463, 1193049, 995692,  920008,  955783,  1198932, 1198614, 1262373,
+    1426925, 941473,  1371275, 1013977, 1340919, 961825,  1116532, 1030036,
+    1123687, 1047844, 926845,  1345212, 1275411, 1150081, 1148968, 1441712,
+    1261260, 1033216, 1248540, 1402757, 1501496, 1484165, 950695,  1396715,
+    973591,  1249653, 1045141, 1019065, 1526777, 1403870, 1117645, 1153299,
+    1113352, 1160136, 1266984, 1234389,
 };
 
 const dependencies = [_]u32{
@@ -139,4 +188,41 @@ test "scene dependency pruning preserves the source and unrelated catalogue byte
     try std.testing.expectError(error.InvalidCatalogue, replaceDependencies(input, output, expected, 32, 2, &.{100}));
     try std.testing.expectError(error.InvalidCatalogue, replaceDependencies(input, output, expected, 166, 3, &.{100}));
     try std.testing.expectError(error.UnsupportedGameVersion, replaceDependencies(input, output, [_]u8{0} ** 32, 32, 3, &.{100}));
+}
+
+test "scene dependency selections are validated before writing and remain separate" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const input = try tmp.dir.createFile("source", .{ .read = true });
+    defer input.close();
+    var bytes = [_]u8{0} ** 256;
+    std.mem.writeInt(u32, bytes[44..48], 196, .little);
+    std.mem.writeInt(u32, bytes[108..112], 212, .little);
+    std.mem.writeInt(u32, bytes[192..196], 12, .little);
+    std.mem.writeInt(u32, bytes[208..212], 8, .little);
+    for ([_]u32{ 128, 156, 184 }, 0..) |value, index|
+        std.mem.writeInt(u32, bytes[196 + index * 4 ..][0..4], value, .little);
+    for ([_]u32{ 156, 184 }, 0..) |value, index|
+        std.mem.writeInt(u32, bytes[212 + index * 4 ..][0..4], value, .little);
+    try input.writeAll(&bytes);
+    const expected = try bundle.hash(input);
+    const output = try tmp.dir.createFile("output", .{ .read = true });
+    defer output.close();
+    const first = DependencySelection{ .location = 32, .count = 3, .kept = &.{ 128, 184 } };
+    try std.testing.expectError(error.InvalidCatalogue, replaceSceneDependencies(input, output, expected, &.{ first, .{ .location = 96, .count = 2, .kept = &.{128} } }));
+    try std.testing.expectError(error.InvalidCatalogue, replaceSceneDependencies(input, output, expected, &.{ first, first }));
+    try std.testing.expectEqual(@as(u64, 0), (try output.stat()).size);
+    try replaceSceneDependencies(input, output, expected, &.{ first, .{ .location = 96, .count = 2, .kept = &.{156} } });
+    try output.seekTo(0);
+    var result: [276]u8 = undefined;
+    try output.reader().readNoEof(&result);
+    try std.testing.expectEqual(@as(u32, 260), std.mem.readInt(u32, result[44..48], .little));
+    try std.testing.expectEqual(@as(u32, 272), std.mem.readInt(u32, result[108..112], .little));
+    const appended = [_]u32{ 8, 128, 184, 4, 156 };
+    for (appended, 0..) |value, index|
+        try std.testing.expectEqual(value, std.mem.readInt(u32, result[256 + index * 4 ..][0..4], .little));
+    @memcpy(result[44..48], bytes[44..48]);
+    @memcpy(result[108..112], bytes[108..112]);
+    try std.testing.expectEqualSlices(u8, &bytes, result[0..256]);
+    try std.testing.expectEqual(expected, try bundle.hash(input));
 }
