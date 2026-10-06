@@ -88,6 +88,14 @@ pub fn build(b: *std.Build) void {
     const install_cache = b.addInstallArtifact(cache_tests, .{});
     cache_step.dependOn(&install_cache.step);
     device_tests.dependOn(&install_cache.step);
+    const collector_tests = b.addExecutable(.{ .name = "collector-cache-test", .target = target, .optimize = .ReleaseSafe });
+    collector_tests.addCSourceFile(.{ .file = b.path("tests/collector_cache_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-fno-sanitize=undefined" } });
+    collector_tests.addIncludePath(b.path("src/runtime"));
+    collector_tests.linkLibCpp();
+    collector_tests.linkLibC();
+    const install_collector = b.addInstallArtifact(collector_tests, .{});
+    cache_step.dependOn(&install_collector.step);
+    device_tests.dependOn(&install_collector.step);
     const page_tests = b.addTest(.{ .name = "resident-pages-test", .root_source_file = b.path("src/runtime/resident_pages.zig"), .target = target, .optimize = .ReleaseSafe });
     const install_pages = b.addInstallArtifact(page_tests, .{});
     device_tests.dependOn(&install_pages.step);
