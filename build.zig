@@ -78,6 +78,14 @@ pub fn build(b: *std.Build) void {
     fmt_step.dependOn(&b.addFmt(.{ .paths = &.{ "build.zig", "src", "tests" }, .check = true }).step);
 
     const device_tests = b.step("device-tests", "Build native ARM64 runtime tests");
+    const audio_worker_tests = b.addExecutable(.{ .name = "audio-worker-test", .target = target, .optimize = .ReleaseSafe });
+    audio_worker_tests.addCSourceFile(.{ .file = b.path("tests/audio_worker_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-fno-sanitize=undefined" } });
+    audio_worker_tests.addIncludePath(b.path("src/runtime"));
+    audio_worker_tests.linkLibCpp();
+    audio_worker_tests.linkLibC();
+    audio_worker_tests.linkSystemLibrary("pthread");
+    const install_audio_worker = b.addInstallArtifact(audio_worker_tests, .{});
+    device_tests.dependOn(&install_audio_worker.step);
     const player_tests = b.step("player-tests", "Build native player memory and sensor tests");
     const cache_step = b.step("memory-cache-tests", "Build native compressed-page tests");
     const cache_tests = b.addExecutable(.{ .name = "compressed-pages-test", .target = target, .optimize = .ReleaseSafe });
