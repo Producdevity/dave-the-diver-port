@@ -287,6 +287,43 @@ static void growth() {
     assert(!Store::compress(0));
 }
 
+static void cached_words() {
+    char *data = allocate(2);
+    std::memset(data, 0x2a, 4096);
+    std::memset(data + 4096, 0x4b, 4096);
+    uintptr_t addresses[] = {uintptr_t(data), uintptr_t(data + 4096)};
+    assert(Store::install(addresses, 2, eligible));
+    assert(Store::compress(0) && Store::compress(1));
+    const auto saving = Store::saving();
+    uint64_t value = 7;
+    for (unsigned round = 0; round < 16; ++round) {
+        assert(Store::read_cached_word(uintptr_t(data + 128), value));
+        assert(value == 0x2a2a2a2a2a2a2a2aULL);
+        assert(Store::read_cached_word(uintptr_t(data + 4096), value));
+        assert(value == 0x4b4b4b4b4b4b4b4bULL);
+    }
+    assert(Store::fault_restores == 0 && Store::pages[0].state == 1);
+    const auto cache_bytes = (sizeof Store::decoded_pages + 4095) & ~size_t(4095);
+    assert(Store::saving() == saving - ssize_t(cache_bytes));
+    data[128] = 0x36;
+    assert(Store::fault_restores == 1 && Store::compress(0));
+    assert(Store::read_cached_word(uintptr_t(data + 128), value));
+    assert(value == 0x2a2a2a2a2a2a2a36ULL);
+    assert(!Store::read_cached_word(uintptr_t(data + 4093), value));
+    assert(!Store::read_cached_word(uintptr_t(data + 8192), value));
+    assert(Store::memory_operation(SYS_mprotect, data + 4096, 4096, PROT_READ) == 0);
+    assert(Store::read_cached_word(uintptr_t(data + 4096), value) == Store::deferred_protection);
+    assert(Store::memory_operation(SYS_mprotect, data + 4096, 4096, PROT_NONE) == 0);
+    value = 7;
+    assert(!Store::read_cached_word(uintptr_t(data + 4096), value) && value == 7);
+    Store::clear_cached_words();
+    for (const auto &page : Store::decoded_pages) {
+        assert(page.address == 0 && page.generation == 0);
+        for (char byte : page.bytes)
+            assert(byte == 0);
+    }
+}
+
 int main() {
     setvbuf(stdout, nullptr, _IONBF, 0);
     const struct {
@@ -297,6 +334,7 @@ int main() {
         {"discard, mapping failures, reuse and protection", mappings},
         {"growth, concurrent faults, writes and ownership", growth},
         {"deferred protection and original write barriers", deferred_barrier},
+        {"cached words, invalidation, permissions and root clearing", cached_words},
     };
     for (bool deferred : {false, true}) {
         for (auto test : tests) {

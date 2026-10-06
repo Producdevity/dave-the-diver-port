@@ -39,6 +39,50 @@ template <class Codec, class RestoreScope = NoRestoreScope> struct Store {
     inline static bool (*eligible)(uintptr_t);
     inline static bool deferred_protection = false;
     inline static std::atomic<uint64_t> fault_restores{0};
+    struct DecodedPage {
+        uintptr_t address{};
+        uint64_t generation{};
+        char bytes[4096]{};
+    };
+    inline static DecodedPage decoded_pages[4];
+    inline static uint64_t generation{};
+    inline static unsigned next_decoded{};
+    inline static bool decoded_used{};
+
+    static bool read_cached_word(uintptr_t address, uint64_t &value) {
+        if (!active.load(std::memory_order_acquire))
+            return false;
+        Guard lock;
+        const uintptr_t block = address & ~uintptr_t(4095);
+        const size_t i = lower(block);
+        if (i == count || pages[i].address != block || pages[i].state.load() != 1 ||
+            !(pages[i].protection & PROT_READ) || address - block > 4088)
+            return false;
+        DecodedPage *decoded = nullptr;
+        for (auto &candidate : decoded_pages)
+            if (candidate.address == block && candidate.generation == generation) {
+                decoded = &candidate;
+                break;
+            }
+        if (!decoded) {
+            decoded = &decoded_pages[next_decoded++ % 4];
+            const auto &page = pages[i];
+            if (Codec::decode(payload + page.offset, decoded->bytes, page.length, 4096) != 4096)
+                fail();
+            decoded->address = block;
+            decoded->generation = generation;
+            decoded_used = true;
+        }
+        std::memcpy(&value, decoded->bytes + (address - block), sizeof value);
+        return true;
+    }
+    // Conservative collectors must not retain decoded pointer words between collections.
+    static void clear_cached_words() {
+        Guard lock;
+        std::memset(decoded_pages, 0, sizeof decoded_pages);
+        next_decoded = 0;
+        decoded_used = true;
+    }
     inline static struct sigaction previous;
     inline static std::atomic_flag gate = ATOMIC_FLAG_INIT;
     inline static std::atomic<bool> active{false};
@@ -299,6 +343,7 @@ template <class Codec, class RestoreScope = NoRestoreScope> struct Store {
         for (size_t j = used / 4096; j <= (used + n - 1) / 4096; ++j)
             ++references[j];
         used += n;
+        ++generation;
         page.state.store(1, std::memory_order_release);
         void *replaced = reinterpret_cast<void *>(
             syscall(SYS_mmap, reinterpret_cast<void *>(page.address), 4096, PROT_NONE,
@@ -445,8 +490,9 @@ template <class Codec, class RestoreScope = NoRestoreScope> struct Store {
         }
         for (size_t i = 0; i < page_limit; ++i)
             storage += references[i] != 0;
+        const size_t decoded_bytes = decoded_used ? (sizeof decoded_pages + 4095) & ~size_t(4095) : 0;
         return ssize_t(cold * 4096) -
-               ssize_t(storage * 4096 + count * (sizeof(Page) + 2 * sizeof(unsigned)));
+               ssize_t(storage * 4096 + count * (sizeof(Page) + 2 * sizeof(unsigned)) + decoded_bytes);
     }
 };
 } // namespace CompressedPages
