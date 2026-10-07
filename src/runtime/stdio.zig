@@ -1,5 +1,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
+const Diagnostic = @import("diagnostics").Scope;
 const c = @cImport({
     // Request exported declarations rather than fortified inline wrappers.
     @cUndef("_FORTIFY_SOURCE");
@@ -42,6 +43,8 @@ pub export fn bionic_fclose(stream: *File) c_int {
 }
 
 pub export fn bionic_fflush(stream: ?*File) c_int {
+    var diagnostic = beginDiagnostic(stream);
+    defer diagnostic.end();
     return c.fflush(if (stream) |file| bionic_native_file(file) else null);
 }
 
@@ -50,6 +53,8 @@ pub export fn bionic_fread(buffer: ?*anyopaque, size: usize, count: usize, strea
 }
 
 pub export fn bionic_fwrite(buffer: ?*const anyopaque, size: usize, count: usize, stream: *File) usize {
+    var diagnostic = beginDiagnostic(stream);
+    defer diagnostic.end();
     return c.fwrite(buffer, size, count, bionic_native_file(stream));
 }
 
@@ -94,10 +99,14 @@ pub export fn bionic_fgets(buffer: [*]u8, size: c_int, stream: *File) ?[*:0]u8 {
 }
 
 pub export fn bionic_fputc(value: c_int, stream: *File) c_int {
+    var diagnostic = beginDiagnostic(stream);
+    defer diagnostic.end();
     return c.fputc(value, bionic_native_file(stream));
 }
 
 pub export fn bionic_fputs(value: [*:0]const u8, stream: *File) c_int {
+    var diagnostic = beginDiagnostic(stream);
+    defer diagnostic.end();
     return c.fputs(value, bionic_native_file(stream));
 }
 
@@ -107,6 +116,8 @@ pub export fn bionic_setbuf(stream: *File, buffer: ?[*]u8) void {
 }
 
 pub export fn bionic_vfprintf(stream: *File, format: [*:0]const u8, args: Arguments) c_int {
+    var diagnostic = beginDiagnostic(stream);
+    defer diagnostic.end();
     return c.vfprintf(bionic_native_file(stream), format, args);
 }
 
@@ -121,11 +132,20 @@ pub export fn bionic_vprintf(format: [*:0]const u8, args: Arguments) c_int {
 pub extern fn bionic_printf(format: [*:0]const u8, ...) c_int;
 
 pub export fn bionic_puts(value: [*:0]const u8) c_int {
+    var diagnostic = beginDiagnostic(standard_output);
+    defer diagnostic.end();
     const stream = bionic_native_file(standard_output);
     c.flockfile(stream);
     defer c.funlockfile(stream);
     if (c.fputs(value, stream) < 0) return c.EOF;
     return c.fputc('\n', stream);
+}
+
+fn beginDiagnostic(stream: ?*File) Diagnostic {
+    var diagnostic: Diagnostic = .{};
+    const native = if (stream) |file| bionic_native_file(file) else null;
+    if (native == null or native == c.stderr or native == c.stdout) diagnostic.begin();
+    return diagnostic;
 }
 
 pub fn lookup(name: []const u8) ?usize {

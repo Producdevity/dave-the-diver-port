@@ -6,6 +6,7 @@ const c = @cImport({
     @cInclude("stdlib.h");
     @cInclude("errno.h");
 });
+const Diagnostic = @import("diagnostics").Scope;
 
 comptime {
     if (@import("builtin").os.tag != .linux or @import("builtin").cpu.arch != .aarch64)
@@ -22,6 +23,9 @@ pub export fn bionic___android_log_write(priority: c_int, tag: ?[*:0]const u8, m
 }
 
 fn write(priority: c_int, tag: ?[*:0]const u8, message: [*:0]const u8) void {
+    var diagnostic: Diagnostic = .{};
+    diagnostic.begin();
+    defer diagnostic.end();
     const level: [*:0]const u8 = switch (priority) {
         3 => "D",
         4 => "I",
@@ -48,6 +52,9 @@ var abort_message = std.atomic.Value(?[*:0]const u8).init(null);
 pub export fn bionic_android_set_abort_message(message: ?[*:0]const u8) void {
     const saved_errno = std.c._errno().*;
     defer std.c._errno().* = saved_errno;
+    var diagnostic: Diagnostic = .{};
+    diagnostic.begin();
+    defer diagnostic.end();
     abort_mutex.lock();
     defer abort_mutex.unlock();
     if (abort_message.load(.acquire) != null) return;
@@ -61,6 +68,9 @@ pub fn abortMessage() ?[:0]const u8 {
 }
 
 pub export fn bionic_openlog(tag: ?[*:0]const u8, options: c_int, _: c_int) void {
+    var diagnostic: Diagnostic = .{};
+    diagnostic.begin();
+    defer diagnostic.end();
     syslog_mutex.lock();
     defer syslog_mutex.unlock();
     syslog_tag = tag;
@@ -72,6 +82,9 @@ pub export fn bionic_closelog() void {
 }
 
 pub export fn bionic_setlogmask(mask: c_int) c_int {
+    var diagnostic: Diagnostic = .{};
+    diagnostic.begin();
+    defer diagnostic.end();
     syslog_mutex.lock();
     defer syslog_mutex.unlock();
     const old = syslog_mask;
@@ -82,6 +95,9 @@ pub export fn bionic_setlogmask(mask: c_int) c_int {
 pub export fn bionic_vsyslog(priority: c_int, format: [*:0]const u8, args: c.va_list) void {
     const saved_errno = std.c._errno().*;
     defer std.c._errno().* = saved_errno;
+    var diagnostic: Diagnostic = .{};
+    diagnostic.begin();
+    defer diagnostic.end();
     syslog_mutex.lock();
     defer syslog_mutex.unlock();
     const severity: u3 = @truncate(@as(c_uint, @bitCast(priority)));
@@ -110,6 +126,9 @@ pub export fn bionic___android_log_vprint(priority: c_int, tag: ?[*:0]const u8, 
     const saved_errno = std.c._errno().*;
     defer std.c._errno().* = saved_errno;
     if (priority < 4) return -c.EPERM;
+    var diagnostic: Diagnostic = .{};
+    diagnostic.begin();
+    defer diagnostic.end();
     var buffer: [1024]u8 = @splat(0);
     _ = c.vsnprintf(&buffer, buffer.len, format, args);
     return bionic___android_log_write(priority, tag, @ptrCast(&buffer));

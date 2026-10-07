@@ -9,6 +9,7 @@ pub fn build(b: *std.Build) void {
         .glibc_version = .{ .major = 2, .minor = 17, .patch = 0 },
     } });
     const optimize = b.standardOptimizeOption(.{});
+    const diagnostic_module = b.createModule(.{ .root_source_file = b.path("src/runtime/diagnostics.zig") });
     const setup = b.addExecutable(.{
         .name = "dave-setup",
         .root_source_file = b.path("src/setup.zig"),
@@ -25,13 +26,15 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
         });
         player.addIncludePath(.{ .cwd_relative = include });
-        player.addCSourceFiles(.{ .files = &.{ "src/runtime/stdio_variadic.c", "src/runtime/log_variadic.c", "src/runtime/guest_memory.c", "src/runtime/guest_tls.c" }, .flags = &.{"-O2"} });
+        player.addCSourceFiles(.{ .files = &.{ "src/runtime/stdio_variadic.c", "src/runtime/log_variadic.c", "src/runtime/diagnostics.c", "src/runtime/guest_memory.c", "src/runtime/guest_tls.c" }, .flags = &.{"-O2"} });
         player.addAssemblyFile(b.path("src/runtime/jump_aarch64.S"));
         player.linkLibC();
         player.linkSystemLibrary("m");
         player.linkSystemLibrary("dl");
         inline for (.{ "dlfcn", "threads", "sync", "signals", "looper", "libc", "filesystem", "stdio", "time", "semaphore", "system", "locale", "multibyte", "socket", "netdb", "log", "jump", "zlib" }) |name| {
-            player.root_module.addImport(name, b.createModule(.{ .root_source_file = b.path("src/runtime/" ++ name ++ ".zig") }));
+            const module = b.createModule(.{ .root_source_file = b.path("src/runtime/" ++ name ++ ".zig") });
+            if (comptime std.mem.eql(u8, name, "log") or std.mem.eql(u8, name, "stdio")) module.addImport("diagnostics", diagnostic_module);
+            player.root_module.addImport(name, module);
         }
         const install_player = b.addInstallArtifact(player, .{});
         runtime_step.dependOn(&install_player.step);
@@ -78,6 +81,11 @@ pub fn build(b: *std.Build) void {
     fmt_step.dependOn(&b.addFmt(.{ .paths = &.{ "build.zig", "src", "tests" }, .check = true }).step);
 
     const device_tests = b.step("device-tests", "Build native ARM64 runtime tests");
+    const diagnostic_tests = b.addExecutable(.{ .name = "diagnostics-test", .target = target, .optimize = .ReleaseSafe });
+    diagnostic_tests.addCSourceFiles(.{ .files = &.{ "tests/diagnostics_test.c", "src/runtime/diagnostics.c" }, .flags = &.{ "-O2", "-UNDEBUG" } });
+    diagnostic_tests.addIncludePath(b.path("src/runtime"));
+    diagnostic_tests.linkLibC();
+    device_tests.dependOn(&b.addInstallArtifact(diagnostic_tests, .{}).step);
     const audio_worker_tests = b.addExecutable(.{ .name = "audio-worker-test", .target = target, .optimize = .ReleaseSafe });
     audio_worker_tests.addCSourceFile(.{ .file = b.path("tests/audio_worker_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-fno-sanitize=undefined" } });
     audio_worker_tests.addIncludePath(b.path("src/runtime"));
@@ -278,8 +286,11 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = .ReleaseSafe,
     });
-    log_tests.root_module.addImport("log", b.createModule(.{ .root_source_file = b.path("src/runtime/log.zig") }));
+    const log_module = b.createModule(.{ .root_source_file = b.path("src/runtime/log.zig") });
+    log_module.addImport("diagnostics", diagnostic_module);
+    log_tests.root_module.addImport("log", log_module);
     log_tests.addCSourceFile(.{ .file = b.path("src/runtime/log_variadic.c") });
+    log_tests.addCSourceFile(.{ .file = b.path("src/runtime/diagnostics.c"), .flags = &.{"-O2"} });
     log_tests.linkLibC();
     device_tests.dependOn(&b.addInstallArtifact(log_tests, .{}).step);
     const netdb_tests = b.addTest(.{
@@ -333,8 +344,11 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = .ReleaseSafe,
     });
-    stdio_tests.root_module.addImport("stdio", b.createModule(.{ .root_source_file = b.path("src/runtime/stdio.zig") }));
+    const stdio_module = b.createModule(.{ .root_source_file = b.path("src/runtime/stdio.zig") });
+    stdio_module.addImport("diagnostics", diagnostic_module);
+    stdio_tests.root_module.addImport("stdio", stdio_module);
     stdio_tests.addCSourceFile(.{ .file = b.path("src/runtime/stdio_variadic.c"), .flags = &.{} });
+    stdio_tests.addCSourceFile(.{ .file = b.path("src/runtime/diagnostics.c"), .flags = &.{"-O2"} });
     stdio_tests.linkLibC();
     device_tests.dependOn(&b.addInstallArtifact(stdio_tests, .{}).step);
     const looper_tests = b.addTest(.{
