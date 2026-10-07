@@ -1,6 +1,18 @@
 const std = @import("std");
 const bundle = @import("bundle.zig");
 
+pub const title_name = "f2ab152a90f2533f928b282a0f30b5db.bundle";
+pub const title_changes = [_]bundle.Change{
+    number(24426408, 0.5, 0.0),
+    number(24426412, 0.2, 0.0),
+    number(24426416, 0.5, 1.0),
+    number(24426420, 0.2, 1.0),
+    number(24426428, -216.0, 0.0),
+    number(24426432, 1920.0, 0.0),
+    number(24426436, 1080.0, 0.0),
+    number(24426444, 0.0, 0.5),
+};
+
 pub const guide_name = "d1406149de3bb2d6c44e087f5d4c96af.bundle";
 pub const guide_hash = hash: {
     var bytes: [32]u8 = undefined;
