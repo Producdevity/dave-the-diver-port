@@ -58,7 +58,7 @@ pub const hud_hash = hash: {
     _ = std.fmt.hexToBytes(&bytes, "66c813ccad569fdb0b3b95c63b2b394be11c12fc46b436a5eb4c96a340eec05e") catch unreachable;
     break :hash bytes;
 };
-// Android 1.0.35 mission panels and secondary depth and carry-weight labels.
+// Android 1.0.35 mission panels, depth and carry-weight labels.
 pub const hud_changes = [_]bundle.Change{
     number(1868952, 1.0, 1.8),
     number(1868956, 1.0, 1.8),
@@ -71,6 +71,10 @@ pub const hud_changes = [_]bundle.Change{
     .{ .offset = 4466944, .before = "\x01", .after = "\x00" },
     number(5461560, 1.21875, 2.25),
     number(5461564, 1.21875, 2.25),
+    number(5963880, 1.5, 2.25),
+    number(5963884, 1.5, 2.25),
+    number(5963948, 160.0, 490.0),
+    number(5963952, 32.0, 54.0),
     word(7641476, 0xffe5b986, 0xffffffff),
     word(7641480, 0x3f068687, 0x3f800000),
     word(7641484, 0x3f39b9ba, 0x3f800000),
