@@ -68,6 +68,8 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(unity_tests).step);
     const loading_tests = b.addTest(.{ .root_source_file = b.path("src/runtime/loading_window.zig"), .target = b.graph.host });
     test_step.dependOn(&b.addRunArtifact(loading_tests).step);
+    const camera_tests = b.addTest(.{ .root_source_file = b.path("src/runtime/camera_options.zig"), .target = b.graph.host });
+    test_step.dependOn(&b.addRunArtifact(camera_tests).step);
     const metadata_tests = b.addTest(.{ .root_source_file = b.path("src/runtime/metadata.zig"), .target = b.graph.host });
     metadata_tests.linkLibC();
     test_step.dependOn(&b.addRunArtifact(metadata_tests).step);
@@ -83,6 +85,19 @@ pub fn build(b: *std.Build) void {
     fmt_step.dependOn(&b.addFmt(.{ .paths = &.{ "build.zig", "src", "tests" }, .check = true }).step);
 
     const device_tests = b.step("device-tests", "Build native ARM64 runtime tests");
+    const camera_step = b.step("camera-tests", "Build native camera option lifecycle tests");
+    const native_camera_tests = b.addTest(.{ .name = "camera-options-test", .root_source_file = b.path("src/runtime/camera_options.zig"), .target = target, .optimize = .ReleaseSafe });
+    const install_camera_tests = b.addInstallArtifact(native_camera_tests, .{});
+    device_tests.dependOn(&install_camera_tests.step);
+    camera_step.dependOn(&install_camera_tests.step);
+    const camera_library = b.addStaticLibrary(.{ .name = "camera-options", .root_source_file = b.path("src/runtime/camera_options.zig"), .target = target, .optimize = .ReleaseSafe });
+    const camera_abi_tests = b.addExecutable(.{ .name = "camera-options-abi-test", .target = target, .optimize = .ReleaseSafe });
+    camera_abi_tests.addCSourceFile(.{ .file = b.path("tests/camera_options_abi_test.c"), .flags = &.{ "-O2", "-UNDEBUG" } });
+    camera_abi_tests.linkLibrary(camera_library);
+    camera_abi_tests.linkLibC();
+    const install_camera_abi = b.addInstallArtifact(camera_abi_tests, .{});
+    device_tests.dependOn(&install_camera_abi.step);
+    camera_step.dependOn(&install_camera_abi.step);
     const diagnostic_tests = b.addExecutable(.{ .name = "diagnostics-test", .target = target, .optimize = .ReleaseSafe });
     diagnostic_tests.addCSourceFiles(.{ .files = &.{ "tests/diagnostics_test.c", "src/runtime/diagnostics.c" }, .flags = &.{ "-O2", "-UNDEBUG" } });
     diagnostic_tests.addIncludePath(b.path("src/runtime"));
