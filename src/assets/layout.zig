@@ -33,6 +33,22 @@ pub fn applyPhone(allocator: std.mem.Allocator, source: std.fs.File, output: std
     try bundle.patchAndStripTypes(allocator, source, output, phone_hash, &phone_changes);
 }
 
+pub const roboto_name = "72838f8119d3733ea796b1b2608719fb.bundle";
+pub const roboto_hash = hash: {
+    var bytes: [32]u8 = undefined;
+    _ = std.fmt.hexToBytes(&bytes, "bbc03ffe0d8c81090e0525d3070db57b738ed9c771c187a7f2f1fef32ade252c") catch unreachable;
+    break :hash bytes;
+};
+// Match the Roboto TTF's 2400-unit line height at 32 points and 2048 units/em.
+pub const roboto_changes = [_]bundle.Change{
+    number(9660600, 50.0, 37.5),
+    number(9993832, 50.0, 37.5),
+};
+
+pub fn applyRoboto(allocator: std.mem.Allocator, source: std.fs.File, output: std.fs.File) !void {
+    try bundle.patch(allocator, source, output, roboto_hash, &roboto_changes);
+}
+
 pub const title_name = "f2ab152a90f2533f928b282a0f30b5db.bundle";
 pub const title_changes = [_]bundle.Change{
     number(24426408, 0.5, 0.0),
