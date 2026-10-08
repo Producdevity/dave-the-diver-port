@@ -33,6 +33,52 @@ pub fn applyPhone(allocator: std.mem.Allocator, source: std.fs.File, output: std
     try bundle.patchAndStripTypes(allocator, source, output, phone_hash, &phone_changes);
 }
 
+pub const inventory_name = "0e5a36648f276b215c77c0277eb1cd4c.bundle";
+pub const inventory_hash = hash: {
+    var bytes: [32]u8 = undefined;
+    _ = std.fmt.hexToBytes(&bytes, "6f152a587ec00ca4078adfca7680c2d9778550e5c9fa21099c2d249e54287d2a") catch unreachable;
+    break :hash bytes;
+};
+pub const inventory_changes = [_]bundle.Change{
+    word(812820, 0x00000000, 0x3f800000),
+    word(812836, 0x403fffc4, 0x00000000),
+    word(812844, 0x4160001e, 0x43160000),
+    word(812852, 0x3f000000, 0x3f800000),
+    word(1500900, 0x43040000, 0x43700000),
+    word(1640356, 0x41b00000, 0x41c00000),
+    word(1640360, 0x41b00000, 0x41c00000),
+    word(1640368, 0x00000001, 0x00000000),
+    word(1640372, 0x41800000, 0x41c00000),
+    word(1640376, 0x41a00000, 0x41c00000),
+    word(1640404, 0xc1200000, 0x00000000),
+    word(2038084, 0x00000000, 0x3f800000),
+    word(2038100, 0x403fffc4, 0x00000000),
+    word(2038108, 0x4160001e, 0x43160000),
+    word(2038116, 0x3f000000, 0x3f800000),
+    word(2386740, 0x43040000, 0x43700000),
+    word(3002676, 0x41b00000, 0x41c00000),
+    word(3002680, 0x41b00000, 0x41c00000),
+    word(3002688, 0x00000001, 0x00000000),
+    word(3002692, 0x41800000, 0x41c00000),
+    word(3002696, 0x41a00000, 0x41c00000),
+    word(3002724, 0xc1200000, 0x00000000),
+    word(3388756, 0x00000000, 0x3f800000),
+    word(3388772, 0x403fffc4, 0x00000000),
+    word(3388780, 0x4160001e, 0x43160000),
+    word(3388788, 0x3f000000, 0x3f800000),
+    word(3392164, 0x43040000, 0x43700000),
+    word(3500212, 0x41b00000, 0x41c00000),
+    word(3500216, 0x41b00000, 0x41c00000),
+    word(3500224, 0x00000001, 0x00000000),
+    word(3500228, 0x41800000, 0x41c00000),
+    word(3500232, 0x41a00000, 0x41c00000),
+    word(3500260, 0xc1200000, 0x00000000),
+};
+
+pub fn applyInventory(allocator: std.mem.Allocator, source: std.fs.File, output: std.fs.File) !void {
+    try bundle.patch(allocator, source, output, inventory_hash, &inventory_changes);
+}
+
 pub const roboto_name = "72838f8119d3733ea796b1b2608719fb.bundle";
 pub const roboto_hash = hash: {
     var bytes: [32]u8 = undefined;
