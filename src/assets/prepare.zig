@@ -6,6 +6,7 @@ const layout = @import("layout.zig");
 
 pub fn prepare(directory: std.fs.Dir) !void {
     try @import("boot.zig").prepare(directory);
+    try @import("native.zig").prepare(directory);
     try patch(directory, "assets/bin/Data/data.unity3d", core_hash, &core_changes, false);
     const max_changes = comptime count: {
         var largest: usize = 0;
@@ -27,7 +28,7 @@ pub fn prepare(directory: std.fs.Dir) !void {
         const path = try std.fmt.bufPrint(&path_buffer, "assets/aa/Android/{s}", .{entry.name});
         var hash: [32]u8 = undefined;
         _ = try std.fmt.hexToBytes(&hash, entry.hash);
-        const changes_for_bundle: ?[]const bundle.Change = if (std.mem.eql(u8, entry.name, layout.mission_name)) &layout.mission_changes else if (std.mem.eql(u8, entry.name, layout.guide_name)) &layout.guide_changes else if (std.mem.eql(u8, entry.name, layout.title_name)) &layout.title_changes else null;
+        const changes_for_bundle: ?[]const bundle.Change = if (std.mem.eql(u8, entry.name, layout.phone_name)) &layout.phone_changes else if (std.mem.eql(u8, entry.name, layout.mission_name)) &layout.mission_changes else if (std.mem.eql(u8, entry.name, layout.guide_name)) &layout.guide_changes else if (std.mem.eql(u8, entry.name, layout.title_name)) &layout.title_changes else null;
         try patch(directory, path, hash, changes_for_bundle, true);
     }
     try patch(directory, "assets/aa/Android/" ++ layout.results_name, layout.results_hash, &layout.results_changes, false);

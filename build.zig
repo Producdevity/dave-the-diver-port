@@ -48,6 +48,8 @@ pub fn build(b: *std.Build) void {
     });
     const test_step = b.step("test", "Run setup, asset and loader tests");
     test_step.dependOn(&b.addRunArtifact(tests).step);
+    const native_asset_tests = b.addTest(.{ .root_source_file = b.path("src/assets/native.zig"), .target = b.graph.host });
+    test_step.dependOn(&b.addRunArtifact(native_asset_tests).step);
     const resource_module = b.createModule(.{ .root_source_file = b.path("src/runtime/resources.zig") });
     const resource_tests = b.addTest(.{ .root_source_file = b.path("tests/resources_test.zig"), .target = b.graph.host });
     resource_tests.root_module.addImport("resources", resource_module);

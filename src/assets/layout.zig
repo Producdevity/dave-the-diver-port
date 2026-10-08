@@ -1,6 +1,38 @@
 const std = @import("std");
 const bundle = @import("bundle.zig");
 
+pub const phone_name = "3663988ba0cc829fd100e15be90e8b83.bundle";
+pub const phone_hash = hash: {
+    var bytes: [32]u8 = undefined;
+    _ = std.fmt.hexToBytes(&bytes, "353a0eff6066ede595ade3b66d60c9bd13755625596d96524d605545b885d514") catch unreachable;
+    break :hash bytes;
+};
+// The shared app cell uses the existing Roboto preset and its language overrides.
+pub const phone_changes = [_]bundle.Change{
+    word(245608, 0x3f4ccccd, 0x3f666666),
+    word(245612, 0x3f19999a, 0x3f800000),
+    word(245768, 0xa8249893, 0x6b34c0b7),
+    word(245772, 0xce6852ee, 0xbdb68d7b),
+    word(245952, 0x41f00000, 0x42200000),
+    word(245956, 0x41f00000, 0x42200000),
+    word(245968, 0x00000000, 0x42200000),
+    word(245972, 0x41f00000, 0x42200000),
+    word(246000, 0xc2200000, 0x00000000),
+    word(248404, 0x42e00000, 0x42c80000),
+    word(248408, 0x42e00000, 0x42c80000),
+    word(277208, 0x42500000, 0x42b40000),
+    word(277212, 0x41a00000, 0x43080000),
+    word(277216, 0x42400000, 0x42d00000),
+    word(277276, 0x00000001, 0x00000000),
+    word(277280, 0x00000000, 0x00000002),
+    word(277284, 0x00000000, 0x2f3276ee),
+    word(277288, 0x00000000, 0xb3a96a69),
+};
+
+pub fn applyPhone(allocator: std.mem.Allocator, source: std.fs.File, output: std.fs.File) !void {
+    try bundle.patchAndStripTypes(allocator, source, output, phone_hash, &phone_changes);
+}
+
 pub const title_name = "f2ab152a90f2533f928b282a0f30b5db.bundle";
 pub const title_changes = [_]bundle.Change{
     number(24426408, 0.5, 0.0),
