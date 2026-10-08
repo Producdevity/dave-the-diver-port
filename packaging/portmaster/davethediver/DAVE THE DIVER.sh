@@ -35,6 +35,7 @@ if [ -d gamedata ] && [ -f dave.aarch64 ]; then
     chmod +x dave.aarch64
     export HOME="$GAMEDIR/savedata"
     export SDL_GAMECONTROLLERCONFIG="$sdl_controllerconfig"
+    export MALLOC_ARENA_MAX=2
     $GPTOKEYB "dave.aarch64" &
     pm_platform_helper "./dave.aarch64"
     $TASKSET ./dave.aarch64 gamedata
