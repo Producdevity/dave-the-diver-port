@@ -23,6 +23,21 @@ pub const Window = struct {
 
 const std = @import("std");
 
+pub fn shouldCompact(changing: bool, available_kib: u64) bool {
+    return changing and available_kib != 0 and available_kib < 160 * 1024;
+}
+
+test "loading compaction preserves headroom between synchronous asset restores" {
+    try std.testing.expect(shouldCompact(true, 128 * 1024));
+    try std.testing.expect(!shouldCompact(true, 160 * 1024));
+    try std.testing.expect(!shouldCompact(true, 224 * 1024));
+}
+
+test "asset compaction does not interrupt active gameplay or unknown memory state" {
+    try std.testing.expect(!shouldCompact(false, 64 * 1024));
+    try std.testing.expect(!shouldCompact(true, 0));
+}
+
 test "loading budget covers UI initialization after scene completion" {
     var window: Window = .{};
     window.observe(false, 0, 600);
