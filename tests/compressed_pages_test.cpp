@@ -1,4 +1,5 @@
 #include "compressed_pages.h"
+#include "liveness_headers.h"
 #include <cassert>
 #include <cstdio>
 #include <sys/wait.h>
@@ -287,6 +288,51 @@ static void growth() {
     assert(!Store::compress(0));
 }
 
+static void cached_liveness() {
+    char *data = allocate(2);
+    std::memset(data, 0, 8192);
+    auto object = reinterpret_cast<uintptr_t *>(data + 128);
+    *object = 0x1020;
+    uintptr_t addresses[] = {uintptr_t(data), uintptr_t(data + 4096)};
+    assert(Store::install(addresses, 2, eligible));
+    assert(Store::compress(0));
+    auto read = [](uintptr_t address, uint64_t &value) {
+        if (!Store::read_cached_word(address, value))
+            return false;
+        Store::clear_cached_words();
+        return true;
+    };
+    unsigned flags = 0, classified = 0;
+    auto properties = [&](uintptr_t klass) {
+        assert(klass == 0x1020);
+        ++classified;
+        return flags;
+    };
+    using Visit = LivenessHeaders::Visit;
+    assert(LivenessHeaders::classify(uintptr_t(object), read, properties) == Visit::terminal);
+    assert(classified == 1 && Store::fault_restores == 0 && Store::pages[0].state == 1);
+    for (flags = 1; flags <= 3; ++flags) {
+        const auto faults = Store::fault_restores.load();
+        assert(LivenessHeaders::classify(uintptr_t(object), read, properties) == Visit::restore);
+        assert(Store::fault_restores == faults && Store::pages[0].state == 1);
+        *object |= 1;
+        assert(Store::fault_restores == faults + 1);
+        assert(Store::compress(0));
+        const auto calls = classified;
+        assert(LivenessHeaders::classify(uintptr_t(object), read, properties) == Visit::visited);
+        assert(classified == calls && Store::fault_restores == faults + 1);
+        *object &= ~uintptr_t(1);
+        assert(Store::compress(0));
+    }
+    const auto calls = classified;
+    assert(LivenessHeaders::classify(uintptr_t(data + 4096), read, properties) == Visit::restore);
+    assert(LivenessHeaders::classify(uintptr_t(data + 8192), read, properties) == Visit::restore);
+    assert(classified == calls);
+    for (const auto &page : Store::decoded_pages)
+        for (char byte : page.bytes)
+            assert(byte == 0);
+}
+
 static void cached_words() {
     char *data = allocate(2);
     std::memset(data, 0x2a, 4096);
@@ -335,6 +381,7 @@ int main() {
         {"growth, concurrent faults, writes and ownership", growth},
         {"deferred protection and original write barriers", deferred_barrier},
         {"cached words, invalidation, permissions and root clearing", cached_words},
+        {"cold liveness headers and original mark writes", cached_liveness},
     };
     for (bool deferred : {false, true}) {
         for (auto test : tests) {
