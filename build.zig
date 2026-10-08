@@ -75,6 +75,7 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(metadata_tests).step);
     const jni_tests = b.addTest(.{ .root_source_file = b.path("tests/jni_test.zig"), .target = b.graph.host });
     jni_tests.root_module.addImport("jni", b.createModule(.{ .root_source_file = b.path("src/runtime/jni.zig") }));
+    jni_tests.linkLibC();
     test_step.dependOn(&b.addRunArtifact(jni_tests).step);
     const string_module = b.createModule(.{ .root_source_file = b.path("src/runtime/jni_string.zig") });
     const string_tests = b.addTest(.{ .root_source_file = b.path("tests/jni_string_test.zig"), .target = b.graph.host });
