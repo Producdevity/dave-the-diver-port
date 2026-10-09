@@ -7,6 +7,8 @@ elif [ -d /opt/tools/PortMaster ]; then
     controlfolder=/opt/tools/PortMaster
 elif [ -d "$XDG_DATA_HOME/PortMaster" ]; then
     controlfolder="$XDG_DATA_HOME/PortMaster"
+elif [ -d /mnt/SDCARD/Persistent/portmaster/PortMaster ]; then
+    controlfolder=/mnt/SDCARD/Persistent/portmaster/PortMaster
 else
     controlfolder=/roms/ports/PortMaster
 fi
