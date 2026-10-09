@@ -15,6 +15,7 @@ pub fn prepare(directory: std.fs.Dir) !void {
     };
     var changes: [max_changes]bundle.Change = undefined;
     for (audio.banks) |bank| {
+        if (std.mem.eql(u8, bank.name, layout.equipment_name)) continue;
         var path_buffer: [128]u8 = undefined;
         const path = try std.fmt.bufPrint(&path_buffer, "assets/aa/Android/{s}", .{bank.name});
         var hash: [32]u8 = undefined;
@@ -36,6 +37,7 @@ pub fn prepare(directory: std.fs.Dir) !void {
     try patch(directory, "assets/aa/Android/" ++ layout.inventory_name, layout.inventory_hash, &layout.inventory_changes, false);
     try patch(directory, "assets/aa/Android/" ++ layout.roboto_name, layout.roboto_hash, &layout.roboto_changes, false);
     try patch(directory, "assets/aa/Android/" ++ layout.restaurant_menu_name, layout.restaurant_menu_hash, &layout.restaurant_menu_changes, false);
+    try patch(directory, "assets/aa/Android/" ++ layout.equipment_name, layout.equipment_hash, &layout.equipment_changes, true);
     try @import("scene.zig").prepare(directory);
     // Unity resolves loose resources against the active data pack after startup.
     const resources = [_][]const u8{ "Resources/unity default resources", "resources.resource", "sharedassets0.resource" };

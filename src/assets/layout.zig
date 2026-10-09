@@ -68,6 +68,57 @@ pub const restaurant_menu_changes = [_]bundle.Change{
     word(1503764, 0xc0c00000, 0x41000000),
 };
 
+pub const equipment_name = "f59bdb38c70c97db7764de89fdca3c46.bundle";
+pub const equipment_hash = hash: {
+    var bytes: [32]u8 = undefined;
+    _ = std.fmt.hexToBytes(&bytes, "14edd6e31aad132879acae247b6b13107bbc517fdc7bec54b86e2fe7f479b2ea") catch unreachable;
+    break :hash bytes;
+};
+pub const equipment_changes = [_]bundle.Change{
+    word(666352, 0x41f00000, 0x42280000),
+    word(714240, 0x41f00000, 0x42280000),
+    word(874528, 0x00000000, 0x00000001),
+    word(1013764, 0x41b00000, 0x41f00000),
+    word(1013768, 0x41900000, 0x41f00000),
+    word(1013780, 0x41800000, 0x41f00000),
+    word(1013784, 0x41b00000, 0x41f00000),
+    word(1052832, 0x00000000, 0x00000001),
+    word(1066768, 0x41f00000, 0x42280000),
+    word(1110208, 0x41f00000, 0x42280000),
+    word(1352068, 0x41b00000, 0x41f00000),
+    word(1352072, 0x41900000, 0x41f00000),
+    word(1352084, 0x41800000, 0x41f00000),
+    word(1352088, 0x41b00000, 0x41f00000),
+    word(1373792, 0x41f00000, 0x42280000),
+    word(1399060, 0x41b00000, 0x41f00000),
+    word(1399064, 0x41800000, 0x41f00000),
+    word(1399076, 0x41900000, 0x41f00000),
+    word(1399080, 0x41b00000, 0x41f00000),
+    word(1441988, 0x41b00000, 0x41f00000),
+    word(1441992, 0x41b00000, 0x41f00000),
+    word(1442000, 0x00000000, 0x00000001),
+    word(1442004, 0x41900000, 0x41f00000),
+    word(1442008, 0x41b00000, 0x41f00000),
+    word(1672964, 0x41b00000, 0x41f00000),
+    word(1672968, 0x41800000, 0x41f00000),
+    word(1672980, 0x41900000, 0x41f00000),
+    word(1672984, 0x41b00000, 0x41f00000),
+    word(1764096, 0x41f00000, 0x42280000),
+    word(1793796, 0x41b00000, 0x41f00000),
+    word(1793800, 0x41800000, 0x41f00000),
+    word(1793812, 0x41800000, 0x41f00000),
+    word(1793816, 0x41b00000, 0x41f00000),
+    word(1825172, 0x41b00000, 0x41f00000),
+    word(1825176, 0x41800000, 0x41f00000),
+    word(1825188, 0x41900000, 0x41f00000),
+    word(1825192, 0x41b00000, 0x41f00000),
+    word(1829904, 0x41f00000, 0x42280000),
+};
+
+pub fn applyEquipment(allocator: std.mem.Allocator, source: std.fs.File, output: std.fs.File) !void {
+    try bundle.patchAndStripTypes(allocator, source, output, equipment_hash, &equipment_changes);
+}
+
 pub const phone_name = "3663988ba0cc829fd100e15be90e8b83.bundle";
 pub const phone_hash = hash: {
     var bytes: [32]u8 = undefined;
