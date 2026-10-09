@@ -9,6 +9,20 @@ pub fn build(b: *std.Build) void {
         .glibc_version = .{ .major = 2, .minor = 17, .patch = 0 },
     } });
     const optimize = b.standardOptimizeOption(.{});
+    const codec_step = b.step("page-codecs", "Build the page compression library");
+    const codecs = b.addStaticLibrary(.{ .name = "page-codecs", .target = target, .optimize = .ReleaseSafe });
+    codecs.root_module.pic = true;
+    addPageCodecSources(codecs, false);
+    codecs.linkLibC();
+    codec_step.dependOn(&b.addInstallArtifact(codecs, .{}).step);
+    const codec_test_step = b.step("page-codec-tests", "Build page codec regression tests");
+    const codec_tests = b.addExecutable(.{ .name = "page-codec-test", .target = target, .optimize = .ReleaseSafe });
+    codec_tests.addCSourceFile(.{ .file = b.path("tests/page_codec_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
+    addPageCodecSources(codec_tests, true);
+    codec_tests.linkLibCpp();
+    codec_tests.linkLibC();
+    codec_tests.linkSystemLibrary("pthread");
+    codec_test_step.dependOn(&b.addInstallArtifact(codec_tests, .{}).step);
     const managed_test_step = b.step("managed-tests", "Build native managed adapter and ARM64 hook regression tests");
     const managed_tests = b.addExecutable(.{ .name = "managed-test", .target = target, .optimize = .ReleaseSafe });
     managed_tests.addCSourceFile(.{ .file = b.path("tests/managed_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
@@ -496,4 +510,40 @@ fn addAndroidDependencies(b: *std.Build, artifact: *std.Build.Step.Compile, sdl_
     artifact.linkLibC();
     artifact.linkSystemLibrary("pthread");
     artifact.linkSystemLibrary("dl");
+}
+
+fn addPageCodecSources(artifact: *std.Build.Step.Compile, instrument: bool) void {
+    const flags: []const []const u8 = if (instrument)
+        &.{ "-O2", "-DZSTD_LEGACY_SUPPORT=0", "-DZSTD_DISABLE_ASM", "-fno-sanitize=undefined", "-Dmalloc=page_codec_test_malloc", "-Dcalloc=page_codec_test_calloc", "-Drealloc=page_codec_test_realloc" }
+    else
+        &.{ "-O2", "-DZSTD_LEGACY_SUPPORT=0", "-DZSTD_DISABLE_ASM", "-fno-sanitize=undefined" };
+    artifact.addCSourceFiles(.{ .files = &.{
+        "third_party/lz4/lz4.c",
+        "third_party/zstd/lib/common/debug.c",
+        "third_party/zstd/lib/common/entropy_common.c",
+        "third_party/zstd/lib/common/error_private.c",
+        "third_party/zstd/lib/common/fse_decompress.c",
+        "third_party/zstd/lib/common/pool.c",
+        "third_party/zstd/lib/common/threading.c",
+        "third_party/zstd/lib/common/xxhash.c",
+        "third_party/zstd/lib/common/zstd_common.c",
+        "third_party/zstd/lib/compress/fse_compress.c",
+        "third_party/zstd/lib/compress/hist.c",
+        "third_party/zstd/lib/compress/huf_compress.c",
+        "third_party/zstd/lib/compress/zstd_compress.c",
+        "third_party/zstd/lib/compress/zstd_compress_literals.c",
+        "third_party/zstd/lib/compress/zstd_compress_sequences.c",
+        "third_party/zstd/lib/compress/zstd_compress_superblock.c",
+        "third_party/zstd/lib/compress/zstd_double_fast.c",
+        "third_party/zstd/lib/compress/zstd_fast.c",
+        "third_party/zstd/lib/compress/zstd_lazy.c",
+        "third_party/zstd/lib/compress/zstd_ldm.c",
+        "third_party/zstd/lib/compress/zstd_opt.c",
+        "third_party/zstd/lib/compress/zstd_preSplit.c",
+        "third_party/zstd/lib/compress/zstdmt_compress.c",
+        "third_party/zstd/lib/decompress/huf_decompress.c",
+        "third_party/zstd/lib/decompress/zstd_ddict.c",
+        "third_party/zstd/lib/decompress/zstd_decompress.c",
+        "third_party/zstd/lib/decompress/zstd_decompress_block.c",
+    }, .flags = flags });
 }

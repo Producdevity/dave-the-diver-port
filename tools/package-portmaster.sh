@@ -25,6 +25,8 @@ cp "$ROOT/LICENSE" "$payload/licenses/LICENSE.Port.txt"
 cp "$ROOT/third_party/libjnivm/LICENSE" "$payload/licenses/LICENSE.libjnivm.txt"
 cp "$ROOT/third_party/libjnivm/LICENSE.jni.txt" "$payload/licenses/LICENSE.JNI.txt"
 cp "$ROOT/third_party/tinyxml2/LICENSE.txt" "$payload/licenses/LICENSE.TinyXML2.txt"
+cp "$ROOT/third_party/lz4/LICENSE" "$payload/licenses/LICENSE.LZ4.txt"
+cp "$ROOT/third_party/zstd/LICENSE" "$payload/licenses/LICENSE.Zstandard.txt"
 cp "$ROOT/zig-out/bin/dave.aarch64" "$ROOT/zig-out/bin/dave-setup" "$ROOT/zig-out/bin/jni-library.so" "$payload/"
 find "$stage/ports" -type f -exec chmod 644 {} +
 : > "$stage/.github_check"
