@@ -15,6 +15,11 @@ pub fn build(b: *std.Build) void {
     managed_tests.linkLibCpp();
     managed_tests.linkLibC();
     managed_test_step.dependOn(&b.addInstallArtifact(managed_tests, .{}).step);
+    const typography_tests = b.addExecutable(.{ .name = "typography-test", .target = target, .optimize = .ReleaseSafe });
+    typography_tests.addCSourceFile(.{ .file = b.path("tests/typography_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
+    typography_tests.linkLibCpp();
+    typography_tests.linkLibC();
+    managed_test_step.dependOn(&b.addInstallArtifact(typography_tests, .{}).step);
     const android_step = b.step("android-services", "Build the Android JNI service library (requires SDL2 headers)");
     const android_test_step = b.step("android-services-tests", "Build native Android service regression tests");
     const graphics_step = b.step("graphics", "Build the firmware SDL/EGL backend");
