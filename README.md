@@ -26,6 +26,13 @@ Android service bridge and the complete asset pipeline is still in progress.
 Media extraction uses the firmware's FFmpeg 4.4 libraries; video decoding remains
 unfinished.
 
+`tools/zig.sh build android-services android-services-tests -Dsdl-include=/path/to/SDL2/include`
+builds the Android service library and its native regression tests. The library
+provides JNI services, local preferences, offline SDK callbacks and FMOD queued
+audio; the graphics backend supplies the interface in `src/runtime/android/graphics.h`.
+libjnivm and TinyXML-2 sources and licenses are under `third_party/`. SDL2 is loaded
+from the firmware and is not bundled. The trust-store tests require OpenSSL.
+
 `tools/zig.sh build device-tests` builds the native ARM64 adapter tests;
 `player-tests` builds the sensor, memory-interception and resident-page tests.
 `memory-cache-tests` builds `compressed-pages-test`, `collector-cache-test` and

@@ -9,6 +9,38 @@ pub fn build(b: *std.Build) void {
         .glibc_version = .{ .major = 2, .minor = 17, .patch = 0 },
     } });
     const optimize = b.standardOptimizeOption(.{});
+    const android_step = b.step("android-services", "Build the Android JNI service library (requires SDL2 headers)");
+    const android_test_step = b.step("android-services-tests", "Build native Android service regression tests");
+    if (b.option([]const u8, "sdl-include", "Directory containing firmware-compatible SDL2 headers")) |sdl_include| {
+        const android = b.addStaticLibrary(.{
+            .name = "android-services",
+            .root_source_file = b.path("src/runtime/android/resources_exports.zig"),
+            .target = target,
+            .optimize = optimize,
+        });
+        android.root_module.pic = true;
+        android.root_module.addImport("resources", b.createModule(.{ .root_source_file = b.path("src/runtime/resources.zig") }));
+        android.root_module.addImport("jni_string", b.createModule(.{ .root_source_file = b.path("src/runtime/jni_string.zig") }));
+        android.addCSourceFile(.{ .file = b.path("src/runtime/android/runtime.cpp"), .flags = &.{ "-std=c++17", "-DEnableJNIVMGC", "-O2", "-fno-sanitize=undefined" } });
+        addAndroidDependencies(b, android, sdl_include);
+        android_step.dependOn(&b.addInstallArtifact(android, .{}).step);
+        const string_abi = b.addStaticLibrary(.{
+            .name = "android-string-test-abi",
+            .root_source_file = b.path("src/runtime/jni_string.zig"),
+            .target = target,
+            .optimize = .ReleaseSafe,
+        });
+        string_abi.linkLibC();
+        const android_tests = b.addExecutable(.{ .name = "android-services-test", .target = target, .optimize = .ReleaseSafe });
+        android_tests.addCSourceFile(.{ .file = b.path("tests/android_services_test.cpp"), .flags = &.{ "-std=c++17", "-DEnableJNIVMGC", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
+        android_tests.linkLibrary(string_abi);
+        addAndroidDependencies(b, android_tests, sdl_include);
+        android_test_step.dependOn(&b.addInstallArtifact(android_tests, .{}).step);
+    } else {
+        const missing = b.addFail("Set -Dsdl-include to SDL2 development headers");
+        android_step.dependOn(&missing.step);
+        android_test_step.dependOn(&missing.step);
+    }
     const diagnostic_module = b.createModule(.{ .root_source_file = b.path("src/runtime/diagnostics.zig") });
     const setup = b.addExecutable(.{
         .name = "dave-setup",
@@ -413,4 +445,21 @@ pub fn build(b: *std.Build) void {
     signals_tests.root_module.addImport("signals", b.createModule(.{ .root_source_file = b.path("src/runtime/signals.zig") }));
     signals_tests.linkLibC();
     device_tests.dependOn(&b.addInstallArtifact(signals_tests, .{}).step);
+}
+
+fn addAndroidDependencies(b: *std.Build, artifact: *std.Build.Step.Compile, sdl_include: []const u8) void {
+    artifact.addIncludePath(.{ .cwd_relative = sdl_include });
+    artifact.addIncludePath(b.path("src/runtime"));
+    artifact.addIncludePath(b.path("third_party/libjnivm/include"));
+    artifact.addIncludePath(b.path("third_party/libjnivm/src/jnivm"));
+    artifact.addIncludePath(b.path("third_party/libjnivm/src/jnivm/internal"));
+    artifact.addIncludePath(b.path("third_party/tinyxml2"));
+    artifact.addCSourceFile(.{ .file = b.path("third_party/tinyxml2/tinyxml2.cpp"), .flags = &.{ "-std=c++17", "-O2", "-fno-sanitize=undefined" } });
+    inline for (.{ "internal/array", "internal/bytebuffer", "internal/field", "internal/method", "internal/string", "internal/stringUtil", "internal/findclass", "internal/jValuesfromValist", "internal/skipJNIType", "env", "method", "vm", "object" }) |name| {
+        artifact.addCSourceFile(.{ .file = b.path("third_party/libjnivm/src/jnivm/" ++ name ++ ".cpp"), .flags = &.{ "-std=c++17", "-DEnableJNIVMGC", "-O2", "-fno-sanitize=undefined" } });
+    }
+    artifact.linkLibCpp();
+    artifact.linkLibC();
+    artifact.linkSystemLibrary("pthread");
+    artifact.linkSystemLibrary("dl");
 }
