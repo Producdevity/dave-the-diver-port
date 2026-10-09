@@ -28,13 +28,14 @@ pub fn prepare(directory: std.fs.Dir) !void {
         const path = try std.fmt.bufPrint(&path_buffer, "assets/aa/Android/{s}", .{entry.name});
         var hash: [32]u8 = undefined;
         _ = try std.fmt.hexToBytes(&hash, entry.hash);
-        const changes_for_bundle: ?[]const bundle.Change = if (std.mem.eql(u8, entry.name, layout.phone_name)) &layout.phone_changes else if (std.mem.eql(u8, entry.name, layout.mission_name)) &layout.mission_changes else if (std.mem.eql(u8, entry.name, layout.guide_name)) &layout.guide_changes else if (std.mem.eql(u8, entry.name, layout.title_name)) &layout.title_changes else null;
+        const changes_for_bundle = strippedLayout(entry.name);
         try patch(directory, path, hash, changes_for_bundle, true);
     }
     try patch(directory, "assets/aa/Android/" ++ layout.results_name, layout.results_hash, &layout.results_changes, false);
     try patch(directory, "assets/aa/Android/" ++ layout.hud_name, layout.hud_hash, &layout.hud_changes, false);
     try patch(directory, "assets/aa/Android/" ++ layout.inventory_name, layout.inventory_hash, &layout.inventory_changes, false);
     try patch(directory, "assets/aa/Android/" ++ layout.roboto_name, layout.roboto_hash, &layout.roboto_changes, false);
+    try patch(directory, "assets/aa/Android/" ++ layout.restaurant_menu_name, layout.restaurant_menu_hash, &layout.restaurant_menu_changes, false);
     try @import("scene.zig").prepare(directory);
     // Unity resolves loose resources against the active data pack after startup.
     const resources = [_][]const u8{ "Resources/unity default resources", "resources.resource", "sharedassets0.resource" };
@@ -46,6 +47,17 @@ pub fn prepare(directory: std.fs.Dir) !void {
         const to = try std.fmt.bufPrint(&to_buffer, "UnityDataAssetPack/assets/bin/Data/{s}", .{name});
         try directory.copyFile(from, directory, to, .{});
     }
+}
+
+fn strippedLayout(name: []const u8) ?[]const bundle.Change {
+    const layouts = .{
+        .{ layout.phone_name, &layout.phone_changes },
+        .{ layout.mission_name, &layout.mission_changes },
+        .{ layout.guide_name, &layout.guide_changes },
+        .{ layout.title_name, &layout.title_changes },
+    };
+    inline for (layouts) |entry| if (std.mem.eql(u8, name, entry[0])) return entry[1];
+    return null;
 }
 
 fn patch(directory: std.fs.Dir, path: []const u8, hash: [32]u8, changes: ?[]const bundle.Change, strip_types: bool) !void {
