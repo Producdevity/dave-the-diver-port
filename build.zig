@@ -222,6 +222,13 @@ pub fn build(b: *std.Build) void {
     const install_collector = b.addInstallArtifact(collector_tests, .{});
     cache_step.dependOn(&install_collector.step);
     device_tests.dependOn(&install_collector.step);
+    const managed_heap_tests = b.addExecutable(.{ .name = "managed-heap-test", .target = target, .optimize = .ReleaseSafe });
+    managed_heap_tests.addCSourceFile(.{ .file = b.path("tests/managed_heap_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
+    managed_heap_tests.linkLibCpp();
+    managed_heap_tests.linkLibC();
+    const install_managed_heap = b.addInstallArtifact(managed_heap_tests, .{});
+    cache_step.dependOn(&install_managed_heap.step);
+    device_tests.dependOn(&install_managed_heap.step);
     const pressure_tests = b.addExecutable(.{ .name = "memory-pressure-test", .target = target, .optimize = .ReleaseSafe });
     pressure_tests.addCSourceFile(.{ .file = b.path("tests/memory_pressure_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG" } });
     pressure_tests.addIncludePath(b.path("src/runtime"));
