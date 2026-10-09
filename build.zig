@@ -130,6 +130,14 @@ pub fn build(b: *std.Build) void {
     const install_collector = b.addInstallArtifact(collector_tests, .{});
     cache_step.dependOn(&install_collector.step);
     device_tests.dependOn(&install_collector.step);
+    const pressure_tests = b.addExecutable(.{ .name = "memory-pressure-test", .target = target, .optimize = .ReleaseSafe });
+    pressure_tests.addCSourceFile(.{ .file = b.path("tests/memory_pressure_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG" } });
+    pressure_tests.addIncludePath(b.path("src/runtime"));
+    pressure_tests.linkLibCpp();
+    pressure_tests.linkLibC();
+    const install_pressure = b.addInstallArtifact(pressure_tests, .{});
+    cache_step.dependOn(&install_pressure.step);
+    device_tests.dependOn(&install_pressure.step);
     const page_tests = b.addTest(.{ .name = "resident-pages-test", .root_source_file = b.path("src/runtime/resident_pages.zig"), .target = target, .optimize = .ReleaseSafe });
     const install_pages = b.addInstallArtifact(page_tests, .{});
     device_tests.dependOn(&install_pages.step);

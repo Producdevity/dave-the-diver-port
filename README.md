@@ -28,8 +28,9 @@ unfinished.
 
 `tools/zig.sh build device-tests` builds the native ARM64 adapter tests;
 `player-tests` builds the sensor, memory-interception and resident-page tests.
-`memory-cache-tests` builds `compressed-pages-test` and `collector-cache-test` for
-page restoration, mapping changes, storage accounting and collector coordination.
+`memory-cache-tests` builds `compressed-pages-test`, `collector-cache-test` and
+`memory-pressure-test` for page restoration, storage accounting, collector
+coordination and memory thresholds.
 Run `python3 tests/setup_test.py <host-dave-setup>` for extraction regressions.
 Tests do not establish complete gameplay or physical audio compatibility.
 
