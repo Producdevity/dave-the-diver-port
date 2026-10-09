@@ -9,6 +9,12 @@ pub fn build(b: *std.Build) void {
         .glibc_version = .{ .major = 2, .minor = 17, .patch = 0 },
     } });
     const optimize = b.standardOptimizeOption(.{});
+    const managed_test_step = b.step("managed-tests", "Build native managed adapter and ARM64 hook regression tests");
+    const managed_tests = b.addExecutable(.{ .name = "managed-test", .target = target, .optimize = .ReleaseSafe });
+    managed_tests.addCSourceFile(.{ .file = b.path("tests/managed_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
+    managed_tests.linkLibCpp();
+    managed_tests.linkLibC();
+    managed_test_step.dependOn(&b.addInstallArtifact(managed_tests, .{}).step);
     const android_step = b.step("android-services", "Build the Android JNI service library (requires SDL2 headers)");
     const android_test_step = b.step("android-services-tests", "Build native Android service regression tests");
     const graphics_step = b.step("graphics", "Build the firmware SDL/EGL backend");

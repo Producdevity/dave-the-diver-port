@@ -35,6 +35,9 @@ audio; the graphics backend supplies the interface in `src/runtime/android/graph
 builds the SDL/EGL backend and controller/surface tests. SDL2 and EGL are loaded
 from the firmware and are not bundled.
 
+`tools/zig.sh build managed-tests` builds native ARM64 tests for checked hooks
+and managed API failure handling.
+
 libjnivm and TinyXML-2 sources and licenses are under `third_party/`.
 The trust-store tests require OpenSSL.
 
