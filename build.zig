@@ -29,6 +29,11 @@ pub fn build(b: *std.Build) void {
     managed_tests.linkLibCpp();
     managed_tests.linkLibC();
     managed_test_step.dependOn(&b.addInstallArtifact(managed_tests, .{}).step);
+    const managed_scene_tests = b.addExecutable(.{ .name = "scene-test", .target = target, .optimize = .ReleaseSafe });
+    managed_scene_tests.addCSourceFile(.{ .file = b.path("tests/scene_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
+    managed_scene_tests.linkLibCpp();
+    managed_scene_tests.linkLibC();
+    managed_test_step.dependOn(&b.addInstallArtifact(managed_scene_tests, .{}).step);
     const typography_tests = b.addExecutable(.{ .name = "typography-test", .target = target, .optimize = .ReleaseSafe });
     typography_tests.addCSourceFile(.{ .file = b.path("tests/typography_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
     typography_tests.linkLibCpp();

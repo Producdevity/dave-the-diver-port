@@ -1,0 +1,139 @@
+#include "../src/runtime/managed/scene_window.h"
+#include <cassert>
+#include <sys/wait.h>
+
+static bool live, active;
+static void* current;
+static void* replacement;
+static unsigned freed, searches;
+static int string_length;
+static const uint16_t* string_characters;
+static void* object_class(void*) { return reinterpret_cast<void*>(1); }
+static void* find_method(void*, const char* name, int) { return const_cast<char*>(name); }
+static void* get_target(uintptr_t handle) {
+    assert(handle == 17 || handle == 18);
+    return handle == 17 ? current : replacement;
+}
+static void free_handle(uintptr_t handle) {
+    assert(handle == 17 || handle == 18);
+    ++freed;
+}
+static uintptr_t weak_handle(void* object, bool track) {
+    assert(object == replacement && !track);
+    return 18;
+}
+static void* invoke(void* entry, void* self, void**, void** exception) {
+    *exception = nullptr;
+    auto name = static_cast<const char*>(entry);
+    if (!std::strcmp(name, "op_Implicit"))
+        return &live;
+    if (!std::strcmp(name, "get_activeInHierarchy"))
+        return &active;
+    if (!std::strcmp(name, "get_gameObject"))
+        return self;
+    if (!std::strcmp(name, "FindObjectOfType")) {
+        ++searches;
+        return replacement;
+    }
+    assert(false);
+    return nullptr;
+}
+static void* identity(void* value) { return value; }
+static void* assembly(void*, const char*) { return reinterpret_cast<void*>(1); }
+static void* class_named(void*, const char*, const char*) { return reinterpret_cast<void*>(1); }
+static void* next_method(void*, void** cursor) {
+    if (*cursor)
+        return nullptr;
+    *cursor = reinterpret_cast<void*>(1);
+    return const_cast<char*>("FindObjectOfType");
+}
+static const char* name_of(void* value) { return static_cast<const char*>(value); }
+static unsigned parameter_count(void*) { return 2; }
+static bool not_generic(void*) { return false; }
+static void* parameter(void*, unsigned index) { return const_cast<char*>(index ? "Boolean" : "Type"); }
+static int length_of(void*) { return string_length; }
+static const uint16_t* characters_of(void*) { return string_characters; }
+static void* domain() { return reinterpret_cast<void*>(1); }
+
+static void* lookup(const char* name) {
+#define API(symbol, function)                                                                                          \
+    if (!std::strcmp(name, symbol))                                                                                    \
+    return reinterpret_cast<void*>(function)
+    API("il2cpp_object_get_class", object_class);
+    API("il2cpp_class_get_method_from_name", find_method);
+    API("il2cpp_gchandle_get_target", get_target);
+    API("il2cpp_gchandle_free", free_handle);
+    API("il2cpp_gchandle_new_weakref", weak_handle);
+    API("il2cpp_runtime_invoke", invoke);
+    API("il2cpp_object_unbox", identity);
+    API("il2cpp_domain_get", domain);
+    API("il2cpp_domain_assembly_open", assembly);
+    API("il2cpp_assembly_get_image", identity);
+    API("il2cpp_class_from_name", class_named);
+    API("il2cpp_class_get_methods", next_method);
+    API("il2cpp_method_get_name", name_of);
+    API("il2cpp_method_get_param_count", parameter_count);
+    API("il2cpp_method_is_generic", not_generic);
+    API("il2cpp_method_get_param", parameter);
+    API("il2cpp_class_from_type", identity);
+    API("il2cpp_class_get_name", name_of);
+    API("il2cpp_class_get_type", identity);
+    API("il2cpp_type_get_object", identity);
+    API("il2cpp_string_length", length_of);
+    API("il2cpp_string_chars", characters_of);
+#undef API
+    assert(false);
+    return nullptr;
+}
+
+static void weak_lifetimes() {
+    SceneObjects::object_type = SceneObjects::gameobject_type = SceneObjects::component_type =
+        reinterpret_cast<void*>(1);
+    replacement = reinterpret_cast<void*>(2);
+    for (unsigned scenario = 0; scenario < 4; ++scenario) {
+        current = scenario == 1 ? nullptr : reinterpret_cast<void*>(3);
+        live = scenario != 2;
+        active = scenario != 3;
+        freed = searches = 0;
+        uintptr_t weak = 17;
+        auto result = SceneWindow::active_reference(weak, "PlayerCharacter");
+        const bool reuse = scenario == 0;
+        assert(result == (reuse ? current : replacement));
+        assert(weak == (reuse ? 17u : 18u));
+        assert(freed == (reuse ? 0u : 1u) && searches == (reuse ? 0u : 1u));
+        SceneWindow::clear_reference(weak);
+        assert(weak == 0 && freed == (reuse ? 1u : 2u));
+    }
+    current = replacement = nullptr;
+    freed = searches = 0;
+    uintptr_t weak = 17;
+    assert(SceneWindow::active_reference(weak, "PlayerCharacter") == nullptr);
+    assert(weak == 0 && freed == 1 && searches == 1);
+}
+
+static void identifier_guards() {
+    const uint16_t ascii[] = {'A', '0', '2', 'a'};
+    string_length = 4;
+    string_characters = ascii;
+    assert(SceneObjects::text(reinterpret_cast<void*>(1)) == "A02a");
+    assert(SceneObjects::text(nullptr).empty());
+    for (int invalid : {-1, 4097, 0}) {
+        auto child = fork();
+        assert(child >= 0);
+        if (!child) {
+            const uint16_t unicode[] = {0x20ac};
+            string_length = invalid ? invalid : 1;
+            string_characters = unicode;
+            SceneObjects::text(reinterpret_cast<void*>(1));
+            _exit(1);
+        }
+        int status = 0;
+        assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 91);
+    }
+}
+int main() {
+    Managed::lookup = lookup;
+    weak_lifetimes();
+    identifier_guards();
+    std::puts("PASS scene object reuse, unloaded/destroyed/inactive references and identifier bounds");
+}
