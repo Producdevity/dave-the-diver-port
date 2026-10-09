@@ -23,6 +23,13 @@ pub fn build(b: *std.Build) void {
     codec_tests.linkLibC();
     codec_tests.linkSystemLibrary("pthread");
     codec_test_step.dependOn(&b.addInstallArtifact(codec_tests, .{}).step);
+    const metadata_cache_tests = b.addExecutable(.{ .name = "metadata-cache-test", .target = target, .optimize = .ReleaseSafe });
+    metadata_cache_tests.addCSourceFile(.{ .file = b.path("tests/metadata_cache_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
+    addPageCodecSources(metadata_cache_tests, true);
+    metadata_cache_tests.linkLibCpp();
+    metadata_cache_tests.linkLibC();
+    metadata_cache_tests.linkSystemLibrary("pthread");
+    codec_test_step.dependOn(&b.addInstallArtifact(metadata_cache_tests, .{}).step);
     const managed_test_step = b.step("managed-tests", "Build native managed adapter and ARM64 hook regression tests");
     const managed_tests = b.addExecutable(.{ .name = "managed-test", .target = target, .optimize = .ReleaseSafe });
     managed_tests.addCSourceFile(.{ .file = b.path("tests/managed_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
