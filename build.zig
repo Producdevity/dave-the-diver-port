@@ -11,7 +11,28 @@ pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{});
     const android_step = b.step("android-services", "Build the Android JNI service library (requires SDL2 headers)");
     const android_test_step = b.step("android-services-tests", "Build native Android service regression tests");
+    const graphics_step = b.step("graphics", "Build the firmware SDL/EGL backend");
+    const graphics_test_step = b.step("graphics-tests", "Build native surface and controller regression tests");
     if (b.option([]const u8, "sdl-include", "Directory containing firmware-compatible SDL2 headers")) |sdl_include| {
+        const graphics_tests = b.addExecutable(.{ .name = "graphics-test", .target = target, .optimize = .ReleaseSafe });
+        graphics_tests.addIncludePath(.{ .cwd_relative = sdl_include });
+        graphics_tests.addCSourceFile(.{ .file = b.path("tests/graphics_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
+        graphics_tests.linkLibCpp();
+        graphics_tests.linkLibC();
+        graphics_test_step.dependOn(&b.addInstallArtifact(graphics_tests, .{}).step);
+        if (b.option([]const u8, "graphics-include", "Directory containing Khronos EGL and GLES3 headers")) |graphics_include| {
+            const graphics = b.addStaticLibrary(.{ .name = "dave-graphics", .target = target, .optimize = optimize });
+            graphics.root_module.pic = true;
+            graphics.addIncludePath(.{ .cwd_relative = sdl_include });
+            graphics.addIncludePath(.{ .cwd_relative = graphics_include });
+            graphics.addCSourceFile(.{ .file = b.path("src/runtime/platform/sdl.cpp"), .flags = &.{ "-std=c++17", "-DEGL_NO_X11", "-O2", "-fno-sanitize=undefined" } });
+            graphics.linkLibCpp();
+            graphics.linkLibC();
+            graphics.linkSystemLibrary("dl");
+            graphics_step.dependOn(&b.addInstallArtifact(graphics, .{}).step);
+        } else {
+            graphics_step.dependOn(&b.addFail("Set -Dgraphics-include to Khronos EGL and GLES3 headers").step);
+        }
         const android = b.addStaticLibrary(.{
             .name = "android-services",
             .root_source_file = b.path("src/runtime/android/resources_exports.zig"),
@@ -40,6 +61,8 @@ pub fn build(b: *std.Build) void {
         const missing = b.addFail("Set -Dsdl-include to SDL2 development headers");
         android_step.dependOn(&missing.step);
         android_test_step.dependOn(&missing.step);
+        graphics_step.dependOn(&missing.step);
+        graphics_test_step.dependOn(&missing.step);
     }
     const diagnostic_module = b.createModule(.{ .root_source_file = b.path("src/runtime/diagnostics.zig") });
     const setup = b.addExecutable(.{

@@ -30,8 +30,13 @@ unfinished.
 builds the Android service library and its native regression tests. The library
 provides JNI services, local preferences, offline SDK callbacks and FMOD queued
 audio; the graphics backend supplies the interface in `src/runtime/android/graphics.h`.
-libjnivm and TinyXML-2 sources and licenses are under `third_party/`. SDL2 is loaded
-from the firmware and is not bundled. The trust-store tests require OpenSSL.
+
+`tools/zig.sh build graphics graphics-tests -Dsdl-include=/path/to/SDL2/include -Dgraphics-include=/path/to/khronos`
+builds the SDL/EGL backend and controller/surface tests. SDL2 and EGL are loaded
+from the firmware and are not bundled.
+
+libjnivm and TinyXML-2 sources and licenses are under `third_party/`.
+The trust-store tests require OpenSSL.
 
 `tools/zig.sh build device-tests` builds the native ARM64 adapter tests;
 `player-tests` builds the sensor, memory-interception and resident-page tests.
