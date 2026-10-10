@@ -47,6 +47,7 @@ pub fn prepare(directory: std.fs.Dir) !void {
     try patch(directory, "assets/aa/Android/" ++ layout.results_name, layout.results_hash, &layout.results_changes, false);
     try patch(directory, "assets/aa/Android/" ++ layout.hud_name, layout.hud_hash, &layout.hud_changes, false);
     try patch(directory, "assets/aa/Android/" ++ layout.inventory_name, layout.inventory_hash, &layout.inventory_changes, false);
+    try @import("pause.zig").prepare(directory);
     try patch(directory, "assets/aa/Android/" ++ layout.restaurant_menu_name, layout.restaurant_menu_hash, &layout.restaurant_menu_changes, false);
     try patch(directory, "assets/aa/Android/" ++ layout.equipment_name, layout.equipment_hash, &layout.equipment_changes, true);
     try prepareSceneLayouts(directory);

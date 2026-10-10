@@ -1,5 +1,5 @@
 const std = @import("std");
-const bundle = @import("bundle.zig");
+const bundle = @import("object_recipe.zig");
 pub const Edit = struct { id: i64, class: i32, size: u32, parts: []const bundle.Part };
 pub const name = "b6c18c087d4279be068270d3da3e7753.bundle";
 pub const original_objects: usize = 2;
