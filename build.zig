@@ -74,6 +74,11 @@ pub fn build(b: *std.Build) void {
     fish_binding_tests.linkLibCpp();
     fish_binding_tests.linkLibC();
     managed_test_step.dependOn(&b.addInstallArtifact(fish_binding_tests, .{}).step);
+    const phone_node_tests = b.addExecutable(.{ .name = "phone-nodes-test", .target = target, .optimize = .ReleaseSafe });
+    phone_node_tests.addCSourceFile(.{ .file = b.path("tests/phone_nodes_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
+    phone_node_tests.linkLibCpp();
+    phone_node_tests.linkLibC();
+    managed_test_step.dependOn(&b.addInstallArtifact(phone_node_tests, .{}).step);
     if (target.result.cpu.arch == .aarch64 and target.result.os.tag == .linux) {
         const spawn_gate_tests = b.addExecutable(.{ .name = "fish-spawn-gate-test", .target = target, .optimize = .ReleaseSafe });
         spawn_gate_tests.addCSourceFiles(.{ .files = &.{ "tests/fish_spawn_gate_test.cpp", "src/runtime/managed/fish_spawn_gate.cpp" }, .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });

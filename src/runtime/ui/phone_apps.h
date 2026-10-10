@@ -57,6 +57,7 @@ static bool alive(void *value) {
 }
 static void unload(void *self);
 static void *locate(void *root, const char *path, int index) {
+    initialize();
     void *args[] = {string(path)};
     auto tr = *path ? call(method(transform_type, "Find", 1), root, args) : root;
     if (!tr) {
