@@ -91,7 +91,7 @@ fn rewrite(allocator: std.mem.Allocator, bytes: []const u8, selection: ?Selectio
     if (objects > 1000000) return error.InvalidCount;
     var retained = objects;
     if (selection) |edit| {
-        if (edit.keep.len != objects or edit.replacements.len > 256) return error.InvalidSelection;
+        if (edit.keep.len != objects or edit.replacements.len > 4096) return error.InvalidSelection;
         retained = 0;
         for (edit.keep) |keep| retained += @intFromBool(keep);
         for (edit.replacements, 0..) |replacement, index| {
