@@ -229,6 +229,8 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(catalogue_dependency_tests).step);
     const lz4_tests = b.addTest(.{ .root_source_file = b.path("src/assets/lz4.zig"), .target = b.graph.host });
     test_step.dependOn(&b.addRunArtifact(lz4_tests).step);
+    const shader_tests = b.addTest(.{ .root_source_file = b.path("src/assets/shader_blob.zig"), .target = b.graph.host });
+    test_step.dependOn(&b.addRunArtifact(shader_tests).step);
     const unity_tests = b.addTest(.{ .root_source_file = b.path("src/runtime/unity.zig"), .target = b.graph.host });
     test_step.dependOn(&b.addRunArtifact(unity_tests).step);
     const loading_tests = b.addTest(.{ .root_source_file = b.path("src/runtime/loading_window.zig"), .target = b.graph.host });
@@ -358,6 +360,8 @@ pub fn build(b: *std.Build) void {
     player_tests.dependOn(&install_tls.step);
     const native_catalogue_dependency_tests = b.addTest(.{ .name = "catalogue-dependencies-test", .root_source_file = b.path("src/assets/catalogue_dependencies.zig"), .target = target, .optimize = .ReleaseSafe });
     device_tests.dependOn(&b.addInstallArtifact(native_catalogue_dependency_tests, .{}).step);
+    const native_shader_tests = b.addTest(.{ .name = "shader-test", .root_source_file = b.path("src/assets/shader_blob.zig"), .target = target, .optimize = .ReleaseSafe });
+    device_tests.dependOn(&b.addInstallArtifact(native_shader_tests, .{}).step);
     const native_string_tests = b.addTest(.{ .name = "jni-string-test", .root_source_file = b.path("tests/jni_string_test.zig"), .target = target, .optimize = .ReleaseSafe });
     native_string_tests.root_module.addImport("jni_string", string_module);
     native_string_tests.linkLibC();

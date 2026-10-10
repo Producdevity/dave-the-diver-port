@@ -98,6 +98,62 @@ test "reconstructed nodes grow, shrink and retain original resource bytes" {
     }
 }
 
+test "file ranges stream across bundle blocks and preserve their source" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const input = try tmp.dir.createFile("source", .{ .read = true });
+    defer input.close();
+    const hash = try fixture(input, false);
+    var source = try rebuild.Source.open(allocator, input, hash);
+    defer source.deinit();
+    const scratch = try tmp.dir.createFile("scratch", .{ .read = true });
+    defer scratch.close();
+    try scratch.writer().writeByteNTimes('Q', 131090);
+    const output = try tmp.dir.createFile("output", .{ .read = true });
+    defer output.close();
+    const nodes = [_]rebuild.Node{.{ .name = "asset", .flags = 4, .parts = &.{
+        .{ .literal = "start" },                     .{ .file = .{ .source = scratch, .offset = 11, .length = 131079 } },
+        .{ .copy = .{ .offset = 33, .length = 6 } },
+    } }};
+    try rebuild.rebuild(allocator, &source, output, &nodes);
+    try output.seekTo(0);
+    const archive_bytes = try output.reader().readAllAlloc(allocator, 8192);
+    defer allocator.free(archive_bytes);
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(archive_bytes, &digest, .{});
+    var check = try rebuild.Source.open(allocator, output, digest);
+    defer check.deinit();
+    const bytes = try allocator.alloc(u8, @intCast(check.total));
+    defer allocator.free(bytes);
+    try check.readAt(0, bytes);
+    try std.testing.expectEqualStrings("start", bytes[0..5]);
+    for (bytes[5..131084]) |byte| try std.testing.expectEqual('Q', byte);
+    try std.testing.expectEqualStrings("SOURCE", bytes[131084..]);
+    try std.testing.expectEqual(@as(i64, 131090), (try std.posix.fstat(scratch.handle)).size);
+}
+
+test "invalid file ranges leave the output empty" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const input = try tmp.dir.createFile("source", .{ .read = true });
+    defer input.close();
+    const hash = try fixture(input, false);
+    var source = try rebuild.Source.open(allocator, input, hash);
+    defer source.deinit();
+    const scratch = try tmp.dir.createFile("scratch", .{ .read = true });
+    defer scratch.close();
+    try scratch.writeAll("data");
+    const output = try tmp.dir.createFile("output", .{ .read = true });
+    defer output.close();
+    for ([_][2]u64{ .{ 5, 0 }, .{ 3, 2 }, .{ 0, std.math.maxInt(u64) } }) |range| {
+        const nodes = [_]rebuild.Node{.{ .name = "asset", .flags = 4, .parts = &.{.{ .file = .{ .source = scratch, .offset = range[0], .length = range[1] } }} }};
+        try std.testing.expectError(error.InvalidRange, rebuild.rebuild(allocator, &source, output, &nodes));
+        try std.testing.expectEqual(@as(i64, 0), (try std.posix.fstat(output.handle)).size);
+    }
+    const alias = [_]rebuild.Node{.{ .name = "asset", .flags = 4, .parts = &.{.{ .file = .{ .source = output, .offset = 0, .length = 0 } }} }};
+    try std.testing.expectError(error.InvalidRange, rebuild.rebuild(allocator, &source, output, &alias));
+}
+
 test "invalid reconstruction plans fail before writing" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();

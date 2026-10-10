@@ -9,6 +9,8 @@ pub fn prepare(directory: std.fs.Dir) !void {
     try @import("native.zig").prepare(directory);
     try patch(directory, "assets/bin/Data/data.unity3d", core_hash, &core_changes, false);
     try prepareFonts(directory);
+    const shaders = @import("shaders.zig");
+    try shaders.prepare(directory);
     const phone = @import("phone.zig");
     try phone.prepare(directory);
     const fish = @import("fish.zig");
@@ -32,7 +34,7 @@ pub fn prepare(directory: std.fs.Dir) !void {
         try patch(directory, path, hash, changes[0..bank.offsets.len], false);
     }
     for (type_trees.bundles) |entry| {
-        if (std.mem.eql(u8, entry.name, phone.bundle_name) or fish.contains(entry.name) or std.mem.eql(u8, entry.name, mobile_ui.name)) continue;
+        if (std.mem.eql(u8, entry.name, phone.bundle_name) or fish.contains(entry.name) or shaders.contains(entry.name) or std.mem.eql(u8, entry.name, mobile_ui.name)) continue;
         var path_buffer: [128]u8 = undefined;
         const path = try std.fmt.bufPrint(&path_buffer, "assets/aa/Android/{s}", .{entry.name});
         var hash: [32]u8 = undefined;

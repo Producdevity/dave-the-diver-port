@@ -27,13 +27,14 @@ fn copyCount(input: *Cursor, output: anytype, maximum: u32) !u32 {
     return count;
 }
 
-fn stripType(input: *Cursor, output: anytype, reference: bool) !void {
+fn stripType(input: *Cursor, output: anytype, reference: bool, enabled: bool) !void {
     const start = input.position;
     const class = try input.integer(i32);
     _ = try input.integer(u8);
     const script = try input.integer(i16);
     _ = try input.take(if ((reference and script >= 0) or class == 114) 32 else 16);
     try output.writeAll(input.bytes[start..input.position]);
+    if (!enabled) return;
     const nodes = try input.integer(u32);
     const strings = try input.integer(u32);
     if (nodes > 100000 or strings > 4 * 1024 * 1024) return error.InvalidTypeTree;
@@ -72,8 +73,10 @@ fn rewrite(allocator: std.mem.Allocator, bytes: []const u8, selection: ?Selectio
     if (metadata_size > 4 * 1024 * 1024 or metadata_size + 48 > bytes.len or data_offset < metadata_size + 48)
         return error.InvalidMetadataSize;
     var input = Cursor{ .bytes = bytes[48..][0..metadata_size] };
-    if (!std.mem.eql(u8, try input.string(), "6000.0.78f1\x00") or try input.integer(i32) != 13 or try input.integer(u8) != 1)
+    if (!std.mem.eql(u8, try input.string(), "6000.0.78f1\x00") or try input.integer(i32) != 13)
         return error.UnsupportedSerializedFile;
+    const enabled = try input.integer(u8);
+    if (enabled > 1) return error.UnsupportedSerializedFile;
     const result = try allocator.alloc(u8, metadata_size + 48);
     errdefer allocator.free(result);
     @memset(result, 0);
@@ -86,20 +89,28 @@ fn rewrite(allocator: std.mem.Allocator, bytes: []const u8, selection: ?Selectio
     try output.writeAll(input.bytes[0 .. input.position - 1]);
     try output.writeByte(0);
     const type_count = try copyCount(&input, output, 100000);
-    for (0..type_count) |_| try stripType(&input, output, false);
+    for (0..type_count) |_| try stripType(&input, output, false, enabled != 0);
     const objects = try input.integer(u32);
     if (objects > 1000000) return error.InvalidCount;
+    const table_start = std.mem.alignForward(usize, input.position, 4);
+    if (objects != 0 and (table_start > input.bytes.len or objects > (input.bytes.len - table_start) / 24))
+        return error.TruncatedMetadata;
     var retained = objects;
+    var replacements: ?[]u32 = null;
+    defer if (replacements) |indices| allocator.free(indices);
     if (selection) |edit| {
-        if (edit.keep.len != objects or edit.replacements.len > 4096) return error.InvalidSelection;
+        if (edit.keep.len != objects or edit.replacements.len > objects) return error.InvalidSelection;
+        const indices = try allocator.alloc(u32, objects);
+        replacements = indices;
+        @memset(indices, std.math.maxInt(u32));
         retained = 0;
         for (edit.keep) |keep| retained += @intFromBool(keep);
         for (edit.replacements, 0..) |replacement, index| {
             if (replacement.index >= objects or !edit.keep[replacement.index] or replacement.size == 0 or
                 replacement.offset > file_size - data_offset or replacement.size > file_size - data_offset - replacement.offset)
                 return error.InvalidSelection;
-            for (edit.replacements[0..index]) |previous|
-                if (previous.index == replacement.index) return error.InvalidSelection;
+            if (indices[replacement.index] != std.math.maxInt(u32)) return error.InvalidSelection;
+            indices[replacement.index] = @intCast(index);
         }
         if (edit.added_external) |path|
             if (path.len == 0 or path.len > 255 or std.mem.indexOfScalar(u8, path, 0) != null) return error.InvalidSelection;
@@ -113,10 +124,12 @@ fn rewrite(allocator: std.mem.Allocator, bytes: []const u8, selection: ?Selectio
             @memcpy(&record, try input.take(24));
             if (selection) |edit| {
                 if (!edit.keep[index]) continue;
-                for (edit.replacements) |replacement| if (replacement.index == index) {
+                const replacement_index = replacements.?[index];
+                if (replacement_index != std.math.maxInt(u32)) {
+                    const replacement = edit.replacements[replacement_index];
                     std.mem.writeInt(u64, record[8..16], replacement.offset, .little);
                     std.mem.writeInt(u32, record[16..20], replacement.size, .little);
-                };
+                }
             }
             try output.writeAll(&record);
         }
@@ -144,7 +157,7 @@ fn rewrite(allocator: std.mem.Allocator, bytes: []const u8, selection: ?Selectio
         try output.writeByte(0);
     };
     const references = try copyCount(&input, output, 100000);
-    for (0..references) |_| try stripType(&input, output, true);
+    for (0..references) |_| try stripType(&input, output, true, enabled != 0);
     try output.writeAll(try input.string());
     if (input.position != input.bytes.len) return error.TrailingMetadata;
     std.mem.writeInt(u32, result[20..24], @intCast(stream.pos), .big);
@@ -427,6 +440,9 @@ test "stripping retains type identity and the object and reference tables" {
     try std.testing.expectEqualSlices(u8, source[48 + tree_end ..], output[48 + tree_start .. 48 + stream.pos - (tree_end - tree_start)]);
     try std.testing.expectEqual(@as(u64, 512), std.mem.readInt(u64, output[32..40], .big));
     try std.testing.expectEqual(stream.pos - (tree_end - tree_start), std.mem.readInt(u32, output[20..24], .big));
+    const again = try strip(std.testing.allocator, output);
+    defer std.testing.allocator.free(again);
+    try std.testing.expectEqualSlices(u8, output[0..again.len], again);
     for (0..source.len) |length| {
         if (strip(std.testing.allocator, source[0..length])) |unexpected| {
             std.testing.allocator.free(unexpected);
@@ -522,4 +538,14 @@ test "selection retains object identities, relocates a grown object and appends 
     try std.testing.expectError(error.InvalidSelection, select(std.testing.allocator, source, .{ .keep = selection.keep, .replacements = &.{.{ .index = 2, .offset = 12, .size = 4 }} }));
     try std.testing.expectError(error.InvalidSelection, select(std.testing.allocator, source, .{ .keep = selection.keep, .added_external = "bad\x00path" }));
     try std.testing.expectError(error.InvalidSelection, select(std.testing.allocator, source, .{ .keep = selection.keep, .file_size = 512 }));
+    const replacements = [_]Replacement{
+        .{ .index = 1, .offset = 100, .size = 12 },
+        .{ .index = 2, .offset = 1000, .size = 24 },
+    };
+    const ordered = try select(std.testing.allocator, source, .{ .keep = selection.keep, .replacements = &replacements, .file_size = 2048 });
+    defer std.testing.allocator.free(ordered);
+    const reversed = try select(std.testing.allocator, source, .{ .keep = selection.keep, .replacements = &.{ replacements[1], replacements[0] }, .file_size = 2048 });
+    defer std.testing.allocator.free(reversed);
+    try std.testing.expectEqualSlices(u8, ordered, reversed);
+    try std.testing.expectError(error.InvalidSelection, select(std.testing.allocator, source, .{ .keep = selection.keep, .replacements = &.{ replacements[0], replacements[0] }, .file_size = 2048 }));
 }

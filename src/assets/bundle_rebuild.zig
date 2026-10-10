@@ -4,11 +4,13 @@ pub const Source = @import("bundle_source.zig").Source;
 
 pub const Part = union(enum) {
     copy: struct { offset: u64, length: u64 },
+    file: struct { source: std.fs.File, offset: u64, length: u64 },
     literal: []const u8,
     zeros: u64,
     fn length(self: Part) u64 {
         return switch (self) {
             .copy => |part| part.length,
+            .file => |part| part.length,
             .literal => |part| part.len,
             .zeros => |count| count,
         };
@@ -34,6 +36,11 @@ pub fn rebuild(allocator: std.mem.Allocator, source: *Source, output: std.fs.Fil
         for (node.parts) |part| {
             switch (part) {
                 .copy => |copy| if (copy.offset > source.total or copy.length > source.total - copy.offset) return error.InvalidRange,
+                .file => |copy| {
+                    const size = (try std.posix.fstat(copy.source.handle)).size;
+                    if (copy.source.handle == output.handle or size < 0 or copy.offset > @as(u64, @intCast(size)) or
+                        copy.length > @as(u64, @intCast(size)) - copy.offset) return error.InvalidRange;
+                },
                 .literal => |bytes| if (bytes.len > max_info) return error.InvalidRange,
                 .zeros => {},
             }
@@ -84,6 +91,7 @@ pub fn rebuild(allocator: std.mem.Allocator, source: *Source, output: std.fs.Fil
             const buffer = blocks.raw[blocks.used..][0..count];
             switch (part) {
                 .copy => |copy| try source.readAt(copy.offset + done, buffer),
+                .file => |copy| if (try copy.source.preadAll(buffer, copy.offset + done) != buffer.len) return error.EndOfStream,
                 .literal => |bytes| @memcpy(buffer, bytes[@intCast(done)..][0..count]),
                 .zeros => @memset(buffer, 0),
             }
