@@ -206,6 +206,12 @@ pub fn build(b: *std.Build) void {
     const bundle_tests = b.addTest(.{ .root_source_file = b.path("tests/bundle_test.zig"), .target = b.graph.host });
     bundle_tests.root_module.addImport("bundle", b.createModule(.{ .root_source_file = b.path("src/assets/bundle.zig") }));
     test_step.dependOn(&b.addRunArtifact(bundle_tests).step);
+    const bundle_rebuild_tests = b.addTest(.{ .root_source_file = b.path("tests/bundle_rebuild_test.zig"), .target = b.graph.host });
+    bundle_rebuild_tests.root_module.addImport("rebuild", b.createModule(.{ .root_source_file = b.path("src/assets/bundle_rebuild.zig") }));
+    test_step.dependOn(&b.addRunArtifact(bundle_rebuild_tests).step);
+    const hierarchy_tests = b.addTest(.{ .root_source_file = b.path("tests/hierarchy_test.zig"), .target = b.graph.host });
+    hierarchy_tests.root_module.addImport("hierarchy", b.createModule(.{ .root_source_file = b.path("src/assets/hierarchy.zig") }));
+    test_step.dependOn(&b.addRunArtifact(hierarchy_tests).step);
     const type_tests = b.addTest(.{ .root_source_file = b.path("src/assets/type_trees.zig"), .target = b.graph.host });
     test_step.dependOn(&b.addRunArtifact(type_tests).step);
     const scene_tests = b.addTest(.{ .root_source_file = b.path("src/assets/scene.zig"), .target = b.graph.host });
@@ -375,6 +381,17 @@ pub fn build(b: *std.Build) void {
     });
     native_bundle_tests.root_module.addImport("bundle", b.createModule(.{ .root_source_file = b.path("src/assets/bundle.zig") }));
     device_tests.dependOn(&b.addInstallArtifact(native_bundle_tests, .{}).step);
+    const native_rebuild_tests = b.addTest(.{
+        .name = "bundle-rebuild-test",
+        .root_source_file = b.path("tests/bundle_rebuild_test.zig"),
+        .target = target,
+        .optimize = .ReleaseSafe,
+    });
+    native_rebuild_tests.root_module.addImport("rebuild", b.createModule(.{ .root_source_file = b.path("src/assets/bundle_rebuild.zig") }));
+    device_tests.dependOn(&b.addInstallArtifact(native_rebuild_tests, .{}).step);
+    const native_hierarchy_tests = b.addTest(.{ .name = "hierarchy-test", .root_source_file = b.path("tests/hierarchy_test.zig"), .target = target, .optimize = .ReleaseSafe });
+    native_hierarchy_tests.root_module.addImport("hierarchy", b.createModule(.{ .root_source_file = b.path("src/assets/hierarchy.zig") }));
+    device_tests.dependOn(&b.addInstallArtifact(native_hierarchy_tests, .{}).step);
     const native_metadata_tests = b.addTest(.{
         .name = "metadata-test",
         .root_source_file = b.path("src/runtime/metadata.zig"),

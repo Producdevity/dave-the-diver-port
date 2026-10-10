@@ -49,6 +49,22 @@ fn stripType(input: *Cursor, output: anytype, reference: bool) !void {
 
 // Keep the data offset fixed so streamed objects and resources do not move.
 pub fn strip(allocator: std.mem.Allocator, bytes: []const u8) ![]u8 {
+    return rewrite(allocator, bytes, null);
+}
+
+pub const Replacement = struct { index: u32, offset: u64, size: u32 };
+pub const Selection = struct {
+    keep: []const bool,
+    replacements: []const Replacement = &.{},
+    added_external: ?[]const u8 = null,
+    file_size: ?u64 = null,
+};
+
+pub fn select(allocator: std.mem.Allocator, bytes: []const u8, selection: Selection) ![]u8 {
+    return rewrite(allocator, bytes, selection);
+}
+
+fn rewrite(allocator: std.mem.Allocator, bytes: []const u8, selection: ?Selection) ![]u8 {
     if (bytes.len < 48 or std.mem.readInt(u32, bytes[8..12], .big) != 22 or bytes[16] != 0)
         return error.UnsupportedSerializedFile;
     const metadata_size = std.mem.readInt(u32, bytes[20..24], .big);
@@ -62,17 +78,48 @@ pub fn strip(allocator: std.mem.Allocator, bytes: []const u8) ![]u8 {
     errdefer allocator.free(result);
     @memset(result, 0);
     @memcpy(result[0..48], bytes[0..48]);
+    const file_size = if (selection) |edit| edit.file_size orelse std.mem.readInt(u64, bytes[24..32], .big) else std.mem.readInt(u64, bytes[24..32], .big);
+    if (file_size < data_offset or file_size > 16 * 1024 * 1024 * 1024) return error.InvalidSelection;
+    std.mem.writeInt(u64, result[24..32], file_size, .big);
     var stream = std.io.fixedBufferStream(result[48..]);
     const output = stream.writer();
     try output.writeAll(input.bytes[0 .. input.position - 1]);
     try output.writeByte(0);
     const type_count = try copyCount(&input, output, 100000);
     for (0..type_count) |_| try stripType(&input, output, false);
-    const objects = try copyCount(&input, output, 1000000);
+    const objects = try input.integer(u32);
+    if (objects > 1000000) return error.InvalidCount;
+    var retained = objects;
+    if (selection) |edit| {
+        if (edit.keep.len != objects or edit.replacements.len > 256) return error.InvalidSelection;
+        retained = 0;
+        for (edit.keep) |keep| retained += @intFromBool(keep);
+        for (edit.replacements, 0..) |replacement, index| {
+            if (replacement.index >= objects or !edit.keep[replacement.index] or replacement.size == 0 or
+                replacement.offset > file_size - data_offset or replacement.size > file_size - data_offset - replacement.offset)
+                return error.InvalidSelection;
+            for (edit.replacements[0..index]) |previous|
+                if (previous.index == replacement.index) return error.InvalidSelection;
+        }
+        if (edit.added_external) |path|
+            if (path.len == 0 or path.len > 255 or std.mem.indexOfScalar(u8, path, 0) != null) return error.InvalidSelection;
+    }
+    try output.writeInt(u32, retained, .little);
     if (objects > 0) {
         try input.align4();
-        try output.writeByteNTimes(0, std.mem.alignForward(usize, stream.pos, 4) - stream.pos);
-        try output.writeAll(try input.take(try std.math.mul(usize, objects, 24)));
+        if (retained > 0) try output.writeByteNTimes(0, std.mem.alignForward(usize, stream.pos, 4) - stream.pos);
+        for (0..objects) |index| {
+            var record: [24]u8 = undefined;
+            @memcpy(&record, try input.take(24));
+            if (selection) |edit| {
+                if (!edit.keep[index]) continue;
+                for (edit.replacements) |replacement| if (replacement.index == index) {
+                    std.mem.writeInt(u64, record[8..16], replacement.offset, .little);
+                    std.mem.writeInt(u32, record[16..20], replacement.size, .little);
+                };
+            }
+            try output.writeAll(&record);
+        }
     }
     const scripts = try copyCount(&input, output, 100000);
     for (0..scripts) |_| {
@@ -81,12 +128,21 @@ pub fn strip(allocator: std.mem.Allocator, bytes: []const u8) ![]u8 {
         try output.writeByteNTimes(0, std.mem.alignForward(usize, stream.pos, 4) - stream.pos);
         try output.writeAll(try input.take(8));
     }
-    const externals = try copyCount(&input, output, 100000);
+    const externals = try input.integer(u32);
+    if (externals > 100000) return error.InvalidCount;
+    const added = if (selection) |edit| edit.added_external != null else false;
+    try output.writeInt(u32, externals + @intFromBool(added), .little);
     for (0..externals) |_| {
         try output.writeAll(try input.string());
         try output.writeAll(try input.take(20));
         try output.writeAll(try input.string());
     }
+    if (selection) |edit| if (edit.added_external) |path| {
+        try output.writeByte(0);
+        try output.writeByteNTimes(0, 20);
+        try output.writeAll(path);
+        try output.writeByte(0);
+    };
     const references = try copyCount(&input, output, 100000);
     for (0..references) |_| try stripType(&input, output, true);
     try output.writeAll(try input.string());
@@ -387,4 +443,83 @@ test "stripping rejects unsupported format and oversized metadata" {
     try std.testing.expectError(error.InvalidMetadataSize, strip(std.testing.allocator, &bytes));
     bytes[16] = 1;
     try std.testing.expectError(error.UnsupportedSerializedFile, strip(std.testing.allocator, &bytes));
+}
+
+test "selection retains object identities, relocates a grown object and appends an external" {
+    var bytes = [_]u8{0} ** 1024;
+    std.mem.writeInt(u32, bytes[8..12], 22, .big);
+    std.mem.writeInt(u64, bytes[24..32], 1036, .big);
+    std.mem.writeInt(u64, bytes[32..40], 1024, .big);
+    var stream = std.io.fixedBufferStream(bytes[48..]);
+    const writer = stream.writer();
+    try writer.writeAll("6000.0.78f1\x00");
+    try writer.writeInt(i32, 13, .little);
+    try writer.writeByte(1);
+    try writer.writeInt(u32, 1, .little);
+    try writer.writeInt(i32, 1, .little);
+    try writer.writeByte(0);
+    try writer.writeInt(i16, -1, .little);
+    try writer.writeByteNTimes(0xa5, 16);
+    const table = stream.pos;
+    try writer.writeInt(u32, 2, .little);
+    try writer.writeInt(u32, 4, .little);
+    try writer.writeByteNTimes(0, 64);
+    try writer.writeAll("Type");
+    try writer.writeInt(u32, 0, .little);
+    try writer.writeInt(u32, 3, .little);
+    try writer.writeByteNTimes(0, std.mem.alignForward(usize, stream.pos, 4) - stream.pos);
+    for ([_]i64{ 17, 19, 23 }, 0..) |id, index| {
+        try writer.writeInt(i64, id, .little);
+        try writer.writeInt(u64, index * 4, .little);
+        try writer.writeInt(u32, 4, .little);
+        try writer.writeInt(i32, 0, .little);
+    }
+    try writer.writeInt(u32, 1, .little);
+    try writer.writeInt(i32, 3, .little);
+    try writer.writeByteNTimes(0, std.mem.alignForward(usize, stream.pos, 4) - stream.pos);
+    try writer.writeInt(i64, 19, .little);
+    try writer.writeInt(u32, 1, .little);
+    try writer.writeByte(0);
+    try writer.writeByteNTimes(0x12, 16);
+    try writer.writeInt(i32, 2, .little);
+    try writer.writeAll("test.assets\x00");
+    try writer.writeInt(u32, 0, .little);
+    try writer.writeAll("retained\x00");
+    std.mem.writeInt(u32, bytes[20..24], @intCast(stream.pos), .big);
+    const source = bytes[0 .. 48 + stream.pos];
+    const selection = Selection{ .keep = &.{ false, true, true }, .replacements = &.{.{ .index = 2, .offset = 1000, .size = 24 }}, .added_external = "archive:/shell/shell", .file_size = 2048 };
+    const output = try select(std.testing.allocator, source, selection);
+    defer std.testing.allocator.free(output);
+    try std.testing.expectEqual(@as(u64, 1024), std.mem.readInt(u64, output[32..40], .big));
+    try std.testing.expectEqual(@as(u64, 2048), std.mem.readInt(u64, output[24..32], .big));
+    var input = Cursor{ .bytes = output[48..], .position = table };
+    try std.testing.expectEqual(@as(u32, 2), try input.integer(u32));
+    try input.align4();
+    try std.testing.expectEqual(@as(i64, 19), try input.integer(i64));
+    try std.testing.expectEqual(@as(u64, 4), try input.integer(u64));
+    try std.testing.expectEqual(@as(u32, 4), try input.integer(u32));
+    try std.testing.expectEqual(@as(i32, 0), try input.integer(i32));
+    try std.testing.expectEqual(@as(i64, 23), try input.integer(i64));
+    try std.testing.expectEqual(@as(u64, 1000), try input.integer(u64));
+    try std.testing.expectEqual(@as(u32, 24), try input.integer(u32));
+    try std.testing.expectEqual(@as(i32, 0), try input.integer(i32));
+    try std.testing.expectEqual(@as(u32, 1), try input.integer(u32));
+    try std.testing.expectEqual(@as(i32, 3), try input.integer(i32));
+    try input.align4();
+    try std.testing.expectEqual(@as(i64, 19), try input.integer(i64));
+    try std.testing.expectEqual(@as(u32, 2), try input.integer(u32));
+    try std.testing.expectEqualStrings("\x00", try input.string());
+    const original_external = try input.take(20);
+    for (original_external[0..16]) |byte| try std.testing.expectEqual(@as(u8, 0x12), byte);
+    try std.testing.expectEqualStrings("test.assets\x00", try input.string());
+    try std.testing.expectEqualStrings("\x00", try input.string());
+    for (try input.take(20)) |byte| try std.testing.expectEqual(@as(u8, 0), byte);
+    try std.testing.expectEqualStrings("archive:/shell/shell\x00", try input.string());
+    try std.testing.expectEqual(@as(u32, 0), try input.integer(u32));
+    try std.testing.expectEqualStrings("retained\x00", try input.string());
+    try std.testing.expectError(error.InvalidSelection, select(std.testing.allocator, source, .{ .keep = &.{true} }));
+    try std.testing.expectError(error.InvalidSelection, select(std.testing.allocator, source, .{ .keep = selection.keep, .replacements = &.{.{ .index = 0, .offset = 0, .size = 4 }} }));
+    try std.testing.expectError(error.InvalidSelection, select(std.testing.allocator, source, .{ .keep = selection.keep, .replacements = &.{.{ .index = 2, .offset = 12, .size = 4 }} }));
+    try std.testing.expectError(error.InvalidSelection, select(std.testing.allocator, source, .{ .keep = selection.keep, .added_external = "bad\x00path" }));
+    try std.testing.expectError(error.InvalidSelection, select(std.testing.allocator, source, .{ .keep = selection.keep, .file_size = 512 }));
 }
