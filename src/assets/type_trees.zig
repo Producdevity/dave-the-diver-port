@@ -53,10 +53,12 @@ pub fn strip(allocator: std.mem.Allocator, bytes: []const u8) ![]u8 {
     return rewrite(allocator, bytes, null);
 }
 
-pub const Replacement = struct { index: u32, offset: u64, size: u32 };
+pub const Replacement = struct { index: u32, offset: u64, size: u32, type_index: ?u32 = null };
+pub const Addition = struct { id: i64, offset: u64, size: u32, type_index: u32 };
 pub const Selection = struct {
     keep: []const bool,
     replacements: []const Replacement = &.{},
+    added_objects: []const Addition = &.{},
     added_external: ?[]const u8 = null,
     file_size: ?u64 = null,
 };
@@ -77,7 +79,10 @@ fn rewrite(allocator: std.mem.Allocator, bytes: []const u8, selection: ?Selectio
         return error.UnsupportedSerializedFile;
     const enabled = try input.integer(u8);
     if (enabled > 1) return error.UnsupportedSerializedFile;
-    const result = try allocator.alloc(u8, metadata_size + 48);
+    const added_count = if (selection) |edit| edit.added_objects.len else 0;
+    if (added_count > 100000 or metadata_size > 4 * 1024 * 1024 - added_count * 24)
+        return error.InvalidSelection;
+    const result = try allocator.alloc(u8, metadata_size + 48 + added_count * 24);
     errdefer allocator.free(result);
     @memset(result, 0);
     @memcpy(result[0..48], bytes[0..48]);
@@ -99,7 +104,8 @@ fn rewrite(allocator: std.mem.Allocator, bytes: []const u8, selection: ?Selectio
     var replacements: ?[]u32 = null;
     defer if (replacements) |indices| allocator.free(indices);
     if (selection) |edit| {
-        if (edit.keep.len != objects or edit.replacements.len > objects) return error.InvalidSelection;
+        if (edit.keep.len != objects or edit.replacements.len > objects or added_count > 1000000 - objects)
+            return error.InvalidSelection;
         const indices = try allocator.alloc(u32, objects);
         replacements = indices;
         @memset(indices, std.math.maxInt(u32));
@@ -110,18 +116,22 @@ fn rewrite(allocator: std.mem.Allocator, bytes: []const u8, selection: ?Selectio
                 replacement.offset > file_size - data_offset or replacement.size > file_size - data_offset - replacement.offset)
                 return error.InvalidSelection;
             if (indices[replacement.index] != std.math.maxInt(u32)) return error.InvalidSelection;
+            if (replacement.type_index) |type_index| if (type_index >= type_count) return error.InvalidSelection;
             indices[replacement.index] = @intCast(index);
         }
         if (edit.added_external) |path|
             if (path.len == 0 or path.len > 255 or std.mem.indexOfScalar(u8, path, 0) != null) return error.InvalidSelection;
     }
-    try output.writeInt(u32, retained, .little);
+    try output.writeInt(u32, retained + @as(u32, @intCast(added_count)), .little);
+    if (retained + added_count > 0)
+        try output.writeByteNTimes(0, std.mem.alignForward(usize, stream.pos, 4) - stream.pos);
+    var last_id: ?i64 = null;
     if (objects > 0) {
         try input.align4();
-        if (retained > 0) try output.writeByteNTimes(0, std.mem.alignForward(usize, stream.pos, 4) - stream.pos);
         for (0..objects) |index| {
             var record: [24]u8 = undefined;
             @memcpy(&record, try input.take(24));
+            last_id = std.mem.readInt(i64, record[0..8], .little);
             if (selection) |edit| {
                 if (!edit.keep[index]) continue;
                 const replacement_index = replacements.?[index];
@@ -129,11 +139,22 @@ fn rewrite(allocator: std.mem.Allocator, bytes: []const u8, selection: ?Selectio
                     const replacement = edit.replacements[replacement_index];
                     std.mem.writeInt(u64, record[8..16], replacement.offset, .little);
                     std.mem.writeInt(u32, record[16..20], replacement.size, .little);
+                    if (replacement.type_index) |type_index| std.mem.writeInt(u32, record[20..24], type_index, .little);
                 }
             }
             try output.writeAll(&record);
         }
     }
+    if (selection) |edit| for (edit.added_objects) |object| {
+        if (object.type_index >= type_count or object.size == 0 or
+            object.offset > file_size - data_offset or object.size > file_size - data_offset - object.offset or
+            (last_id != null and object.id <= last_id.?)) return error.InvalidSelection;
+        try output.writeInt(i64, object.id, .little);
+        try output.writeInt(u64, object.offset, .little);
+        try output.writeInt(u32, object.size, .little);
+        try output.writeInt(u32, object.type_index, .little);
+        last_id = object.id;
+    };
     const scripts = try copyCount(&input, output, 100000);
     for (0..scripts) |_| {
         try output.writeAll(try input.take(4));
@@ -533,6 +554,52 @@ test "selection retains object identities, relocates a grown object and appends 
     try std.testing.expectEqualStrings("archive:/shell/shell\x00", try input.string());
     try std.testing.expectEqual(@as(u32, 0), try input.integer(u32));
     try std.testing.expectEqualStrings("retained\x00", try input.string());
+    const additions = [_]Addition{.{ .id = 24, .offset = 1200, .size = 32, .type_index = 0 }};
+    const appended = try select(std.testing.allocator, source, .{
+        .keep = selection.keep,
+        .added_objects = &additions,
+        .file_size = 3072,
+    });
+    defer std.testing.allocator.free(appended);
+    var appended_input = Cursor{ .bytes = appended[48..], .position = table };
+    try std.testing.expectEqual(@as(u32, 3), try appended_input.integer(u32));
+    try appended_input.align4();
+    _ = try appended_input.take(48);
+    try std.testing.expectEqual(@as(i64, 24), try appended_input.integer(i64));
+    try std.testing.expectEqual(@as(u64, 1200), try appended_input.integer(u64));
+    try std.testing.expectEqual(@as(u32, 32), try appended_input.integer(u32));
+    try std.testing.expectEqual(@as(u32, 0), try appended_input.integer(u32));
+    try std.testing.expectEqual(@as(u32, 1), try appended_input.integer(u32));
+    const only_added = try select(std.testing.allocator, source, .{
+        .keep = &.{ false, false, false },
+        .added_objects = &additions,
+        .file_size = 3072,
+    });
+    defer std.testing.allocator.free(only_added);
+    var only_input = Cursor{ .bytes = only_added[48..], .position = table };
+    try std.testing.expectEqual(@as(u32, 1), try only_input.integer(u32));
+    try only_input.align4();
+    try std.testing.expectEqual(@as(i64, 24), try only_input.integer(i64));
+    try std.testing.expectError(error.InvalidSelection, select(std.testing.allocator, source, .{
+        .keep = selection.keep,
+        .added_objects = &.{.{ .id = 23, .offset = 1200, .size = 32, .type_index = 0 }},
+        .file_size = 2048,
+    }));
+    try std.testing.expectError(error.InvalidSelection, select(std.testing.allocator, source, .{
+        .keep = selection.keep,
+        .added_objects = &.{.{ .id = 24, .offset = 1200, .size = 32, .type_index = 1 }},
+        .file_size = 2048,
+    }));
+    try std.testing.expectError(error.InvalidSelection, select(std.testing.allocator, source, .{
+        .keep = selection.keep,
+        .added_objects = &.{.{ .id = 24, .offset = 2044, .size = 8, .type_index = 0 }},
+        .file_size = 2048,
+    }));
+    try std.testing.expectError(error.InvalidSelection, select(std.testing.allocator, source, .{
+        .keep = selection.keep,
+        .replacements = &.{.{ .index = 2, .offset = 1000, .size = 24, .type_index = 1 }},
+        .file_size = 2048,
+    }));
     try std.testing.expectError(error.InvalidSelection, select(std.testing.allocator, source, .{ .keep = &.{true} }));
     try std.testing.expectError(error.InvalidSelection, select(std.testing.allocator, source, .{ .keep = selection.keep, .replacements = &.{.{ .index = 0, .offset = 0, .size = 4 }} }));
     try std.testing.expectError(error.InvalidSelection, select(std.testing.allocator, source, .{ .keep = selection.keep, .replacements = &.{.{ .index = 2, .offset = 12, .size = 4 }} }));
