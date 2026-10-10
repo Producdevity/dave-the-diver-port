@@ -3,7 +3,7 @@ const bundle = @import("bundle.zig");
 
 pub const name = "cb637bdf36d18d101e3d9a5ebca3751a.bundle";
 pub const source_hash = decodeHash("50eb06c81ddf4adedbeba8a1875363606f6fd690024cbc6ed09462504df0525b");
-const catalogue_hash = decodeHash("99d9f1ef00611bd80c69599f38e1fc801fe1df8f009a364bd69dce5276424f27");
+pub const catalogue_hash = decodeHash("99d9f1ef00611bd80c69599f38e1fc801fe1df8f009a364bd69dce5276424f27");
 
 fn decodeHash(comptime hex: []const u8) [32]u8 {
     var value: [32]u8 = undefined;

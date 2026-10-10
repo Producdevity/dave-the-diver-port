@@ -69,6 +69,11 @@ pub fn build(b: *std.Build) void {
     fish_asset_tests.linkLibCpp();
     fish_asset_tests.linkLibC();
     managed_test_step.dependOn(&b.addInstallArtifact(fish_asset_tests, .{}).step);
+    const fish_binding_tests = b.addExecutable(.{ .name = "fish-bindings-test", .target = target, .optimize = .ReleaseSafe });
+    fish_binding_tests.addCSourceFile(.{ .file = b.path("tests/fish_bindings_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
+    fish_binding_tests.linkLibCpp();
+    fish_binding_tests.linkLibC();
+    managed_test_step.dependOn(&b.addInstallArtifact(fish_binding_tests, .{}).step);
     if (target.result.cpu.arch == .aarch64 and target.result.os.tag == .linux) {
         const spawn_gate_tests = b.addExecutable(.{ .name = "fish-spawn-gate-test", .target = target, .optimize = .ReleaseSafe });
         spawn_gate_tests.addCSourceFiles(.{ .files = &.{ "tests/fish_spawn_gate_test.cpp", "src/runtime/managed/fish_spawn_gate.cpp" }, .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
@@ -113,7 +118,7 @@ pub fn build(b: *std.Build) void {
             bridge.root_module.strip = true;
             bridge.root_module.addImport("jni_string", b.createModule(.{ .root_source_file = b.path("src/runtime/jni_string.zig") }));
             bridge.addIncludePath(.{ .cwd_relative = graphics_include });
-            bridge.addCSourceFiles(.{ .files = &.{ "src/runtime/android/runtime.cpp", "src/runtime/platform/sdl.cpp", "src/runtime/engine.cpp", "src/runtime/memory/runtime.cpp", "src/runtime/memory/unity.cpp", "src/runtime/graphics/hooks.cpp", "src/runtime/catalogue/runtime.cpp", "src/runtime/catalogue/stream.cpp", "src/runtime/catalogue/index.cpp" }, .flags = &.{ "-std=c++17", "-DEnableJNIVMGC", "-DEGL_NO_X11", "-O2", "-fno-sanitize=undefined" } });
+            bridge.addCSourceFiles(.{ .files = &.{ "src/runtime/android/runtime.cpp", "src/runtime/platform/sdl.cpp", "src/runtime/engine.cpp", "src/runtime/memory/runtime.cpp", "src/runtime/memory/unity.cpp", "src/runtime/graphics/hooks.cpp", "src/runtime/catalogue/runtime.cpp", "src/runtime/catalogue/stream.cpp", "src/runtime/catalogue/index.cpp", "src/runtime/managed/fish_spawn_gate.cpp" }, .flags = &.{ "-std=c++17", "-DEnableJNIVMGC", "-DEGL_NO_X11", "-O2", "-fno-sanitize=undefined" } });
             bridge.addCSourceFile(.{ .file = b.path("src/runtime/graphics/compositor.c"), .flags = &.{ "-std=c11", "-O2", "-fno-sanitize=undefined" } });
             addPageCodecSources(bridge, false);
             addAndroidDependencies(b, bridge, sdl_include);

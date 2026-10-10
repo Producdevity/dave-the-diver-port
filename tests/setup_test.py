@@ -87,7 +87,7 @@ class SetupTest(unittest.TestCase):
                 for p in directory.rglob("*") if p.is_file()}
 
     def test_current_recipe_is_idempotent_without_input(self):
-        self.prepared(self.output, 4)
+        self.prepared(self.output, 5)
         before = self.snapshot(self.output)
         self.assertEqual(self.run_install().returncode, 0)
         self.assertEqual(self.snapshot(self.output), before)
@@ -117,6 +117,13 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(self.snapshot(self.output), before)
         self.assertFalse((self.root / "gamedata.setup").exists())
 
+    def test_failed_fish_upgrade_preserves_recipe_four(self):
+        self.prepared(self.output, 4)
+        before = self.snapshot(self.output)
+        self.assertIn("NoGameAssets", self.run_install().stdout)
+        self.assertEqual(self.snapshot(self.output), before)
+        self.assertFalse((self.root / "gamedata.setup").exists())
+
     def test_interrupted_replacement_restores_previous_recipe(self):
         staging = self.root / "gamedata.setup"
         self.prepared(staging / "previous", 1)
@@ -130,7 +137,7 @@ class SetupTest(unittest.TestCase):
         self.assertFalse(staging.exists())
 
     def test_completed_replacement_cleans_previous_recipe(self):
-        self.prepared(self.output, 4)
+        self.prepared(self.output, 5)
         before = self.snapshot(self.output)
         staging = self.root / "gamedata.setup"
         self.prepared(staging / "previous", 1)
@@ -228,6 +235,11 @@ class SetupTest(unittest.TestCase):
         self.assertIn("IncompleteSetup", result.stdout)
         (self.output / ".portmaster-prepared").write_text(
             "DAVE THE DIVER Android 1.0.35; asset recipe 4\n")
+        result = subprocess.run([BINARY, "--check", str(self.output)],
+                                capture_output=True, text=True, timeout=30)
+        self.assertIn("IncompleteSetup", result.stdout)
+        (self.output / ".portmaster-prepared").write_text(
+            "DAVE THE DIVER Android 1.0.35; asset recipe 5\n")
         result = subprocess.run([BINARY, "--check", str(self.output)],
                                 capture_output=True, text=True, timeout=30)
         self.assertIn("MissingAssetPack", result.stdout)

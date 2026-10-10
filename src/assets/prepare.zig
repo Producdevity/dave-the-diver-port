@@ -11,6 +11,8 @@ pub fn prepare(directory: std.fs.Dir) !void {
     try prepareFonts(directory);
     const phone = @import("phone.zig");
     try phone.prepare(directory);
+    const fish = @import("fish.zig");
+    try fish.prepare(directory);
     const max_changes = comptime count: {
         var largest: usize = 0;
         for (audio.banks) |bank| largest = @max(largest, bank.offsets.len);
@@ -28,7 +30,7 @@ pub fn prepare(directory: std.fs.Dir) !void {
         try patch(directory, path, hash, changes[0..bank.offsets.len], false);
     }
     for (type_trees.bundles) |entry| {
-        if (std.mem.eql(u8, entry.name, phone.bundle_name)) continue;
+        if (std.mem.eql(u8, entry.name, phone.bundle_name) or fish.contains(entry.name)) continue;
         var path_buffer: [128]u8 = undefined;
         const path = try std.fmt.bufPrint(&path_buffer, "assets/aa/Android/{s}", .{entry.name});
         var hash: [32]u8 = undefined;

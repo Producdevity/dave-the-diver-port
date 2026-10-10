@@ -8,6 +8,7 @@
 #include "managed/material_adapters.h"
 #include "managed/purchasing.h"
 #include "managed/terrain_dependencies.h"
+#include "managed/fish_spawn.h"
 #include "ui/typography.h"
 #include "ui/streamed_fonts.h"
 #include "ui/phone_apps.h"
@@ -60,6 +61,12 @@ extern "C" void dave_jni_render(ManagedLookup lookup, void (*ready)(unsigned)) {
     Typography::install(lookup);
     StreamedFonts::install(lookup, dave_android_asset_root());
     PhoneApps::install(lookup, dave_android_asset_root());
+    FishResidency::loading_memory_checkpoint = MemoryRuntime::reclaim_loading;
+    FishResidency::loading_checkpoint_allowed = [](bool changing, unsigned long) {
+        return changing || MemoryRuntime::loading();
+    };
+    FishResidency::install(lookup, dave_android_asset_root());
+    FishAsyncSpawn::install(lookup);
     RestaurantUI::install(lookup);
     MissionUI::install(lookup);
     struct Backend {
@@ -86,10 +93,14 @@ extern "C" void dave_jni_render(ManagedLookup lookup, void (*ready)(unsigned)) {
             InstanceDependencies::poll(frame);
             SceneWindow::poll(frame);
             TerrainDependencies::poll(frame);
+            FishResidency::poll(frame);
+            FishAsyncSpawn::poll(frame);
             PhoneApps::poll(frame);
-            if(frame%30==0) PhoneViewport::poll();
+            if (frame % 30 == 0) PhoneViewport::poll();
         }
         void stop_renderer() {
+            FishAsyncSpawn::shutdown();
+            FishResidency::shutdown();
             PhoneViewport::restore();
             dave_camera_shutdown();
             configureInputLayoutCache(lookup, false);

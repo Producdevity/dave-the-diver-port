@@ -5,6 +5,47 @@ const types = @import("type_trees.zig");
 const catalogue_strings = @import("catalogue_strings.zig");
 pub const recipe = @import("fish_recipe.zig");
 
+pub fn contains(name: []const u8) bool {
+    for (recipe.banks) |bank| if (std.mem.eql(u8, bank.name, name)) return true;
+    return false;
+}
+
+pub fn prepare(directory: std.fs.Dir) !void {
+    const catalogue = try directory.openFile("assets/aa/catalog.bin", .{});
+    defer catalogue.close();
+    if (!std.mem.eql(u8, &try @import("bundle.zig").hash(catalogue), &@import("scene.zig").catalogue_hash))
+        return error.UnsupportedGameVersion;
+    const bindings = try directory.createFile("fish-bindings.bin.patch", .{ .exclusive = true });
+    defer bindings.close();
+    errdefer directory.deleteFile("fish-bindings.bin.patch") catch {};
+    var buffer = std.io.bufferedWriter(bindings.writer());
+    const writer = buffer.writer();
+    try writer.writeAll("DDFISH01");
+    const count = comptime total: {
+        var result: u32 = 0;
+        for (recipe.banks) |bank| result += bank.bindings.len;
+        break :total result;
+    };
+    try writer.writeInt(u32, count, .little);
+    for (recipe.banks) |bank| {
+        var path_buffer: [128]u8 = undefined;
+        const path = try std.fmt.bufPrint(&path_buffer, "assets/aa/Android/{s}", .{bank.name});
+        var temporary_buffer: [160]u8 = undefined;
+        const temporary = try std.fmt.bufPrint(&temporary_buffer, "{s}.patch", .{path});
+        const input = try directory.openFile(path, .{});
+        defer input.close();
+        const output = try directory.createFile(temporary, .{ .exclusive = true });
+        defer output.close();
+        errdefer directory.deleteFile(temporary) catch {};
+        try convert(std.heap.page_allocator, input, output, catalogue, bank, writer);
+        try output.sync();
+        try directory.rename(temporary, path);
+    }
+    try buffer.flush();
+    try bindings.sync();
+    try directory.rename("fish-bindings.bin.patch", "fish-bindings.bin");
+}
+
 pub fn convert(allocator: std.mem.Allocator, input: std.fs.File, output: std.fs.File, catalogue: std.fs.File, bank: recipe.Bank, writer: anytype) !void {
     var source = try rebuild.Source.open(allocator, input, bank.hash);
     defer source.deinit();

@@ -95,6 +95,7 @@ struct Backend {
 static Backend backend;
 static MemoryCache::Coordinator<Backend> coordinator(backend);
 static MemoryCache::Scene scene;
+static unsigned current_frame;
 
 void install(Managed::Lookup lookup) {
     Managed::lookup = lookup;
@@ -122,6 +123,7 @@ void install(Managed::Lookup lookup) {
 }
 
 void poll(unsigned frame) {
+    current_frame = frame;
     if (frame < 600)
         return;
     static unsigned long available = std::numeric_limits<unsigned long>::max();
@@ -145,6 +147,8 @@ void poll(unsigned frame) {
     }
     coordinator.poll(frame, scene, available, std::chrono::steady_clock::now());
 }
+
+bool loading() { return scene.changing || coordinator.loading(current_frame); }
 
 bool reclaim_loading() {
     if (!backend.metadata_active() || !backend.managed_active())
