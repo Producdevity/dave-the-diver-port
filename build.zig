@@ -225,8 +225,8 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(catalogue_string_tests).step);
     const type_tests = b.addTest(.{ .root_source_file = b.path("src/assets/type_trees.zig"), .target = b.graph.host });
     test_step.dependOn(&b.addRunArtifact(type_tests).step);
-    const scene_tests = b.addTest(.{ .root_source_file = b.path("src/assets/scene.zig"), .target = b.graph.host });
-    test_step.dependOn(&b.addRunArtifact(scene_tests).step);
+    const catalogue_dependency_tests = b.addTest(.{ .root_source_file = b.path("src/assets/catalogue_dependencies.zig"), .target = b.graph.host });
+    test_step.dependOn(&b.addRunArtifact(catalogue_dependency_tests).step);
     const lz4_tests = b.addTest(.{ .root_source_file = b.path("src/assets/lz4.zig"), .target = b.graph.host });
     test_step.dependOn(&b.addRunArtifact(lz4_tests).step);
     const unity_tests = b.addTest(.{ .root_source_file = b.path("src/runtime/unity.zig"), .target = b.graph.host });
@@ -252,12 +252,12 @@ pub fn build(b: *std.Build) void {
 
     const device_tests = b.step("device-tests", "Build native ARM64 runtime tests");
     const catalogue_step = b.step("catalogue-tests", "Build native catalogue reader tests");
-    const catalogue_tests = b.addExecutable(.{ .name = "catalogue-reader-test", .target = target, .optimize = .ReleaseSafe });
-    catalogue_tests.addCSourceFile(.{ .file = b.path("tests/catalogue_reader_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
-    catalogue_tests.addIncludePath(b.path("src/runtime"));
-    catalogue_tests.linkLibCpp();
-    catalogue_tests.linkLibC();
-    const install_catalogue_tests = b.addInstallArtifact(catalogue_tests, .{});
+    const catalogue_reader_tests = b.addExecutable(.{ .name = "catalogue-reader-test", .target = target, .optimize = .ReleaseSafe });
+    catalogue_reader_tests.addCSourceFile(.{ .file = b.path("tests/catalogue_reader_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
+    catalogue_reader_tests.addIncludePath(b.path("src/runtime"));
+    catalogue_reader_tests.linkLibCpp();
+    catalogue_reader_tests.linkLibC();
+    const install_catalogue_tests = b.addInstallArtifact(catalogue_reader_tests, .{});
     catalogue_step.dependOn(&install_catalogue_tests.step);
     device_tests.dependOn(&install_catalogue_tests.step);
     const camera_step = b.step("camera-tests", "Build native camera option lifecycle tests");
@@ -356,8 +356,8 @@ pub fn build(b: *std.Build) void {
     const install_tls = b.addInstallArtifact(tls_tests, .{});
     device_tests.dependOn(&install_tls.step);
     player_tests.dependOn(&install_tls.step);
-    const native_scene_tests = b.addTest(.{ .name = "scene-test", .root_source_file = b.path("src/assets/scene.zig"), .target = target, .optimize = .ReleaseSafe });
-    device_tests.dependOn(&b.addInstallArtifact(native_scene_tests, .{}).step);
+    const native_catalogue_dependency_tests = b.addTest(.{ .name = "catalogue-dependencies-test", .root_source_file = b.path("src/assets/catalogue_dependencies.zig"), .target = target, .optimize = .ReleaseSafe });
+    device_tests.dependOn(&b.addInstallArtifact(native_catalogue_dependency_tests, .{}).step);
     const native_string_tests = b.addTest(.{ .name = "jni-string-test", .root_source_file = b.path("tests/jni_string_test.zig"), .target = target, .optimize = .ReleaseSafe });
     native_string_tests.root_module.addImport("jni_string", string_module);
     native_string_tests.linkLibC();
