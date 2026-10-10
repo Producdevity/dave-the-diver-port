@@ -235,6 +235,8 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(catalogue_string_tests).step);
     const type_tests = b.addTest(.{ .root_source_file = b.path("src/assets/type_trees.zig"), .target = b.graph.host });
     test_step.dependOn(&b.addRunArtifact(type_tests).step);
+    const mesh_pose_tests = b.addTest(.{ .root_source_file = b.path("src/assets/mesh_pose.zig"), .target = b.graph.host });
+    test_step.dependOn(&b.addRunArtifact(mesh_pose_tests).step);
     const catalogue_dependency_tests = b.addTest(.{ .root_source_file = b.path("src/assets/catalogue_dependencies.zig"), .target = b.graph.host });
     test_step.dependOn(&b.addRunArtifact(catalogue_dependency_tests).step);
     const lz4_tests = b.addTest(.{ .root_source_file = b.path("src/assets/lz4.zig"), .target = b.graph.host });
@@ -371,6 +373,8 @@ pub fn build(b: *std.Build) void {
     const native_catalogue_dependency_tests = b.addTest(.{ .name = "catalogue-dependencies-test", .root_source_file = b.path("src/assets/catalogue_dependencies.zig"), .target = target, .optimize = .ReleaseSafe });
     device_tests.dependOn(&b.addInstallArtifact(native_catalogue_dependency_tests, .{}).step);
     const native_shader_tests = b.addTest(.{ .name = "shader-test", .root_source_file = b.path("src/assets/shader_blob.zig"), .target = target, .optimize = .ReleaseSafe });
+    const native_mesh_pose_tests = b.addTest(.{ .name = "mesh-pose-test", .root_source_file = b.path("src/assets/mesh_pose.zig"), .target = target, .optimize = .ReleaseSafe });
+    device_tests.dependOn(&b.addInstallArtifact(native_mesh_pose_tests, .{}).step);
     device_tests.dependOn(&b.addInstallArtifact(native_shader_tests, .{}).step);
     const native_string_tests = b.addTest(.{ .name = "jni-string-test", .root_source_file = b.path("tests/jni_string_test.zig"), .target = target, .optimize = .ReleaseSafe });
     native_string_tests.root_module.addImport("jni_string", string_module);

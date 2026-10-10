@@ -55,10 +55,12 @@ pub fn strip(allocator: std.mem.Allocator, bytes: []const u8) ![]u8 {
 
 pub const Replacement = struct { index: u32, offset: u64, size: u32, type_index: ?u32 = null };
 pub const Addition = struct { id: i64, offset: u64, size: u32, type_index: u32 };
+pub const AddedType = struct { class: i32, stripped: bool = false, hash: [16]u8 };
 pub const Selection = struct {
     keep: []const bool,
     replacements: []const Replacement = &.{},
     added_objects: []const Addition = &.{},
+    added_types: []const AddedType = &.{},
     added_external: ?[]const u8 = null,
     file_size: ?u64 = null,
 };
@@ -80,9 +82,12 @@ fn rewrite(allocator: std.mem.Allocator, bytes: []const u8, selection: ?Selectio
     const enabled = try input.integer(u8);
     if (enabled > 1) return error.UnsupportedSerializedFile;
     const added_count = if (selection) |edit| edit.added_objects.len else 0;
-    if (added_count > 100000 or metadata_size > 4 * 1024 * 1024 - added_count * 24)
+    const added_type_count = if (selection) |edit| edit.added_types.len else 0;
+    const padding: usize = if (added_count != 0 or added_type_count != 0) 3 else 0;
+    if (added_count > 100000 or added_type_count > 1024 or
+        metadata_size > 4 * 1024 * 1024 - added_count * 24 - added_type_count * 23 - padding)
         return error.InvalidSelection;
-    const result = try allocator.alloc(u8, metadata_size + 48 + added_count * 24);
+    const result = try allocator.alloc(u8, metadata_size + 48 + added_count * 24 + added_type_count * 23 + padding);
     errdefer allocator.free(result);
     @memset(result, 0);
     @memcpy(result[0..48], bytes[0..48]);
@@ -93,8 +98,18 @@ fn rewrite(allocator: std.mem.Allocator, bytes: []const u8, selection: ?Selectio
     const output = stream.writer();
     try output.writeAll(input.bytes[0 .. input.position - 1]);
     try output.writeByte(0);
-    const type_count = try copyCount(&input, output, 100000);
-    for (0..type_count) |_| try stripType(&input, output, false, enabled != 0);
+    const original_type_count = try input.integer(u32);
+    if (original_type_count > 100000 - added_type_count) return error.InvalidCount;
+    const type_count: u32 = original_type_count + @as(u32, @intCast(added_type_count));
+    try output.writeInt(u32, type_count, .little);
+    for (0..original_type_count) |_| try stripType(&input, output, false, enabled != 0);
+    if (selection) |edit| for (edit.added_types) |entry| {
+        if (entry.class <= 0 or entry.class == 114) return error.InvalidSelection;
+        try output.writeInt(i32, entry.class, .little);
+        try output.writeByte(@intFromBool(entry.stripped));
+        try output.writeInt(i16, -1, .little);
+        try output.writeAll(&entry.hash);
+    };
     const objects = try input.integer(u32);
     if (objects > 1000000) return error.InvalidCount;
     const table_start = std.mem.alignForward(usize, input.position, 4);
@@ -580,6 +595,34 @@ test "selection retains object identities, relocates a grown object and appends 
     try std.testing.expectEqual(@as(u32, 1), try only_input.integer(u32));
     try only_input.align4();
     try std.testing.expectEqual(@as(i64, 24), try only_input.integer(i64));
+    const mesh_hash = [_]u8{0x34} ** 16;
+    const mesh_output = try select(std.testing.allocator, source, .{
+        .keep = selection.keep,
+        .added_types = &.{.{ .class = 43, .hash = mesh_hash }},
+        .added_objects = &.{.{ .id = 24, .offset = 1200, .size = 32, .type_index = 1 }},
+        .file_size = 3072,
+    });
+    defer std.testing.allocator.free(mesh_output);
+    var mesh_input = Cursor{ .bytes = mesh_output[48..] };
+    _ = try mesh_input.string();
+    _ = try mesh_input.take(5);
+    try std.testing.expectEqual(@as(u32, 2), try mesh_input.integer(u32));
+    try std.testing.expectEqualSlices(u8, source[48 + mesh_input.position ..][0..23], try mesh_input.take(23));
+    try std.testing.expectEqual(@as(i32, 43), try mesh_input.integer(i32));
+    try std.testing.expectEqual(@as(u8, 0), try mesh_input.integer(u8));
+    try std.testing.expectEqual(@as(i16, -1), try mesh_input.integer(i16));
+    try std.testing.expectEqualSlices(u8, &mesh_hash, try mesh_input.take(16));
+    try std.testing.expectEqual(@as(u32, 3), try mesh_input.integer(u32));
+    try mesh_input.align4();
+    _ = try mesh_input.take(48);
+    try std.testing.expectEqual(@as(i64, 24), try mesh_input.integer(i64));
+    _ = try mesh_input.take(12);
+    try std.testing.expectEqual(@as(u32, 1), try mesh_input.integer(u32));
+    for ([_]i32{ -1, 0, 114 }) |class|
+        try std.testing.expectError(error.InvalidSelection, select(std.testing.allocator, source, .{
+            .keep = selection.keep,
+            .added_types = &.{.{ .class = class, .hash = mesh_hash }},
+        }));
     try std.testing.expectError(error.InvalidSelection, select(std.testing.allocator, source, .{
         .keep = selection.keep,
         .added_objects = &.{.{ .id = 23, .offset = 1200, .size = 32, .type_index = 0 }},

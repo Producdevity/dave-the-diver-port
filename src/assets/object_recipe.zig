@@ -73,6 +73,10 @@ fn objectBytes(allocator: std.mem.Allocator, file: *serialized.File, object: ser
 }
 
 pub fn convert(allocator: std.mem.Allocator, input: std.fs.File, output: std.fs.File, comptime recipe: type) !void {
+    return convertWithContext(allocator, input, output, recipe, {});
+}
+
+pub fn convertWithContext(allocator: std.mem.Allocator, input: std.fs.File, output: std.fs.File, comptime recipe: type, context: anytype) !void {
     var source = try rebuild.Source.open(allocator, input, recipe.hash);
     defer source.deinit();
     if (source.nodes.len == 0 or source.nodes.len > 8) return error.InvalidObjectRecipe;
@@ -103,6 +107,11 @@ pub fn convert(allocator: std.mem.Allocator, input: std.fs.File, output: std.fs.
         initialized += 1;
     }
     if (@hasDecl(recipe, "additions")) for (recipe.additions, edits[recipe.edits.len..]) |entry, *edit| {
+        if (@hasField(@TypeOf(entry), "derived")) if (entry.derived) |index| {
+            edit.* = .{ .object = .{ .index = 0, .id = entry.id, .offset = 0, .size = 0, .class = entry.class }, .bytes = try context.derive(&file, index), .type_index = entry.type_index, .added_id = entry.id };
+            initialized += 1;
+            continue;
+        };
         const object = try file.find(entry.template);
         if (object.class != entry.class or object.size != entry.size) return error.InvalidObjectRecipe;
         edit.* = .{ .object = object, .bytes = try objectBytes(allocator, &file, object, entry.parts), .type_index = entry.type_index, .added_id = entry.id };
@@ -147,6 +156,7 @@ pub fn convert(allocator: std.mem.Allocator, input: std.fs.File, output: std.fs.
         .keep = keep,
         .replacements = replacements,
         .added_objects = &added,
+        .added_types = if (@hasDecl(recipe, "added_types")) &recipe.added_types else &.{},
         .file_size = file.data_offset + cursor,
     });
     defer allocator.free(metadata);

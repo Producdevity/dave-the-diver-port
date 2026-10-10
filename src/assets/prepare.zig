@@ -53,6 +53,7 @@ pub fn prepare(directory: std.fs.Dir) !void {
     try prepareSceneLayouts(directory);
     try @import("scene.zig").prepare(directory);
     try @import("static_coral.zig").prepare(directory);
+    try @import("terrain.zig").prepare(directory);
     // Unity resolves loose resources against the active data pack after startup.
     const resources = [_][]const u8{ "Resources/unity default resources", "resources.resource", "sharedassets0.resource" };
     try directory.makePath("UnityDataAssetPack/assets/bin/Data/Resources");
