@@ -11,6 +11,7 @@
 #include "ui/restaurant.h"
 #include "ui/mission.h"
 #include "memory/runtime.h"
+#include "graphics/runtime.h"
 
 static void updateMemoryPressure() {
     static auto next = std::chrono::steady_clock::time_point{};
@@ -39,6 +40,7 @@ static void updateMemoryPressure() {
 
 extern "C" void dave_jni_render(ManagedLookup lookup, void (*ready)(unsigned)) {
     MemoryRuntime::install(lookup);
+    dave_camera_install(lookup);
     configureInputRegistry(lookup);
     VolumeRegistry::install(lookup);
     Typography::install(lookup);
@@ -64,8 +66,10 @@ extern "C" void dave_jni_render(ManagedLookup lookup, void (*ready)(unsigned)) {
             if (frame == 600) configureInputLayoutCache(lookup, false);
             if (frame % 30 == 0) finishUnavailablePurchasing(lookup);
             MemoryRuntime::poll(frame);
+            dave_camera_poll(frame);
         }
         void stop_renderer() {
+            dave_camera_shutdown();
             configureInputLayoutCache(lookup, false);
             dave_android_stop_renderer(dave_graphics_release_thread);
         }

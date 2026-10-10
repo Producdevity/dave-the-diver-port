@@ -102,7 +102,8 @@ pub fn build(b: *std.Build) void {
             bridge.root_module.strip = true;
             bridge.root_module.addImport("jni_string", b.createModule(.{ .root_source_file = b.path("src/runtime/jni_string.zig") }));
             bridge.addIncludePath(.{ .cwd_relative = graphics_include });
-            bridge.addCSourceFiles(.{ .files = &.{ "src/runtime/android/runtime.cpp", "src/runtime/platform/sdl.cpp", "src/runtime/engine.cpp", "src/runtime/memory/runtime.cpp" }, .flags = &.{ "-std=c++17", "-DEnableJNIVMGC", "-DEGL_NO_X11", "-O2", "-fno-sanitize=undefined" } });
+            bridge.addCSourceFiles(.{ .files = &.{ "src/runtime/android/runtime.cpp", "src/runtime/platform/sdl.cpp", "src/runtime/engine.cpp", "src/runtime/memory/runtime.cpp", "src/runtime/graphics/hooks.cpp" }, .flags = &.{ "-std=c++17", "-DEnableJNIVMGC", "-DEGL_NO_X11", "-O2", "-fno-sanitize=undefined" } });
+            bridge.addCSourceFile(.{ .file = b.path("src/runtime/graphics/compositor.c"), .flags = &.{ "-std=c11", "-O2", "-fno-sanitize=undefined" } });
             addPageCodecSources(bridge, false);
             addAndroidDependencies(b, bridge, sdl_include);
             bridge.linker_allow_shlib_undefined = false;
