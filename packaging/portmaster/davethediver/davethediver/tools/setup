@@ -2,8 +2,4 @@
 set -eu
 GAMEDIR=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$GAMEDIR"
-if [ -e gamedata ]; then
-    echo "Game data already exists."
-    exit 1
-fi
 ./dave-setup --install apk gamedata

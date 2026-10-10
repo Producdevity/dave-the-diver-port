@@ -70,6 +70,73 @@ class SetupTest(unittest.TestCase):
             text=True, capture_output=True, timeout=30,
         )
 
+    def prepared(self, destination, recipe):
+        destination.mkdir(parents=True)
+        for name, contents in self.payload().items():
+            if name == "assets/bin/Data/datapack.unity3d":
+                name = "UnityDataAssetPack/assets/bin/Data/datapack.unity3d"
+            path = destination / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(contents)
+        (destination / ".portmaster-prepared").write_text(
+            f"DAVE THE DIVER Android 1.0.35; asset recipe {recipe}\n"
+        )
+
+    def snapshot(self, directory):
+        return {str(p.relative_to(directory)): p.read_bytes()
+                for p in directory.rglob("*") if p.is_file()}
+
+    def test_current_recipe_is_idempotent_without_input(self):
+        self.prepared(self.output, 2)
+        before = self.snapshot(self.output)
+        self.assertEqual(self.run_install().returncode, 0)
+        self.assertEqual(self.snapshot(self.output), before)
+
+    def test_failed_upgrade_preserves_previous_recipe_and_apk(self):
+        self.prepared(self.output, 1)
+        before = self.snapshot(self.output)
+        self.write_apk("game.apk", self.payload())
+        apk = (self.apks / "game.apk").read_bytes()
+        result = self.run_install()
+        self.assertIn("UnsupportedGameVersion", result.stdout)
+        self.assertEqual(self.snapshot(self.output), before)
+        self.assertEqual((self.apks / "game.apk").read_bytes(), apk)
+        self.assertFalse((self.root / "gamedata.setup").exists())
+
+    def test_interrupted_replacement_restores_previous_recipe(self):
+        staging = self.root / "gamedata.setup"
+        self.prepared(staging / "previous", 1)
+        before = self.snapshot(staging / "previous")
+        (staging / ".portmaster-setup").write_text("DAVE THE DIVER PortMaster setup\n")
+        (staging / "gamedata").mkdir()
+        (staging / "gamedata" / "partial").write_bytes(b"partial")
+        result = self.run_install()
+        self.assertIn("NoGameAssets", result.stdout)
+        self.assertEqual(self.snapshot(self.output), before)
+        self.assertFalse(staging.exists())
+
+    def test_completed_replacement_cleans_previous_recipe(self):
+        self.prepared(self.output, 2)
+        before = self.snapshot(self.output)
+        staging = self.root / "gamedata.setup"
+        self.prepared(staging / "previous", 1)
+        (staging / ".portmaster-setup").write_text("DAVE THE DIVER PortMaster setup\n")
+        self.assertEqual(self.run_install().returncode, 0)
+        self.assertEqual(self.snapshot(self.output), before)
+        self.assertFalse(staging.exists())
+
+    def test_recovery_preserves_both_trees_when_new_output_is_unrecognized(self):
+        self.output.mkdir()
+        (self.output / "original").write_bytes(b"preserve")
+        staging = self.root / "gamedata.setup"
+        self.prepared(staging / "previous", 1)
+        before = self.snapshot(staging / "previous")
+        (staging / ".portmaster-setup").write_text("DAVE THE DIVER PortMaster setup\n")
+        result = self.run_install()
+        self.assertIn("UnrecognizedSetupDirectory", result.stdout)
+        self.assertEqual(self.snapshot(staging / "previous"), before)
+        self.assertEqual((self.output / "original").read_bytes(), b"preserve")
+
     def test_install_recovers_owned_interruption(self):
         staging = self.root / "gamedata.setup"
         (staging / "gamedata").mkdir(parents=True)

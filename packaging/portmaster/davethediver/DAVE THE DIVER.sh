@@ -26,7 +26,7 @@ exec > >(tee "$GAMEDIR/log.txt") 2>&1
 mkdir -p apk savedata
 
 chmod +x dave-setup tools/setup
-if [ ! -e gamedata ]; then
+if [ -e gamedata.setup ] || ! ./dave-setup --check gamedata; then
     export PATCHER_FILE="$GAMEDIR/tools/setup"
     export PATCHER_GAME="DAVE THE DIVER"
     export PATCHER_TIME="a few minutes"

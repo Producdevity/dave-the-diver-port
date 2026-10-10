@@ -48,6 +48,53 @@ fn checkPrepared(path: []const u8) !void {
     try validate(directory);
 }
 
+fn knownPrepared(directory: std.fs.Dir) !bool {
+    return try markerMatches(directory, ".portmaster-prepared", prepared_marker) or
+        try markerMatches(directory, ".portmaster-prepared", "DAVE THE DIVER Android 1.0.35; asset recipe 1\n");
+}
+
+fn recoverStaging(staging: []const u8, output: []const u8) !void {
+    var directory = std.fs.cwd().openDir(staging, .{ .iterate = true, .no_follow = true }) catch |err| switch (err) {
+        error.FileNotFound => return,
+        else => return err,
+    };
+    defer directory.close();
+    var entries = directory.iterate();
+    if (!try markerMatches(directory, ".portmaster-setup", stage_marker) and try entries.next() != null)
+        return error.UnrecognizedSetupDirectory;
+    if (directory.openDir("previous", .{ .no_follow = true })) |existing| {
+        var previous = existing;
+        defer previous.close();
+        if (!try knownPrepared(previous)) return error.UnrecognizedSetupDirectory;
+        try validate(previous);
+        if (std.fs.cwd().openDir(output, .{ .no_follow = true })) |current| {
+            var prepared = current;
+            defer prepared.close();
+            if (!try markerMatches(prepared, ".portmaster-prepared", prepared_marker))
+                return error.UnrecognizedSetupDirectory;
+            try validate(prepared);
+        } else |err| {
+            if (err != error.FileNotFound) return err;
+            try std.fs.rename(directory, "previous", std.fs.cwd(), output);
+        }
+    } else |err| if (err != error.FileNotFound) return err;
+    try std.fs.cwd().deleteTree(staging);
+}
+
+fn publishPrepared(directory: std.fs.Dir, payload: []const u8, output: []const u8, replacing: bool) !void {
+    if (replacing) try std.fs.rename(std.fs.cwd(), output, directory, "previous");
+    errdefer if (replacing) std.fs.rename(directory, "previous", std.fs.cwd(), output) catch {};
+    try std.fs.cwd().rename(payload, output);
+}
+
+fn discardIncomplete(staging: []const u8) void {
+    var directory = std.fs.cwd().openDir(staging, .{ .no_follow = true }) catch return;
+    defer directory.close();
+    directory.access("previous", .{}) catch |err| {
+        if (err == error.FileNotFound) std.fs.cwd().deleteTree(staging) catch {};
+    };
+}
+
 fn install(allocator: std.mem.Allocator, input: []const u8, output: []const u8) !void {
     const staging = try std.fmt.allocPrint(allocator, "{s}.setup", .{output});
     defer allocator.free(staging);
@@ -62,23 +109,19 @@ fn install(allocator: std.mem.Allocator, input: []const u8, output: []const u8) 
     const lock = std.fs.File{ .handle = fd };
     defer lock.close();
     if (!try lock.tryLock(.exclusive)) return error.SetupAlreadyRunning;
+    try recoverStaging(staging, output);
+    var replacing = false;
     if (std.fs.cwd().openDir(output, .{ .no_follow = true })) |existing| {
         var directory = existing;
-        directory.close();
-        return error.PathAlreadyExists;
-    } else |err| if (err != error.FileNotFound) return err;
-
-    if (std.fs.cwd().openDir(staging, .{ .iterate = true, .no_follow = true })) |existing| {
-        var directory = existing;
         defer directory.close();
-        var entries = directory.iterate();
-        if (!try markerMatches(directory, ".portmaster-setup", stage_marker) and try entries.next() != null)
-            return error.UnrecognizedSetupDirectory;
-        try std.fs.cwd().deleteTree(staging);
+        if (!try knownPrepared(directory)) return error.PathAlreadyExists;
+        try validate(directory);
+        if (try markerMatches(directory, ".portmaster-prepared", prepared_marker)) return;
+        replacing = true;
     } else |err| if (err != error.FileNotFound) return err;
 
     try std.fs.cwd().makeDir(staging);
-    errdefer std.fs.cwd().deleteTree(staging) catch {};
+    errdefer discardIncomplete(staging);
     var directory = try std.fs.cwd().openDir(staging, .{});
     defer directory.close();
     var marker = try directory.createFile(".portmaster-setup", .{ .exclusive = true });
@@ -89,9 +132,8 @@ fn install(allocator: std.mem.Allocator, input: []const u8, output: []const u8) 
     defer allocator.free(payload);
     try prepareDirectory(input, payload);
     try checkPrepared(payload);
-    try std.fs.cwd().rename(payload, output);
-    try directory.deleteFile(".portmaster-setup");
-    try std.fs.cwd().deleteDir(staging);
+    try publishPrepared(directory, payload, output, replacing);
+    try std.fs.cwd().deleteTree(staging);
 }
 
 fn prepareDirectory(input: []const u8, output: []const u8) !void {
