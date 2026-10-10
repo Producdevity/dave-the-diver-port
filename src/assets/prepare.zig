@@ -43,6 +43,7 @@ pub fn prepare(directory: std.fs.Dir) !void {
         try patch(directory, path, hash, changes_for_bundle, true);
     }
     try @import("title.zig").prepare(directory);
+    try @import("effects.zig").prepare(directory);
     try patch(directory, "assets/aa/Android/" ++ layout.results_name, layout.results_hash, &layout.results_changes, false);
     try patch(directory, "assets/aa/Android/" ++ layout.hud_name, layout.hud_hash, &layout.hud_changes, false);
     try patch(directory, "assets/aa/Android/" ++ layout.inventory_name, layout.inventory_hash, &layout.inventory_changes, false);
