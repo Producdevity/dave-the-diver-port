@@ -49,6 +49,11 @@ pub fn build(b: *std.Build) void {
     unity_memory_tests.linkLibC();
     unity_memory_tests.linkSystemLibrary("pthread");
     managed_test_step.dependOn(&b.addInstallArtifact(unity_memory_tests, .{}).step);
+    const dependency_tests = b.addExecutable(.{ .name = "dependency-lifecycle-test", .target = target, .optimize = .ReleaseSafe });
+    dependency_tests.addCSourceFile(.{ .file = b.path("tests/dependency_lifecycle_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
+    dependency_tests.linkLibCpp();
+    dependency_tests.linkLibC();
+    managed_test_step.dependOn(&b.addInstallArtifact(dependency_tests, .{}).step);
     const managed_scene_tests = b.addExecutable(.{ .name = "scene-test", .target = target, .optimize = .ReleaseSafe });
     managed_scene_tests.addCSourceFiles(.{ .files = &.{ "tests/scene_test.cpp", "tests/scene_state_peer.cpp" }, .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
     managed_scene_tests.linkLibCpp();

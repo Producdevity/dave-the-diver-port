@@ -7,6 +7,7 @@
 #include "managed/volume_registry.h"
 #include "managed/material_adapters.h"
 #include "managed/purchasing.h"
+#include "managed/terrain_dependencies.h"
 #include "ui/typography.h"
 #include "ui/restaurant.h"
 #include "ui/mission.h"
@@ -44,6 +45,13 @@ extern "C" void dave_jni_render(ManagedLookup lookup, void (*ready)(unsigned)) {
     MemoryRuntime::install(lookup);
     dave_camera_install(lookup);
     CatalogueRuntime::install(lookup, dave_android_asset_root());
+    InstanceDependencies::install(lookup);
+    TerrainDependencies::install();
+    TerrainDependencies::before_canvas_allocation = MemoryRuntime::reclaim_loading;
+    InstanceDependencies::before_cleanup = MemoryRuntime::reclaim_loading;
+    SceneResidency::install(lookup, true);
+    SceneWindow::enable();
+    SceneWindow::before_load = UnityMemory::compact_index;
     configureInputRegistry(lookup);
     VolumeRegistry::install(lookup);
     Typography::install(lookup);
@@ -70,6 +78,9 @@ extern "C" void dave_jni_render(ManagedLookup lookup, void (*ready)(unsigned)) {
             if (frame % 30 == 0) finishUnavailablePurchasing(lookup);
             MemoryRuntime::poll(frame);
             dave_camera_poll(frame);
+            InstanceDependencies::poll(frame);
+            SceneWindow::poll(frame);
+            TerrainDependencies::poll(frame);
         }
         void stop_renderer() {
             dave_camera_shutdown();
