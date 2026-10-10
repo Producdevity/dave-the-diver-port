@@ -134,6 +134,11 @@ class SetupTest(unittest.TestCase):
             "DAVE THE DIVER Android 1.0.35; asset recipe 1\n")
         result = subprocess.run([BINARY, "--check", str(self.output)],
                                 capture_output=True, text=True, timeout=30)
+        self.assertIn("IncompleteSetup", result.stdout)
+        (self.output / ".portmaster-prepared").write_text(
+            "DAVE THE DIVER Android 1.0.35; asset recipe 2\n")
+        result = subprocess.run([BINARY, "--check", str(self.output)],
+                                capture_output=True, text=True, timeout=30)
         self.assertIn("MissingAssetPack", result.stdout)
 
     def test_gamefiles_preserve_input_and_validate_version(self):

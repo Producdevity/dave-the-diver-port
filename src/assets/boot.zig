@@ -19,5 +19,13 @@ pub fn prepare(directory: std.fs.Dir) !void {
     defer output.close();
     errdefer directory.deleteFile(path ++ ".patch") catch {};
     try output.writeAll(bytes);
+    try output.writeAll(
+        "memorysetup-main-allocator-block-size=4194304\n" ++
+            "memorysetup-thread-allocator-block-size=4194304\n" ++
+            "memorysetup-gfx-main-allocator-block-size=4194304\n" ++
+            "memorysetup-gfx-thread-allocator-block-size=4194304\n" ++
+            "memorysetup-job-temp-allocator-block-size=1048576\n" ++
+            "gfx-ring-buffer-size=1048576\n",
+    );
     try directory.rename(path ++ ".patch", path);
 }
