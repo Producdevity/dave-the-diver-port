@@ -62,3 +62,28 @@ test "hierarchy rejects cycles, shared children and invalid component pointers" 
     objects[0].size = 55;
     try std.testing.expectError(error.InvalidRange, hierarchy.ownership(allocator, &file, &.{objects[0]}));
 }
+
+test "hierarchy paths preserve original names and reject cyclic or external parents" {
+    var objects: [6]Object = undefined;
+    var data: [768]u8 = undefined;
+    var file = fixture(&objects, &data);
+    std.mem.writeInt(u32, data[148..152], 4, .little);
+    @memcpy(data[152..156], "Root");
+    std.mem.writeInt(u32, data[404..408], 5, .little);
+    @memcpy(data[408..413], "Child");
+    pointer(data[312..], 1);
+    const path = try hierarchy.path(allocator, &file, objects[3], 2);
+    defer allocator.free(path);
+    try std.testing.expectEqualStrings("Root/Child", path);
+    pointer(data[312..], 3);
+    try std.testing.expectError(error.InvalidHierarchy, hierarchy.path(allocator, &file, objects[3], 2));
+    pointer(data[312..], 1);
+    std.mem.writeInt(u32, data[312..316], 1, .little);
+    try std.testing.expectError(error.InvalidHierarchy, hierarchy.path(allocator, &file, objects[3], 2));
+    std.mem.writeInt(u32, data[312..316], 0, .little);
+    data[153] = '/';
+    try std.testing.expectError(error.InvalidHierarchy, hierarchy.path(allocator, &file, objects[3], 2));
+    data[153] = 'o';
+    std.mem.writeInt(u32, data[148..152], 3000, .little);
+    try std.testing.expectError(error.InvalidHierarchy, hierarchy.path(allocator, &file, objects[3], 2));
+}

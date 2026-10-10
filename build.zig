@@ -215,6 +215,9 @@ pub fn build(b: *std.Build) void {
     const catalogue_tests = b.addTest(.{ .root_source_file = b.path("tests/catalogue_test.zig"), .target = b.graph.host });
     catalogue_tests.root_module.addImport("catalogue", b.createModule(.{ .root_source_file = b.path("src/assets/catalogue.zig") }));
     test_step.dependOn(&b.addRunArtifact(catalogue_tests).step);
+    const catalogue_string_tests = b.addTest(.{ .root_source_file = b.path("tests/catalogue_strings_test.zig"), .target = b.graph.host });
+    catalogue_string_tests.root_module.addImport("catalogue_strings", b.createModule(.{ .root_source_file = b.path("src/assets/catalogue_strings.zig") }));
+    test_step.dependOn(&b.addRunArtifact(catalogue_string_tests).step);
     const type_tests = b.addTest(.{ .root_source_file = b.path("src/assets/type_trees.zig"), .target = b.graph.host });
     test_step.dependOn(&b.addRunArtifact(type_tests).step);
     const scene_tests = b.addTest(.{ .root_source_file = b.path("src/assets/scene.zig"), .target = b.graph.host });
@@ -398,6 +401,9 @@ pub fn build(b: *std.Build) void {
     const native_catalogue_tests = b.addTest(.{ .name = "catalogue-test", .root_source_file = b.path("tests/catalogue_test.zig"), .target = target, .optimize = .ReleaseSafe });
     native_catalogue_tests.root_module.addImport("catalogue", b.createModule(.{ .root_source_file = b.path("src/assets/catalogue.zig") }));
     device_tests.dependOn(&b.addInstallArtifact(native_catalogue_tests, .{}).step);
+    const native_catalogue_string_tests = b.addTest(.{ .name = "catalogue-strings-test", .root_source_file = b.path("tests/catalogue_strings_test.zig"), .target = target, .optimize = .ReleaseSafe });
+    native_catalogue_string_tests.root_module.addImport("catalogue_strings", b.createModule(.{ .root_source_file = b.path("src/assets/catalogue_strings.zig") }));
+    device_tests.dependOn(&b.addInstallArtifact(native_catalogue_string_tests, .{}).step);
     const native_metadata_tests = b.addTest(.{
         .name = "metadata-test",
         .root_source_file = b.path("src/runtime/metadata.zig"),
