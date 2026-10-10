@@ -2,6 +2,114 @@ const std = @import("std");
 const bundle = @import("bundle");
 const allocator = std.testing.allocator;
 
+fn rawFixture(file: std.fs.File, data: []const u8) !usize {
+    var info = std.ArrayList(u8).init(allocator);
+    defer info.deinit();
+    const iw = info.writer();
+    try iw.writeByteNTimes(0, 16);
+    try iw.writeInt(u32, 3, .big);
+    for ([_]usize{ 13, 17, data.len - 30 }) |count| {
+        try iw.writeInt(u32, @intCast(count), .big);
+        try iw.writeInt(u32, @intCast(count), .big);
+        try iw.writeInt(u16, 0, .big);
+    }
+    try iw.writeInt(u32, 1, .big);
+    try iw.writeInt(u64, 0, .big);
+    try iw.writeInt(u64, data.len, .big);
+    try iw.writeInt(u32, 4, .big);
+    try iw.writeAll("test\x00");
+    var header = std.ArrayList(u8).init(allocator);
+    defer header.deinit();
+    const hw = header.writer();
+    try hw.writeAll("UnityFS\x00");
+    try hw.writeInt(u32, 8, .big);
+    try hw.writeAll("5.x.x\x006000.0.78f1\x00");
+    try hw.writeInt(u64, 64 + info.items.len + data.len, .big);
+    try hw.writeInt(u32, @intCast(info.items.len), .big);
+    try hw.writeInt(u32, @intCast(info.items.len), .big);
+    try hw.writeInt(u32, 0x40, .big);
+    try hw.writeByteNTimes(0, 64 - header.items.len);
+    try file.writeAll(header.items);
+    try file.writeAll(info.items);
+    try file.writeAll(data);
+    return 64 + info.items.len;
+}
+
+test "font export preserves bytes, object tail and other objects across block boundaries" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var data = [_]u8{0x77} ** 64;
+    std.mem.writeInt(u32, data[0..4], 36, .little);
+    std.mem.writeInt(u32, data[16..20], 11, .little);
+    @memcpy(data[20..31], "fontdataXYZ");
+    @memcpy(data[32..48], "0123456789ABCDEF");
+    const source = try tmp.dir.createFile("source", .{ .read = true });
+    defer source.close();
+    const start = try rawFixture(source, &data);
+    const expected = try bundle.hash(source);
+    const output = try tmp.dir.createFile("output", .{ .read = true });
+    defer output.close();
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash("fontdataXYZ", &digest, .{});
+    const font = bundle.Font{ .data = 20, .length = 11, .size_offset = 0, .original_size = 36, .tail = 16, .digest = digest };
+    try bundle.streamFonts(allocator, source, output, expected, &.{}, &.{font}, tmp.dir);
+    var bytes: [64]u8 = undefined;
+    try output.seekTo(start);
+    try output.reader().readNoEof(&bytes);
+    try std.testing.expectEqual(@as(u32, 24), std.mem.readInt(u32, bytes[0..4], .little));
+    try std.testing.expectEqualSlices(u8, data[4..16], bytes[4..16]);
+    try std.testing.expectEqual(@as(u32, 0), std.mem.readInt(u32, bytes[16..20], .little));
+    try std.testing.expectEqualSlices(u8, data[32..48], bytes[20..36]);
+    try std.testing.expectEqualSlices(u8, data[36..], bytes[36..]);
+    var name: [69]u8 = undefined;
+    const exported = try tmp.dir.openFile(try std.fmt.bufPrint(&name, "{s}.font", .{std.fmt.bytesToHex(digest, .lower)}), .{});
+    defer exported.close();
+    try std.testing.expectEqual(digest, try bundle.hash(exported));
+    try std.testing.expectEqual(expected, try bundle.hash(source));
+    try output.seekTo(0);
+    try bundle.streamFonts(allocator, source, output, expected, &.{}, &.{font}, tmp.dir);
+    const damaged = try tmp.dir.createFile(&name, .{});
+    defer damaged.close();
+    try damaged.writeAll("damaged");
+    try std.testing.expectError(error.InvalidFont, bundle.streamFonts(allocator, source, output, expected, &.{}, &.{font}, tmp.dir));
+}
+
+test "smaller objects retain selected fields without moving surrounding objects" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var data: [64]u8 = undefined;
+    for (&data, 0..) |*value, index| value.* = @intCast(index);
+    std.mem.writeInt(u32, data[0..4], 32, .little);
+    const source = try tmp.dir.createFile("source", .{ .read = true });
+    defer source.close();
+    const start = try rawFixture(source, &data);
+    const expected = try bundle.hash(source);
+    const output = try tmp.dir.createFile("output", .{ .read = true });
+    defer output.close();
+    const parts = [_]bundle.Part{
+        .{ .copy = .{ .offset = 0, .length = 8 } },
+        .{ .literal = "new" },
+        .{ .copy = .{ .offset = 24, .length = 8 } },
+    };
+    const object = bundle.ObjectEdit{ .data = 12, .size_offset = 0, .original_size = 32, .parts = &parts };
+    try bundle.streamFontsAndObjects(allocator, source, output, expected, &.{}, tmp.dir, &.{object});
+    var bytes: [64]u8 = undefined;
+    try output.seekTo(start);
+    try output.reader().readNoEof(&bytes);
+    try std.testing.expectEqual(@as(u32, 19), std.mem.readInt(u32, bytes[0..4], .little));
+    try std.testing.expectEqualSlices(u8, data[4..20], bytes[4..20]);
+    try std.testing.expectEqualStrings("new", bytes[20..23]);
+    try std.testing.expectEqualSlices(u8, data[36..44], bytes[23..31]);
+    try std.testing.expectEqualSlices(u8, &([_]u8{0} ** 13), bytes[31..44]);
+    try std.testing.expectEqualSlices(u8, data[44..], bytes[44..]);
+    try std.testing.expectEqual(expected, try bundle.hash(source));
+    var invalid = object;
+    invalid.parts = &.{.{ .copy = .{ .offset = 31, .length = 2 } }};
+    try std.testing.expectError(error.InvalidObjectEdit, bundle.streamFontsAndObjects(allocator, source, output, expected, &.{}, tmp.dir, &.{invalid}));
+    invalid.parts = &.{.{ .literal = &([_]u8{0} ** 33) }};
+    try std.testing.expectError(error.InvalidObjectEdit, bundle.streamFontsAndObjects(allocator, source, output, expected, &.{}, tmp.dir, &.{invalid}));
+}
+
 fn fixture(file: std.fs.File, at_end: bool) !void {
     var header = std.ArrayList(u8).init(allocator);
     defer header.deinit();

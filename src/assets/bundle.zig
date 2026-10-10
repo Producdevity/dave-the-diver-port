@@ -3,23 +3,50 @@ const lz4 = @import("lz4.zig");
 const type_trees = @import("type_trees.zig");
 
 pub const Change = struct { offset: u64, before: []const u8, after: []const u8 };
+pub const Font = struct {
+    data: u64,
+    length: u32,
+    size_offset: u64,
+    original_size: u32,
+    tail: u16,
+    digest: [32]u8,
+};
+pub const Part = union(enum) {
+    copy: struct { offset: u32, length: u32 },
+    literal: []const u8,
+};
+pub const ObjectEdit = struct { data: u64, size_offset: u64, original_size: u32, parts: []const Part };
 const max_info = 4 * 1024 * 1024;
 const max_block = 8 * 1024 * 1024;
 
 pub fn patch(allocator: std.mem.Allocator, source: std.fs.File, destination: std.fs.File, expected: [32]u8, changes: []const Change) !void {
-    return rewrite(allocator, source, destination, expected, changes, false);
+    return rewrite(allocator, source, destination, expected, changes, false, &.{}, null, &.{});
 }
 
 pub fn stripTypes(allocator: std.mem.Allocator, source: std.fs.File, destination: std.fs.File, expected: [32]u8) !void {
-    return rewrite(allocator, source, destination, expected, &.{}, true);
+    return rewrite(allocator, source, destination, expected, &.{}, true, &.{}, null, &.{});
 }
 
 pub fn patchAndStripTypes(allocator: std.mem.Allocator, source: std.fs.File, destination: std.fs.File, expected: [32]u8, changes: []const Change) !void {
-    return rewrite(allocator, source, destination, expected, changes, true);
+    return rewrite(allocator, source, destination, expected, changes, true, &.{}, null, &.{});
 }
 
-fn rewrite(allocator: std.mem.Allocator, source: std.fs.File, destination: std.fs.File, expected: [32]u8, patches: []const Change, strip_types: bool) !void {
+pub fn streamFonts(allocator: std.mem.Allocator, source: std.fs.File, destination: std.fs.File, expected: [32]u8, changes: []const Change, fonts: []const Font, directory: std.fs.Dir) !void {
+    return rewrite(allocator, source, destination, expected, changes, false, fonts, directory, &.{});
+}
+
+pub fn streamFontsAndObjects(allocator: std.mem.Allocator, source: std.fs.File, destination: std.fs.File, expected: [32]u8, fonts: []const Font, directory: std.fs.Dir, objects: []const ObjectEdit) !void {
+    return rewrite(allocator, source, destination, expected, &.{}, false, fonts, directory, objects);
+}
+
+fn rewrite(allocator: std.mem.Allocator, source: std.fs.File, destination: std.fs.File, expected: [32]u8, patches: []const Change, strip_types: bool, fonts: []const Font, font_directory: ?std.fs.Dir, objects: []const ObjectEdit) !void {
     if (!std.mem.eql(u8, &try hash(source), &expected)) return error.UnsupportedGameVersion;
+    var patch_end: u64 = 0;
+    for (patches) |change| {
+        if (change.before.len == 0 or change.before.len != change.after.len or change.offset < patch_end)
+            return error.InvalidPatch;
+        patch_end = try std.math.add(u64, change.offset, change.before.len);
+    }
     try source.seekTo(0);
     var header: [256]u8 = undefined;
     var cursor = Cursor{ .bytes = header[0..try source.readAll(&header)] };
@@ -105,11 +132,73 @@ fn rewrite(allocator: std.mem.Allocator, source: std.fs.File, destination: std.f
     }
     var combined = std.ArrayList(Change).init(allocator);
     defer combined.deinit();
-    if (strip_types) {
-        try combined.appendSlice(list.items);
-        try combined.appendSlice(patches);
+    var object_bytes: usize = 0;
+    for (objects) |object| {
+        if (object.original_size == 0 or object.original_size > max_info or object.data > total or
+            object.original_size > total - object.data or object.size_offset > total or 4 > total - object.size_offset)
+            return error.InvalidObjectEdit;
+        object_bytes += @as(usize, object.original_size) * 2;
+        if (object_bytes > 32 * 1024 * 1024) return error.InvalidObjectEdit;
+        try list.ensureUnusedCapacity(2);
+        const before = try allocator.alloc(u8, object.original_size);
+        errdefer allocator.free(before);
+        try readRange(allocator, source, data_start, table, object.data, before);
+        const after = try allocator.alloc(u8, before.len);
+        errdefer allocator.free(after);
+        @memset(after, 0);
+        var at: usize = 0;
+        for (object.parts) |part| {
+            const bytes = switch (part) {
+                .copy => |copy| bytes: {
+                    if (copy.offset > before.len or copy.length > before.len - copy.offset) return error.InvalidObjectEdit;
+                    break :bytes before[copy.offset..][0..copy.length];
+                },
+                .literal => |bytes| bytes,
+            };
+            if (bytes.len > after.len - at) return error.InvalidObjectEdit;
+            @memcpy(after[at..][0..bytes.len], bytes);
+            at += bytes.len;
+        }
+        if (at == 0) return error.InvalidObjectEdit;
+        const size_before = try allocator.alloc(u8, 4);
+        errdefer allocator.free(size_before);
+        try readRange(allocator, source, data_start, table, object.size_offset, size_before);
+        if (std.mem.readInt(u32, size_before[0..4], .little) != object.original_size) return error.InvalidObjectEdit;
+        const size_after = try allocator.alloc(u8, 4);
+        errdefer allocator.free(size_after);
+        std.mem.writeInt(u32, size_after[0..4], @intCast(at), .little);
+        list.appendAssumeCapacity(.{ .offset = object.data, .before = before, .after = after });
+        list.appendAssumeCapacity(.{ .offset = object.size_offset, .before = size_before, .after = size_after });
     }
-    const changes = if (strip_types) combined.items else patches;
+    for (fonts) |font| {
+        const removed = std.mem.alignForward(u64, font.length, 4);
+        if (font.data < 4 or font.data > total or removed > total - font.data or
+            font.tail > total - font.data - removed or font.size_offset > total or
+            4 > total - font.size_offset or removed >= font.original_size)
+            return error.InvalidFont;
+        try exportFont(allocator, source, data_start, table, font, font_directory.?);
+        try list.ensureUnusedCapacity(2);
+        const before = try allocator.alloc(u8, 4 + @as(usize, font.tail));
+        errdefer allocator.free(before);
+        try readRange(allocator, source, data_start, table, font.data - 4, before);
+        if (std.mem.readInt(u32, before[0..4], .little) != font.length) return error.InvalidFont;
+        const after = try allocator.alloc(u8, before.len);
+        errdefer allocator.free(after);
+        @memset(after[0..4], 0);
+        try readRange(allocator, source, data_start, table, font.data + removed, after[4..]);
+        const size_before = try allocator.alloc(u8, 4);
+        errdefer allocator.free(size_before);
+        try readRange(allocator, source, data_start, table, font.size_offset, size_before);
+        if (std.mem.readInt(u32, size_before[0..4], .little) != font.original_size) return error.InvalidFont;
+        const size_after = try allocator.alloc(u8, 4);
+        errdefer allocator.free(size_after);
+        std.mem.writeInt(u32, size_after[0..4], font.original_size - @as(u32, @intCast(removed)), .little);
+        list.appendAssumeCapacity(.{ .offset = font.data - 4, .before = before, .after = after });
+        list.appendAssumeCapacity(.{ .offset = font.size_offset, .before = size_before, .after = size_after });
+    }
+    try combined.appendSlice(list.items);
+    try combined.appendSlice(patches);
+    const changes = combined.items;
     std.mem.sort(Change, combined.items, {}, struct {
         fn less(_: void, a: Change, b: Change) bool {
             return a.offset < b.offset;
@@ -170,6 +259,50 @@ fn rewrite(allocator: std.mem.Allocator, source: std.fs.File, destination: std.f
     try destination.pwriteAll(header[0..header_size], 0);
     try destination.pwriteAll(info, header_size);
     try destination.sync();
+}
+
+fn exportFont(allocator: std.mem.Allocator, source: std.fs.File, data_start: u64, table: []const u8, font: Font, directory: std.fs.Dir) !void {
+    var name_buffer: [69]u8 = undefined;
+    const name = try std.fmt.bufPrint(&name_buffer, "{s}.font", .{std.fmt.bytesToHex(font.digest, .lower)});
+    var output = directory.createFile(name, .{ .exclusive = true }) catch |err| switch (err) {
+        error.PathAlreadyExists => {
+            const existing = try directory.openFile(name, .{});
+            defer existing.close();
+            if (!std.mem.eql(u8, &try hash(existing), &font.digest)) return error.InvalidFont;
+            return;
+        },
+        else => return err,
+    };
+    defer output.close();
+    errdefer directory.deleteFile(name) catch {};
+    var packed_at = data_start;
+    var raw_at: u64 = 0;
+    var written: u64 = 0;
+    var digest = std.crypto.hash.sha2.Sha256.init(.{});
+    for (0..table.len / 10) |index| {
+        const block = readBlock(table[index * 10 ..][0..10]);
+        const end = raw_at + block.raw;
+        if (raw_at < font.data + font.length and end > font.data) {
+            const compressed = try allocator.alloc(u8, block.compressed);
+            defer allocator.free(compressed);
+            const raw = try allocator.alloc(u8, block.raw);
+            defer allocator.free(raw);
+            try source.seekTo(packed_at);
+            try source.reader().readNoEof(compressed);
+            try decompress(compressed, raw, block.flags);
+            const start = @max(raw_at, font.data);
+            const stop = @min(end, font.data + font.length);
+            const bytes = raw[@intCast(start - raw_at)..@intCast(stop - raw_at)];
+            try output.writeAll(bytes);
+            digest.update(bytes);
+            written += bytes.len;
+        }
+        packed_at += block.compressed;
+        raw_at = end;
+        if (written == font.length) break;
+    }
+    if (written != font.length or !std.mem.eql(u8, &digest.finalResult(), &font.digest)) return error.InvalidFont;
+    try output.sync();
 }
 
 pub fn hash(file: std.fs.File) ![32]u8 {

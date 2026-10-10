@@ -8,6 +8,7 @@ pub fn prepare(directory: std.fs.Dir) !void {
     try @import("boot.zig").prepare(directory);
     try @import("native.zig").prepare(directory);
     try patch(directory, "assets/bin/Data/data.unity3d", core_hash, &core_changes, false);
+    try prepareFonts(directory);
     const max_changes = comptime count: {
         var largest: usize = 0;
         for (audio.banks) |bank| largest = @max(largest, bank.offsets.len);
@@ -35,7 +36,6 @@ pub fn prepare(directory: std.fs.Dir) !void {
     try patch(directory, "assets/aa/Android/" ++ layout.results_name, layout.results_hash, &layout.results_changes, false);
     try patch(directory, "assets/aa/Android/" ++ layout.hud_name, layout.hud_hash, &layout.hud_changes, false);
     try patch(directory, "assets/aa/Android/" ++ layout.inventory_name, layout.inventory_hash, &layout.inventory_changes, false);
-    try patch(directory, "assets/aa/Android/" ++ layout.roboto_name, layout.roboto_hash, &layout.roboto_changes, false);
     try patch(directory, "assets/aa/Android/" ++ layout.restaurant_menu_name, layout.restaurant_menu_hash, &layout.restaurant_menu_changes, false);
     try patch(directory, "assets/aa/Android/" ++ layout.equipment_name, layout.equipment_hash, &layout.equipment_changes, true);
     try @import("scene.zig").prepare(directory);
@@ -48,6 +48,36 @@ pub fn prepare(directory: std.fs.Dir) !void {
         const from = try std.fmt.bufPrint(&from_buffer, "assets/bin/Data/{s}", .{name});
         const to = try std.fmt.bufPrint(&to_buffer, "UnityDataAssetPack/assets/bin/Data/{s}", .{name});
         try directory.copyFile(from, directory, to, .{});
+    }
+}
+
+pub fn prepareFonts(directory: std.fs.Dir) !void {
+    try directory.makeDir("fonts");
+    var fonts = try directory.openDir("fonts", .{});
+    defer fonts.close();
+    for (@import("fonts.zig").banks) |bank| {
+        var path_buffer: [128]u8 = undefined;
+        const path = if (std.mem.eql(u8, bank.name, "datapack.unity3d"))
+            "UnityDataAssetPack/assets/bin/Data/datapack.unity3d"
+        else
+            try std.fmt.bufPrint(&path_buffer, "assets/aa/Android/{s}", .{bank.name});
+        var temporary_buffer: [160]u8 = undefined;
+        const temporary = try std.fmt.bufPrint(&temporary_buffer, "{s}.patch", .{path});
+        const source = try directory.openFile(path, .{});
+        defer source.close();
+        const output = try directory.createFile(temporary, .{ .exclusive = true });
+        defer output.close();
+        errdefer directory.deleteFile(temporary) catch {};
+        var expected: [32]u8 = undefined;
+        _ = try std.fmt.hexToBytes(&expected, bank.hash);
+        var objects: []const bundle.ObjectEdit = &.{};
+        for (@import("font_atlases.zig").banks) |atlas|
+            if (std.mem.eql(u8, bank.name, atlas.name)) {
+                objects = atlas.objects;
+                break;
+            };
+        try bundle.streamFontsAndObjects(std.heap.page_allocator, source, output, expected, bank.fonts, fonts, objects);
+        try directory.rename(temporary, path);
     }
 }
 

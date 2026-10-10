@@ -9,6 +9,7 @@
 #include "managed/purchasing.h"
 #include "managed/terrain_dependencies.h"
 #include "ui/typography.h"
+#include "ui/streamed_fonts.h"
 #include "ui/restaurant.h"
 #include "ui/mission.h"
 #include "memory/runtime.h"
@@ -55,6 +56,7 @@ extern "C" void dave_jni_render(ManagedLookup lookup, void (*ready)(unsigned)) {
     configureInputRegistry(lookup);
     VolumeRegistry::install(lookup);
     Typography::install(lookup);
+    StreamedFonts::install(lookup, dave_android_asset_root());
     RestaurantUI::install(lookup);
     MissionUI::install(lookup);
     struct Backend {
