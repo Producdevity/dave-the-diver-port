@@ -1,4 +1,5 @@
 import pathlib
+import fcntl
 import struct
 import subprocess
 import sys
@@ -62,6 +63,67 @@ class SetupTest(unittest.TestCase):
         save.write_text("preserve")
         self.assertNotEqual(self.run_setup().returncode, 0)
         self.assertEqual(save.read_text(), "preserve")
+
+    def run_install(self):
+        return subprocess.run(
+            [BINARY, "--install", str(self.apks), str(self.output)],
+            text=True, capture_output=True, timeout=30,
+        )
+
+    def test_install_recovers_owned_interruption(self):
+        staging = self.root / "gamedata.setup"
+        (staging / "gamedata").mkdir(parents=True)
+        (staging / ".portmaster-setup").write_text("DAVE THE DIVER PortMaster setup\n")
+        (staging / "gamedata" / "partial").write_text("interrupted")
+        self.write_apk("game.apk", self.payload())
+        original = (self.apks / "game.apk").read_bytes()
+        result = self.run_install()
+        self.assertIn("UnsupportedGameVersion", result.stdout)
+        self.assertFalse(staging.exists())
+        self.assertFalse(self.output.exists())
+        self.assertEqual((self.apks / "game.apk").read_bytes(), original)
+
+    def test_install_preserves_unrecognized_staging(self):
+        staging = self.root / "gamedata.setup"
+        staging.mkdir()
+        note = staging / "original"
+        note.write_bytes(b"preserve")
+        result = self.run_install()
+        self.assertIn("UnrecognizedSetupDirectory", result.stdout)
+        self.assertEqual(note.read_bytes(), b"preserve")
+
+    def test_install_preserves_existing_game_and_saves(self):
+        self.output.mkdir()
+        save = self.output / "save"
+        save.write_bytes(b"preserve")
+        self.assertIn("PathAlreadyExists", self.run_install().stdout)
+        self.assertEqual(save.read_bytes(), b"preserve")
+
+    def test_install_lock_excludes_second_process(self):
+        with (self.root / "gamedata.setup.lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertIn("SetupAlreadyRunning", self.run_install().stdout)
+        self.assertFalse((self.root / "gamedata.setup").exists())
+
+    def test_install_rejects_symlink_staging(self):
+        outside = self.root / "original"
+        outside.mkdir()
+        note = outside / ".portmaster-setup"
+        note.write_text("DAVE THE DIVER PortMaster setup\n")
+        (self.root / "gamedata.setup").symlink_to(outside)
+        self.assertNotEqual(self.run_install().returncode, 0)
+        self.assertTrue(note.exists())
+
+    def test_launch_check_rejects_partial_preparation(self):
+        self.output.mkdir()
+        result = subprocess.run([BINARY, "--check", str(self.output)],
+                                capture_output=True, text=True, timeout=30)
+        self.assertIn("IncompleteSetup", result.stdout)
+        (self.output / ".portmaster-prepared").write_text(
+            "DAVE THE DIVER Android 1.0.35; asset recipe 1\n")
+        result = subprocess.run([BINARY, "--check", str(self.output)],
+                                capture_output=True, text=True, timeout=30)
+        self.assertIn("MissingAssetPack", result.stdout)
 
     def test_gamefiles_preserve_input_and_validate_version(self):
         files = self.payload()

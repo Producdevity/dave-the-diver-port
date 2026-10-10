@@ -24,15 +24,15 @@ fi
 cd "$GAMEDIR" || exit 1
 exec > >(tee "$GAMEDIR/log.txt") 2>&1
 
-if [ ! -d gamedata ]; then
-    chmod +x dave-setup tools/setup
+chmod +x dave-setup tools/setup
+if [ ! -e gamedata ]; then
     export PATCHER_FILE="$GAMEDIR/tools/setup"
     export PATCHER_GAME="DAVE THE DIVER"
     export PATCHER_TIME="a few minutes"
     source "$controlfolder/utils/patcher.txt"
 fi
 
-if [ -d gamedata ] && [ -f dave.aarch64 ]; then
+if ./dave-setup --check gamedata && [ -f dave.aarch64 ]; then
     mkdir -p savedata
     chmod +x dave.aarch64
     export HOME="$GAMEDIR/savedata"

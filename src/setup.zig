@@ -13,16 +13,93 @@ fn prepare() !void {
     const allocator = std.heap.page_allocator;
     const args = try std.process.argsAlloc(allocator);
     defer std.process.argsFree(allocator, args);
+    if (args.len == 3 and std.mem.eql(u8, args[1], "--check")) {
+        return checkPrepared(args[2]);
+    }
+    if (args.len == 4 and std.mem.eql(u8, args[1], "--install")) {
+        return install(allocator, args[2], args[3]);
+    }
     if (args.len != 3) {
-        try std.io.getStdOut().writeAll("Usage: dave-setup <input-directory> <new-output-directory>\n");
+        try std.io.getStdOut().writeAll("Usage: dave-setup [--install] <input-directory> <new-output-directory>\n       dave-setup --check <prepared-directory>\n");
         return error.InvalidArguments;
     }
-    var source = try std.fs.cwd().openDir(args[1], .{ .iterate = true });
+    try prepareDirectory(args[1], args[2]);
+}
+
+const prepared_marker = "DAVE THE DIVER Android 1.0.35; asset recipe 1\n";
+const stage_marker = "DAVE THE DIVER PortMaster setup\n";
+
+fn markerMatches(directory: std.fs.Dir, name: []const u8, expected: []const u8) !bool {
+    var file = directory.openFile(name, .{}) catch |err| switch (err) {
+        error.FileNotFound => return false,
+        else => return err,
+    };
+    defer file.close();
+    var buffer: [128]u8 = undefined;
+    return std.mem.eql(u8, buffer[0..try file.readAll(&buffer)], expected);
+}
+
+fn checkPrepared(path: []const u8) !void {
+    var directory = try std.fs.cwd().openDir(path, .{ .no_follow = true });
+    defer directory.close();
+    if (!try markerMatches(directory, ".portmaster-prepared", prepared_marker))
+        return error.IncompleteSetup;
+    try validate(directory);
+}
+
+fn install(allocator: std.mem.Allocator, input: []const u8, output: []const u8) !void {
+    const staging = try std.fmt.allocPrint(allocator, "{s}.setup", .{output});
+    defer allocator.free(staging);
+    const lock_path = try std.fmt.allocPrintZ(allocator, "{s}.setup.lock", .{output});
+    defer allocator.free(lock_path);
+    const fd = try std.posix.openat(std.fs.cwd().fd, lock_path, .{
+        .ACCMODE = .RDWR,
+        .CREAT = true,
+        .NOFOLLOW = true,
+        .CLOEXEC = true,
+    }, 0o644);
+    const lock = std.fs.File{ .handle = fd };
+    defer lock.close();
+    if (!try lock.tryLock(.exclusive)) return error.SetupAlreadyRunning;
+    if (std.fs.cwd().openDir(output, .{ .no_follow = true })) |existing| {
+        var directory = existing;
+        directory.close();
+        return error.PathAlreadyExists;
+    } else |err| if (err != error.FileNotFound) return err;
+
+    if (std.fs.cwd().openDir(staging, .{ .iterate = true, .no_follow = true })) |existing| {
+        var directory = existing;
+        defer directory.close();
+        var entries = directory.iterate();
+        if (!try markerMatches(directory, ".portmaster-setup", stage_marker) and try entries.next() != null)
+            return error.UnrecognizedSetupDirectory;
+        try std.fs.cwd().deleteTree(staging);
+    } else |err| if (err != error.FileNotFound) return err;
+
+    try std.fs.cwd().makeDir(staging);
+    errdefer std.fs.cwd().deleteTree(staging) catch {};
+    var directory = try std.fs.cwd().openDir(staging, .{});
+    defer directory.close();
+    var marker = try directory.createFile(".portmaster-setup", .{ .exclusive = true });
+    defer marker.close();
+    try marker.writeAll(stage_marker);
+    try marker.sync();
+    const payload = try std.fs.path.join(allocator, &.{ staging, "gamedata" });
+    defer allocator.free(payload);
+    try prepareDirectory(input, payload);
+    try checkPrepared(payload);
+    try std.fs.cwd().rename(payload, output);
+    try directory.deleteFile(".portmaster-setup");
+    try std.fs.cwd().deleteDir(staging);
+}
+
+fn prepareDirectory(input: []const u8, output: []const u8) !void {
+    var source = try std.fs.cwd().openDir(input, .{ .iterate = true });
     defer source.close();
     // Never merge into an existing installation or leave partial output on failure.
-    try std.fs.cwd().makeDir(args[2]);
-    errdefer std.fs.cwd().deleteTree(args[2]) catch {};
-    var destination = try std.fs.cwd().openDir(args[2], .{});
+    try std.fs.cwd().makeDir(output);
+    errdefer std.fs.cwd().deleteTree(output) catch {};
+    var destination = try std.fs.cwd().openDir(output, .{});
     defer destination.close();
     var iterator = source.iterate();
     var extracted: usize = 0;
@@ -38,6 +115,10 @@ fn prepare() !void {
     try validate(destination);
     try std.io.getStdOut().writeAll("Preparing graphics and audio assets\n");
     try assets.prepare(destination);
+    var marker = try destination.createFile(".portmaster-prepared", .{ .exclusive = true });
+    defer marker.close();
+    try marker.writeAll(prepared_marker);
+    try marker.sync();
     try std.io.getStdOut().writer().print("Prepared {d} files.\n", .{extracted});
 }
 

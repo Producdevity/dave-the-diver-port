@@ -20,7 +20,9 @@ tools/zig.sh build runtime -Doptimize=ReleaseSafe -Dffmpeg-include=/path/to/ffmp
 Set `ZIG` if the compiler is not on `PATH`. The default target is Linux ARM64,
 kernel 4.9 or newer. Use `-Dtarget=native` for host-side asset preparation.
 `dave-setup <input-directory> <new-output-directory>` accepts APKs or extracted
-`assets/` and `lib/arm64-v8a/` directories. The player accepts a prepared game-data
+`assets/` and `lib/arm64-v8a/` directories. PortMaster uses `--install` for atomic
+installation and recovery after interruption; `--check <directory>` rejects
+incomplete preparation before launch. The player accepts a prepared game-data
 directory and loads `jni-library.so` beside the executable. Integration of that
 Android service bridge and the complete asset pipeline is still in progress.
 Media extraction uses the firmware's FFmpeg 4.4 libraries; video decoding remains

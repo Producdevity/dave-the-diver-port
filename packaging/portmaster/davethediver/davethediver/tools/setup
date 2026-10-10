@@ -6,5 +6,4 @@ if [ -e gamedata ]; then
     echo "Game data already exists."
     exit 1
 fi
-./dave-setup apk .gamedata-setup
-mv .gamedata-setup gamedata
+./dave-setup --install apk gamedata
