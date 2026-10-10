@@ -57,8 +57,35 @@ static void relocates_calls() {
     destroy(start);
 }
 
+static uintptr_t (*branch_original)(uintptr_t);
+static uintptr_t branch_replacement(uintptr_t value) { return branch_original(value) + 25; }
+static void relocates_zero_branches() {
+    for (uint32_t branch : {0xb4000048u, 0xb5000048u, 0x34000048u, 0x35000048u}) {
+        const uint32_t words[] = {0xaa0003e8, branch, 0xd65f03c0, 0x91000800, 0xd65f03c0};
+        auto start = code(words, 5, true);
+        auto entry = reinterpret_cast<uintptr_t (*)(uintptr_t)>(start);
+        const auto zero = entry(0), nonzero = entry(7);
+        branch_original = reinterpret_cast<decltype(branch_original)>(Arm64Hook::install(
+            reinterpret_cast<uintptr_t>(start), words, reinterpret_cast<void*>(branch_replacement)));
+        assert(branch_original && branch_original(0) == zero && branch_original(7) == nonzero);
+        assert(entry(0) == zero + 25 && entry(7) == nonzero + 25);
+        assert(munmap(reinterpret_cast<void*>(branch_original), page_size) == 0);
+        destroy(start, true);
+    }
+    const uint32_t words[] = {0xaa0003e8, 0xb4000068, 0xd65f03c0, 0xd503201f, 0x91000800, 0xd65f03c0};
+    auto start = code(words, 6);
+    auto entry = reinterpret_cast<uintptr_t (*)(uintptr_t)>(start);
+    assert(entry(0) == 2 && entry(7) == 7);
+    branch_original = reinterpret_cast<decltype(branch_original)>(Arm64Hook::install(
+        reinterpret_cast<uintptr_t>(start), words, reinterpret_cast<void*>(branch_replacement)));
+    assert(branch_original && branch_original(0) == 2 && branch_original(7) == 7);
+    assert(entry(0) == 27 && entry(7) == 32);
+    assert(munmap(reinterpret_cast<void*>(branch_original), page_size) == 0);
+    destroy(start);
+}
+
 static void rejects_without_modifying() {
-    for (uint32_t instruction : {0x10000000u, 0x14000004u, 0x54000080u, 0xb4000080u, 0x36000080u, 0x58000080u, 0x94000002u}) {
+    for (uint32_t instruction : {0x10000000u, 0x14000004u, 0x54000080u, 0x36000080u, 0x58000080u, 0x94000002u}) {
         const uint32_t words[] = {instruction, 0xd503201f, 0xd503201f, 0xd503201f, 0xd65f03c0};
         auto start = code(words, 5);
         assert(!Arm64Hook::install(reinterpret_cast<uintptr_t>(start), words, reinterpret_cast<void*>(replacement)));
@@ -89,6 +116,7 @@ int main() {
     installs_and_forwards(true);
     relocates_page_addresses();
     relocates_calls();
+    relocates_zero_branches();
     rejects_without_modifying();
     missing_api_fails_closed();
     std::puts("PASS ARM64 version guards, relocation, forwarding, page boundaries and managed API failure");

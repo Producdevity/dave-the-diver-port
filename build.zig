@@ -43,6 +43,12 @@ pub fn build(b: *std.Build) void {
     managed_tests.linkLibCpp();
     managed_tests.linkLibC();
     managed_test_step.dependOn(&b.addInstallArtifact(managed_tests, .{}).step);
+    const unity_memory_tests = b.addExecutable(.{ .name = "unity-memory-test", .target = target, .optimize = .ReleaseSafe });
+    unity_memory_tests.addCSourceFile(.{ .file = b.path("tests/unity_memory_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
+    unity_memory_tests.linkLibCpp();
+    unity_memory_tests.linkLibC();
+    unity_memory_tests.linkSystemLibrary("pthread");
+    managed_test_step.dependOn(&b.addInstallArtifact(unity_memory_tests, .{}).step);
     const managed_scene_tests = b.addExecutable(.{ .name = "scene-test", .target = target, .optimize = .ReleaseSafe });
     managed_scene_tests.addCSourceFiles(.{ .files = &.{ "tests/scene_test.cpp", "tests/scene_state_peer.cpp" }, .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
     managed_scene_tests.linkLibCpp();
@@ -102,7 +108,7 @@ pub fn build(b: *std.Build) void {
             bridge.root_module.strip = true;
             bridge.root_module.addImport("jni_string", b.createModule(.{ .root_source_file = b.path("src/runtime/jni_string.zig") }));
             bridge.addIncludePath(.{ .cwd_relative = graphics_include });
-            bridge.addCSourceFiles(.{ .files = &.{ "src/runtime/android/runtime.cpp", "src/runtime/platform/sdl.cpp", "src/runtime/engine.cpp", "src/runtime/memory/runtime.cpp", "src/runtime/graphics/hooks.cpp", "src/runtime/catalogue/runtime.cpp", "src/runtime/catalogue/stream.cpp", "src/runtime/catalogue/index.cpp" }, .flags = &.{ "-std=c++17", "-DEnableJNIVMGC", "-DEGL_NO_X11", "-O2", "-fno-sanitize=undefined" } });
+            bridge.addCSourceFiles(.{ .files = &.{ "src/runtime/android/runtime.cpp", "src/runtime/platform/sdl.cpp", "src/runtime/engine.cpp", "src/runtime/memory/runtime.cpp", "src/runtime/memory/unity.cpp", "src/runtime/graphics/hooks.cpp", "src/runtime/catalogue/runtime.cpp", "src/runtime/catalogue/stream.cpp", "src/runtime/catalogue/index.cpp" }, .flags = &.{ "-std=c++17", "-DEnableJNIVMGC", "-DEGL_NO_X11", "-O2", "-fno-sanitize=undefined" } });
             bridge.addCSourceFile(.{ .file = b.path("src/runtime/graphics/compositor.c"), .flags = &.{ "-std=c11", "-O2", "-fno-sanitize=undefined" } });
             addPageCodecSources(bridge, false);
             addAndroidDependencies(b, bridge, sdl_include);
@@ -161,6 +167,7 @@ pub fn build(b: *std.Build) void {
             .target = target,
             .optimize = optimize,
         });
+        player.root_module.strip = true;
         player.addIncludePath(.{ .cwd_relative = include });
         player.addCSourceFiles(.{ .files = &.{ "src/runtime/stdio_variadic.c", "src/runtime/log_variadic.c", "src/runtime/diagnostics.c", "src/runtime/guest_memory.c", "src/runtime/guest_tls.c" }, .flags = &.{"-O2"} });
         player.addAssemblyFile(b.path("src/runtime/jump_aarch64.S"));

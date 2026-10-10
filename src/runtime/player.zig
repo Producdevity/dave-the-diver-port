@@ -117,7 +117,7 @@ pub fn run(data_directory: []const u8) !void {
     const directory_z = try allocator.dupeZ(u8, library_directory);
     defer allocator.free(directory_z);
     if (!load_libraries(directory_z)) return error.NativeLoaderFailed;
-    if (std.posix.getenv("DAVE_MEMORY_PROFILE") != null) try configureShaders(set, &bridge);
+    try configureShaders(set, &bridge);
     init(null);
     const render = bridge.lookup(*const fn (ManagedLookup, *const fn (u32) callconv(.c) void) callconv(.c) void, "dave_jni_render") orelse return error.MissingRender;
     render_libraries = set;
@@ -135,7 +135,8 @@ fn configureShaders(set: *dl.libraries.Set, bridge: *std.DynLib) !void {
     const unity_entry = try set.openLoaded("libunity.so");
     const onload_address = try set.symbol(unity_entry, "JNI_OnLoad") orelse return error.MissingOnload;
     const base = onload_address - 0x96f0cc;
-    if (bridge.lookup(*const fn (usize) callconv(.c) void, "dave_unity_memory_base")) |configure| configure(base);
+    const configure = bridge.lookup(*const fn (usize) callconv(.c) void, "dave_unity_memory_base") orelse return error.MissingUnityMemoryBackend;
+    configure(base);
     const setter_code: [*]const u8 = @ptrFromInt(base + 0x1194c20);
     const getter_code: [*]const u8 = @ptrFromInt(base + 0x1194c2c);
     if (!std.mem.eql(u8, setter_code[0..12], &.{ 0xa8, 0x33, 0x00, 0xb0, 0x00, 0x49, 0x0b, 0xb9, 0xc0, 0x03, 0x5f, 0xd6 }) or

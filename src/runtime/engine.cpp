@@ -11,6 +11,7 @@
 #include "ui/restaurant.h"
 #include "ui/mission.h"
 #include "memory/runtime.h"
+#include "memory/unity.h"
 #include "graphics/runtime.h"
 #include "catalogue/runtime.h"
 
@@ -82,3 +83,5 @@ extern "C" void dave_jni_render(ManagedLookup lookup, void (*ready)(unsigned)) {
     } backend{lookup, ready};
     Engine::run(backend);
 }
+
+extern "C" void dave_unity_memory_base(uintptr_t base) { UnityMemory::install(base); }
