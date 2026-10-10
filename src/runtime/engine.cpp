@@ -9,6 +9,7 @@
 #include "managed/purchasing.h"
 #include "managed/terrain_dependencies.h"
 #include "managed/fish_spawn.h"
+#include "managed/effects.h"
 #include "ui/typography.h"
 #include "ui/streamed_fonts.h"
 #include "ui/phone_apps.h"
@@ -67,6 +68,7 @@ extern "C" void dave_jni_render(ManagedLookup lookup, void (*ready)(unsigned)) {
     };
     FishResidency::install(lookup, dave_android_asset_root());
     FishAsyncSpawn::install(lookup);
+    SceneEffects::install(lookup, dave_android_asset_root());
     RestaurantUI::install(lookup);
     MissionUI::install(lookup);
     struct Backend {
@@ -95,10 +97,12 @@ extern "C" void dave_jni_render(ManagedLookup lookup, void (*ready)(unsigned)) {
             TerrainDependencies::poll(frame);
             FishResidency::poll(frame);
             FishAsyncSpawn::poll(frame);
+            SceneEffects::poll(frame);
             PhoneApps::poll(frame);
             if (frame % 30 == 0) PhoneViewport::poll();
         }
         void stop_renderer() {
+            SceneEffects::shutdown();
             FishAsyncSpawn::shutdown();
             FishResidency::shutdown();
             PhoneViewport::restore();

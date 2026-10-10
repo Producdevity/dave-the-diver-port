@@ -74,6 +74,11 @@ pub fn build(b: *std.Build) void {
     fish_binding_tests.linkLibCpp();
     fish_binding_tests.linkLibC();
     managed_test_step.dependOn(&b.addInstallArtifact(fish_binding_tests, .{}).step);
+    const effect_binding_tests = b.addExecutable(.{ .name = "effect-bindings-test", .target = target, .optimize = .ReleaseSafe });
+    effect_binding_tests.addCSourceFile(.{ .file = b.path("tests/effect_bindings_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
+    effect_binding_tests.linkLibCpp();
+    effect_binding_tests.linkLibC();
+    managed_test_step.dependOn(&b.addInstallArtifact(effect_binding_tests, .{}).step);
     const phone_node_tests = b.addExecutable(.{ .name = "phone-nodes-test", .target = target, .optimize = .ReleaseSafe });
     phone_node_tests.addCSourceFile(.{ .file = b.path("tests/phone_nodes_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
     phone_node_tests.linkLibCpp();
