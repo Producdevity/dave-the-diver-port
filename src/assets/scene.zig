@@ -28,6 +28,8 @@ pub fn prepare(directory: std.fs.Dir) !void {
     defer cat_output.close();
     errdefer directory.deleteFile(catalogue ++ ".patch") catch {};
     try replaceSceneDependencies(cat_input, cat_output, catalogue_hash, &scene_dependencies);
+    const aliases = @import("catalogue_aliases.zig");
+    try aliases.append(std.heap.page_allocator, cat_input, cat_output);
     try directory.rename(catalogue ++ ".patch", catalogue);
 }
 

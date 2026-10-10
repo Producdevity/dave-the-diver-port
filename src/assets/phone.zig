@@ -18,6 +18,20 @@ pub const expected = hash: {
     break :hash bytes;
 };
 
+pub fn prepare(directory: std.fs.Dir) !void {
+    const path = "assets/aa/Android/" ++ bundle_name;
+    const input = try directory.openFile(path, .{});
+    defer input.close();
+    const shell = try directory.createFile(path ++ ".patch", .{ .exclusive = true });
+    defer shell.close();
+    errdefer directory.deleteFile(path ++ ".patch") catch {};
+    const apps = try directory.createFile("phone-apps.bundle", .{ .exclusive = true });
+    defer apps.close();
+    errdefer directory.deleteFile("phone-apps.bundle") catch {};
+    try split(std.heap.page_allocator, input, shell, apps);
+    try directory.rename(path ++ ".patch", path);
+}
+
 pub fn split(allocator: std.mem.Allocator, input: std.fs.File, shell: std.fs.File, apps: std.fs.File) !void {
     var source = try rebuild.Source.open(allocator, input, expected);
     defer source.deinit();
