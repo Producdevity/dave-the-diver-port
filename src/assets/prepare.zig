@@ -42,11 +42,13 @@ pub fn prepare(directory: std.fs.Dir) !void {
         const changes_for_bundle = strippedLayout(entry.name);
         try patch(directory, path, hash, changes_for_bundle, true);
     }
+    try @import("title.zig").prepare(directory);
     try patch(directory, "assets/aa/Android/" ++ layout.results_name, layout.results_hash, &layout.results_changes, false);
     try patch(directory, "assets/aa/Android/" ++ layout.hud_name, layout.hud_hash, &layout.hud_changes, false);
     try patch(directory, "assets/aa/Android/" ++ layout.inventory_name, layout.inventory_hash, &layout.inventory_changes, false);
     try patch(directory, "assets/aa/Android/" ++ layout.restaurant_menu_name, layout.restaurant_menu_hash, &layout.restaurant_menu_changes, false);
     try patch(directory, "assets/aa/Android/" ++ layout.equipment_name, layout.equipment_hash, &layout.equipment_changes, true);
+    try prepareSceneLayouts(directory);
     try @import("scene.zig").prepare(directory);
     // Unity resolves loose resources against the active data pack after startup.
     const resources = [_][]const u8{ "Resources/unity default resources", "resources.resource", "sharedassets0.resource" };
@@ -57,6 +59,14 @@ pub fn prepare(directory: std.fs.Dir) !void {
         const from = try std.fmt.bufPrint(&from_buffer, "assets/bin/Data/{s}", .{name});
         const to = try std.fmt.bufPrint(&to_buffer, "UnityDataAssetPack/assets/bin/Data/{s}", .{name});
         try directory.copyFile(from, directory, to, .{});
+    }
+}
+
+pub fn prepareSceneLayouts(directory: std.fs.Dir) !void {
+    for (layout.scene_banks) |bank| {
+        var buffer: [128]u8 = undefined;
+        const path = try std.fmt.bufPrint(&buffer, "assets/aa/Android/{s}", .{bank.name});
+        try patch(directory, path, bank.hash, bank.changes, false);
     }
 }
 

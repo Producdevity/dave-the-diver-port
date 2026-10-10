@@ -431,6 +431,82 @@ pub const results_changes = [_]bundle.Change{
     number(3863948, 160.0, 480.0),
 };
 
+pub const scene_banks = [_]struct { name: []const u8, hash: [32]u8, changes: []const bundle.Change }{
+    .{ .name = "be2f279a7770773a0b40e2affc558ab0.bundle", .hash = value: {
+        var bytes: [32]u8 = undefined;
+        _ = std.fmt.hexToBytes(&bytes, "601ed5a768334e4ae057c122ad594ddced0abd6819b570ffba0e1e3ec555e000") catch unreachable;
+        break :value bytes;
+    }, .changes = &.{
+        word(389868, 0x43400000, 0x43d20000),
+        word(461720, 0x430c0000, 0x43c80000),
+        word(727076, 0xc2700000, 0xc32e0000),
+        word(730728, 0x430c0000, 0x43c80000),
+        word(734724, 0x43400000, 0x43d20000),
+        word(855444, 0xc2700000, 0xc32e0000),
+        word(865004, 0x43400000, 0x43d20000),
+        word(971620, 0x43400000, 0x43d20000),
+    } },
+    .{ .name = "02fa35f540bf5b653b1aca9d08ebd418.bundle", .hash = value: {
+        var bytes: [32]u8 = undefined;
+        _ = std.fmt.hexToBytes(&bytes, "053d57288b8eaf99b5a4cfe8ec2b170ef4bda1526e8c761545604ea9283a86d8") catch unreachable;
+        break :value bytes;
+    }, .changes = &.{
+        word(260632, 0x00000000, 0x00000001),
+        word(443980, 0x00000000, 0x00000001),
+        word(460316, 0x00000000, 0x00000001),
+        word(527016, 0x00000000, 0x00000001),
+        word(533948, 0x00000000, 0x00000001),
+        word(620404, 0x00000000, 0x00000001),
+        word(1327492, 0x00000000, 0x00000001),
+        word(1349056, 0x00000000, 0x00000001),
+        word(1398872, 0x00000000, 0x00000001),
+        word(1589988, 0x00000000, 0x00000001),
+        word(1617012, 0x00000000, 0x00000001),
+        word(1619024, 0x00000000, 0x00000001),
+        word(2019288, 0x00000000, 0x00000001),
+        word(2142344, 0x00000000, 0x00000001),
+    } },
+    .{ .name = "2fc30e52320ef22ece525a95a32bc21d.bundle", .hash = value: {
+        var bytes: [32]u8 = undefined;
+        _ = std.fmt.hexToBytes(&bytes, "e54e2dd81b97003007e5852a7a60caa98f8506b6e1db08cbdaba55b20fddc4e3") catch unreachable;
+        break :value bytes;
+    }, .changes = &.{
+        word(1960172, 0x41f00000, 0x42080000),
+        word(1960176, 0x41f00000, 0x42080000),
+        word(1960188, 0x41800000, 0x42080000),
+        word(1960192, 0x41a00000, 0x42080000),
+        word(3570552, 0x42800000, 0x42e00000),
+        word(3817376, 0x41900000, 0x41c00000),
+        word(3817380, 0x41900000, 0x41c00000),
+        word(3817392, 0x3f800000, 0x41c00000),
+        word(3817396, 0x42200000, 0x41c00000),
+        word(3929244, 0x42a00000, 0x435c0000),
+        word(5754996, 0x42c80000, 0x42a00000),
+        word(6114624, 0x41900000, 0x41c00000),
+        word(6114628, 0x41900000, 0x41c00000),
+        word(6114640, 0x3f800000, 0x41c00000),
+        word(6114644, 0x42200000, 0x41c00000),
+        word(6282208, 0x41900000, 0x41c00000),
+        word(6282212, 0x41900000, 0x41c00000),
+        word(6282224, 0x3f800000, 0x41c00000),
+        word(6282228, 0x42200000, 0x41c00000),
+        word(6541424, 0x41900000, 0x41c00000),
+        word(6541428, 0x41a00000, 0x41c00000),
+        word(6541440, 0x3f800000, 0x41c00000),
+        word(6541444, 0x42200000, 0x41c00000),
+        word(7226236, 0x42a00000, 0x435c0000),
+        word(7649192, 0x41400000, 0x00000000),
+        word(7649200, 0x42c80000, 0x42b80000),
+        word(7778284, 0x42a00000, 0x435c0000),
+        word(8081980, 0x42a00000, 0x435c0000),
+        word(8369020, 0x42a00000, 0x435c0000),
+        word(8919488, 0x41900000, 0x41c00000),
+        word(8919492, 0x41900000, 0x41c00000),
+        word(8919504, 0x3f800000, 0x41c00000),
+        word(8919508, 0x42200000, 0x41c00000),
+    } },
+};
+
 comptime {
     var end: u64 = 0;
     for (results_changes) |change| {
