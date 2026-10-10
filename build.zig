@@ -41,6 +41,11 @@ pub fn build(b: *std.Build) void {
     managed_scene_tests.linkLibCpp();
     managed_scene_tests.linkLibC();
     managed_test_step.dependOn(&b.addInstallArtifact(managed_scene_tests, .{}).step);
+    const asset_lease_tests = b.addExecutable(.{ .name = "asset-lease-test", .target = target, .optimize = .ReleaseSafe });
+    asset_lease_tests.addCSourceFile(.{ .file = b.path("tests/asset_lease_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
+    asset_lease_tests.linkLibCpp();
+    asset_lease_tests.linkLibC();
+    managed_test_step.dependOn(&b.addInstallArtifact(asset_lease_tests, .{}).step);
     const typography_tests = b.addExecutable(.{ .name = "typography-test", .target = target, .optimize = .ReleaseSafe });
     typography_tests.addCSourceFile(.{ .file = b.path("tests/typography_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
     typography_tests.linkLibCpp();
