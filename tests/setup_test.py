@@ -114,6 +114,17 @@ class SetupTest(unittest.TestCase):
         self.assertNotEqual(self.run_install().returncode, 0)
         self.assertTrue(note.exists())
 
+    def test_install_rejects_symlink_ownership_marker(self):
+        staging = self.root / "gamedata.setup"
+        staging.mkdir()
+        original = self.root / "marker"
+        original.write_text("DAVE THE DIVER PortMaster setup\n")
+        (staging / ".portmaster-setup").symlink_to(original)
+        note = staging / "original"
+        note.write_bytes(b"preserve")
+        self.assertNotEqual(self.run_install().returncode, 0)
+        self.assertEqual(note.read_bytes(), b"preserve")
+
     def test_launch_check_rejects_partial_preparation(self):
         self.output.mkdir()
         result = subprocess.run([BINARY, "--check", str(self.output)],

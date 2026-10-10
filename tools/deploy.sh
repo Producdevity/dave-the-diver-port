@@ -32,9 +32,15 @@ case "$remote_dir" in
     *[!a-zA-Z0-9/._-]*) echo "Unsupported characters in autoinstall path" >&2; exit 1 ;;
 esac
 
+if command -v sha256sum >/dev/null 2>&1; then
+    digest=$(sha256sum "$ARCHIVE" | cut -d ' ' -f 1)
+else
+    digest=$(shasum -a 256 "$ARCHIVE" | cut -d ' ' -f 1)
+fi
 scp -q -- "$ARCHIVE" "$HOST:$remote_dir/.$name.tmp"
-ssh "$HOST" sh -s "$remote_dir" "$name" <<'REMOTE'
+ssh "$HOST" sh -s "$remote_dir" "$name" "$digest" <<'REMOTE'
 set -eu
+test "$(sha256sum "$1/.$2.tmp" | cut -d ' ' -f 1)" = "$3"
 chmod 644 "$1/.$2.tmp"
 mv "$1/.$2.tmp" "$1/$2"
 REMOTE

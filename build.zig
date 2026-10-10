@@ -31,6 +31,13 @@ pub fn build(b: *std.Build) void {
     metadata_cache_tests.linkSystemLibrary("pthread");
     codec_test_step.dependOn(&b.addInstallArtifact(metadata_cache_tests, .{}).step);
     const managed_test_step = b.step("managed-tests", "Build native managed adapter and ARM64 hook regression tests");
+    const engine_tests = b.addExecutable(.{ .name = "engine-loop-test", .target = target, .optimize = .ReleaseSafe });
+    engine_tests.addCSourceFile(.{ .file = b.path("tests/engine_loop_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
+    engine_tests.linkLibCpp();
+    engine_tests.linkLibC();
+    engine_tests.linkSystemLibrary("pthread");
+    engine_tests.root_module.strip = true;
+    managed_test_step.dependOn(&b.addInstallArtifact(engine_tests, .{}).step);
     const managed_tests = b.addExecutable(.{ .name = "managed-test", .target = target, .optimize = .ReleaseSafe });
     managed_tests.addCSourceFile(.{ .file = b.path("tests/managed_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
     managed_tests.linkLibCpp();
@@ -66,6 +73,7 @@ pub fn build(b: *std.Build) void {
     const android_step = b.step("android-services", "Build the Android JNI service library (requires SDL2 headers)");
     const android_test_step = b.step("android-services-tests", "Build native Android service regression tests");
     const graphics_step = b.step("graphics", "Build the firmware SDL/EGL backend");
+    const bridge_step = b.step("jni-library", "Build the Unity JNI bridge from maintained source");
     const graphics_test_step = b.step("graphics-tests", "Build native surface and controller regression tests");
     if (b.option([]const u8, "sdl-include", "Directory containing firmware-compatible SDL2 headers")) |sdl_include| {
         const graphics_tests = b.addExecutable(.{ .name = "graphics-test", .target = target, .optimize = .ReleaseSafe });
@@ -84,8 +92,23 @@ pub fn build(b: *std.Build) void {
             graphics.linkLibC();
             graphics.linkSystemLibrary("dl");
             graphics_step.dependOn(&b.addInstallArtifact(graphics, .{}).step);
+            const bridge = b.addSharedLibrary(.{
+                .name = "jni-library",
+                .root_source_file = b.path("src/runtime/bridge.zig"),
+                .target = target,
+                .optimize = optimize,
+            });
+            bridge.root_module.addImport("resources", b.createModule(.{ .root_source_file = b.path("src/runtime/resources.zig") }));
+            bridge.root_module.strip = true;
+            bridge.root_module.addImport("jni_string", b.createModule(.{ .root_source_file = b.path("src/runtime/jni_string.zig") }));
+            bridge.addIncludePath(.{ .cwd_relative = graphics_include });
+            bridge.addCSourceFiles(.{ .files = &.{ "src/runtime/android/runtime.cpp", "src/runtime/platform/sdl.cpp", "src/runtime/engine.cpp" }, .flags = &.{ "-std=c++17", "-DEnableJNIVMGC", "-DEGL_NO_X11", "-O2", "-fno-sanitize=undefined" } });
+            addAndroidDependencies(b, bridge, sdl_include);
+            bridge.linker_allow_shlib_undefined = false;
+            bridge_step.dependOn(&b.addInstallArtifact(bridge, .{ .dest_dir = .{ .override = .bin }, .dest_sub_path = "jni-library.so" }).step);
         } else {
             graphics_step.dependOn(&b.addFail("Set -Dgraphics-include to Khronos EGL and GLES3 headers").step);
+            bridge_step.dependOn(&b.addFail("Set -Dgraphics-include to Khronos EGL and GLES3 headers").step);
         }
         const android = b.addStaticLibrary(.{
             .name = "android-services",
@@ -108,6 +131,7 @@ pub fn build(b: *std.Build) void {
         string_abi.linkLibC();
         const android_tests = b.addExecutable(.{ .name = "android-services-test", .target = target, .optimize = .ReleaseSafe });
         android_tests.addCSourceFile(.{ .file = b.path("tests/android_services_test.cpp"), .flags = &.{ "-std=c++17", "-DEnableJNIVMGC", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
+        android_tests.root_module.strip = true;
         android_tests.linkLibrary(string_abi);
         addAndroidDependencies(b, android_tests, sdl_include);
         android_test_step.dependOn(&b.addInstallArtifact(android_tests, .{}).step);
@@ -117,6 +141,7 @@ pub fn build(b: *std.Build) void {
         android_test_step.dependOn(&missing.step);
         graphics_step.dependOn(&missing.step);
         graphics_test_step.dependOn(&missing.step);
+        bridge_step.dependOn(&missing.step);
     }
     const diagnostic_module = b.createModule(.{ .root_source_file = b.path("src/runtime/diagnostics.zig") });
     const setup = b.addExecutable(.{

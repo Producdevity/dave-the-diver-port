@@ -25,6 +25,14 @@
 #include "split_apks.h"
 
 static jnivm::VM *vm;
+static std::string apk_directory;
+extern "C" void dave_jni_set_apk_directory(const char* directory) {
+    if (vm || !directory || *directory != '/') {
+        std::fprintf(stderr, "Original APK directory must be set before JNI initialization\n");
+        _exit(91);
+    }
+    apk_directory = directory;
+}
 class ClassLoader : public jnivm::Object {};
 class StringBuilder : public jnivm::Object { public: std::string text; };
 class Uri;
@@ -617,9 +625,10 @@ extern "C" void *dave_jni_vm() {
         std::fprintf(stderr, "Missing absolute asset root\n"); _exit(91);
     }
     assets->root = asset_root;
+    if (apk_directory.empty()) apk_directory = assets->root.substr(0, assets->root.find_last_of('/'));
     env->GetClass("android/content/Context")->HookInstanceFunction(env.get(), "getAssets", []() { return assets; });
     auto package_path = []() {
-        const std::string path = assets->root.substr(0, assets->root.find_last_of('/')) + "/base.apk";
+        const std::string path = apk_directory + "/base.apk";
         if (access(path.c_str(), R_OK)) { std::fprintf(stderr, "Original base APK unavailable: %s\n", path.c_str()); _exit(91); }
         return std::make_shared<jnivm::String>(path);
     };
@@ -661,7 +670,7 @@ extern "C" void *dave_jni_vm() {
     application_info->splitSourceDirs = std::make_shared<jnivm::Array<jnivm::String>>(split_count);
     application_info->splitPublicSourceDirs = application_info->splitSourceDirs;
     for (jsize i = 0; i < split_count; ++i) {
-        const std::string path = assets->root.substr(0, assets->root.find_last_of('/')) + "/" + split_apks[i].file;
+        const std::string path = apk_directory + "/" + split_apks[i].file;
         if (access(path.c_str(), R_OK)) { std::fprintf(stderr, "Original split APK unavailable: %s\n", path.c_str()); _exit(91); }
         (*application_info->splitNames)[i] = std::make_shared<jnivm::String>(split_apks[i].name);
         (*application_info->splitSourceDirs)[i] = std::make_shared<jnivm::String>(path);

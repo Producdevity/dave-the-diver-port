@@ -92,6 +92,15 @@ pub fn run(data_directory: []const u8) !void {
     var bridge = try std.DynLib.open(bridge_path);
     const prepare = bridge.lookup(*const fn () callconv(.c) *anyopaque, "dave_jni_vm") orelse return error.MissingVm;
     const init = bridge.lookup(*const fn (?*anyopaque) callconv(.c) void, "dave_jni_init") orelse return error.MissingInit;
+    const set_apks = bridge.lookup(*const fn ([*:0]const u8) callconv(.c) void, "dave_jni_set_apk_directory") orelse return error.MissingApkConfiguration;
+    const original_base = try std.fs.path.join(allocator, &.{ data_directory, "base.apk" });
+    defer allocator.free(original_base);
+    const apk_directory = if (std.fs.cwd().access(original_base, .{}))
+        try allocator.dupeZ(u8, data_directory)
+    else |_|
+        try std.fs.path.joinZ(allocator, &.{ data_directory, "..", "apk" });
+    defer allocator.free(apk_directory);
+    set_apks(apk_directory);
     const vm_handle = prepare();
     if (std.posix.getenv("DAVE_MANAGED_POINTERFREE_CACHE") != null) {
         managed_memory_operation = bridge.lookup(@typeInfo(@TypeOf(managed_memory_operation)).optional.child, "dave_managed_memory_operation") orelse return error.MissingManagedMemoryBridge;

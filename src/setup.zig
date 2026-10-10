@@ -29,11 +29,12 @@ fn prepare() !void {
 const prepared_marker = "DAVE THE DIVER Android 1.0.35; asset recipe 1\n";
 const stage_marker = "DAVE THE DIVER PortMaster setup\n";
 
-fn markerMatches(directory: std.fs.Dir, name: []const u8, expected: []const u8) !bool {
-    var file = directory.openFile(name, .{}) catch |err| switch (err) {
+fn markerMatches(directory: std.fs.Dir, name: [:0]const u8, expected: []const u8) !bool {
+    const fd = std.posix.openat(directory.fd, name, .{ .ACCMODE = .RDONLY, .NOFOLLOW = true, .CLOEXEC = true }, 0) catch |err| switch (err) {
         error.FileNotFound => return false,
         else => return err,
     };
+    const file = std.fs.File{ .handle = fd };
     defer file.close();
     var buffer: [128]u8 = undefined;
     return std.mem.eql(u8, buffer[0..try file.readAll(&buffer)], expected);

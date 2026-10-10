@@ -4,6 +4,7 @@
 extern "C" {
 #endif
 void* dave_jni_vm(void);
+void dave_jni_set_apk_directory(const char* directory);
 bool dave_jni_load_libraries(const char* directory);
 void dave_jni_init(void* address);
 void* dave_jni_native_window(void* env, void* surface);

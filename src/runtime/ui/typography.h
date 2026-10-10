@@ -74,8 +74,8 @@ inline void set_text(void* self, void* source, void* info) {
     original_text(self, text(self, source), info);
 }
 
-inline void install(Managed::Lookup lookup) {
-    if (!std::getenv("DAVE_FONT_SCALE")) return;
+inline void install(Managed::Lookup lookup, bool enabled = true) {
+    if (!enabled) return;
     Managed::lookup = lookup;
     const auto base = reinterpret_cast<uintptr_t>(Managed::api<void* (*)()>("il2cpp_init")) - 0x556d93c;
     object_name = reinterpret_cast<decltype(object_name)>(base + 0xbaa9c84);

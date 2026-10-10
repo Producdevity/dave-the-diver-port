@@ -49,11 +49,18 @@ int main() {
     } cleanup{root};
     std::filesystem::create_directories(root / "lib/arm64-v8a");
     std::filesystem::create_directory(root / "assets");
-    std::ofstream(root / "base.apk");
-    for (const auto& split : split_apks) std::ofstream(root / split.file);
+    const auto apk = root / "apk";
+    std::filesystem::create_directory(apk);
+    std::ofstream(apk / "base.apk");
+    for (const auto& split : split_apks) std::ofstream(apk / split.file);
     assert(setenv("HOME", directory, 1) == 0);
     assert(setenv("DAVE_ASSET_ROOT", (root / "assets").c_str(), 1) == 0);
+    dave_jni_set_apk_directory(apk.c_str());
     assert(dave_jni_vm());
+    assert(*application_info->sourceDir == (apk / "base.apk").string());
+    assert(*application_info->nativeLibraryDir == (root / "lib/arm64-v8a").string());
+    for (size_t i = 0; i < sizeof(split_apks) / sizeof(split_apks[0]); ++i)
+        assert(*(*application_info->splitSourceDirs)[i] == (apk / split_apks[i].file).string());
     auto jni = vm->GetJNIEnv();
     testConstructorReflection(jni);
     testMemberReflection(jni);

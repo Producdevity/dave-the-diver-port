@@ -23,6 +23,7 @@ if [ ! -d "$GAMEDIR" ] && [ -d "/$directory/davethediver" ]; then
 fi
 cd "$GAMEDIR" || exit 1
 exec > >(tee "$GAMEDIR/log.txt") 2>&1
+mkdir -p apk savedata
 
 chmod +x dave-setup tools/setup
 if [ ! -e gamedata ]; then
@@ -33,7 +34,6 @@ if [ ! -e gamedata ]; then
 fi
 
 if ./dave-setup --check gamedata && [ -f dave.aarch64 ]; then
-    mkdir -p savedata
     chmod +x dave.aarch64
     export HOME="$GAMEDIR/savedata"
     export SDL_GAMECONTROLLERCONFIG="$sdl_controllerconfig"

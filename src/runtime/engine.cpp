@@ -1,0 +1,75 @@
+#include "android/runtime.h"
+#include "android/graphics.h"
+#include "managed/player_settings.h"
+#include "engine_loop.h"
+#include <vector>
+#include "managed/input_registry.h"
+#include "managed/volume_registry.h"
+#include "managed/material_adapters.h"
+#include "managed/purchasing.h"
+#include "ui/typography.h"
+#include "ui/restaurant.h"
+#include "ui/mission.h"
+
+static void updateMemoryPressure() {
+    static auto next = std::chrono::steady_clock::time_point{};
+    static int previous = 1;
+    const auto now = std::chrono::steady_clock::now();
+    if (now < next) return;
+    next = now + std::chrono::seconds(1);
+    auto file = std::fopen("/proc/meminfo", "r");
+    if (!file) return;
+    char line[160];
+    unsigned long available = 0;
+    bool found = false;
+    while (std::fgets(line, sizeof(line), file))
+        if (std::sscanf(line, "MemAvailable: %lu kB", &available) == 1) { found = true; break; }
+    std::fclose(file);
+    if (!found) return;
+    const int level = available < 96 * 1024 ? 4 : available < 128 * 1024 ? 3 : available < 192 * 1024 ? 2 : 1;
+    if (level == previous) return;
+    if (level < previous) {
+        const unsigned long boundary = previous == 4 ? 96 : previous == 3 ? 128 : 192;
+        if (available < (boundary + 32) * 1024) return;
+    }
+    dave_android_memory_usage_changed(level);
+    previous = level;
+}
+
+extern "C" void dave_jni_render(ManagedLookup lookup, void (*ready)(unsigned)) {
+    configureInputRegistry(lookup);
+    VolumeRegistry::install(lookup);
+    Typography::install(lookup);
+    RestaurantUI::install(lookup);
+    MissionUI::install(lookup);
+    struct Backend {
+        ManagedLookup lookup;
+        void (*ready)(unsigned);
+        void prepare_surface() { dave_android_prepare_surface(); }
+        void start_renderer() {
+            pthread_setname_np(pthread_self(), "UnityMain");
+            if (!dave_android_start_renderer()) _exit(92);
+        }
+        void push_frame() { dave_android_push_frame(); }
+        void pop_frame() { dave_android_pop_frame(); }
+        bool render_frame() { return dave_android_render_frame(); }
+        void after_frame(unsigned frame) {
+            if (frame == 0) {
+                configureMaterialAdapters(lookup);
+                configureManagedSettings(lookup, dave_android_asset_root());
+                if (ready) ready(frame);
+            }
+            if (frame == 600) configureInputLayoutCache(lookup, false);
+            if (frame % 30 == 0) finishUnavailablePurchasing(lookup);
+        }
+        void stop_renderer() {
+            configureInputLayoutCache(lookup, false);
+            dave_android_stop_renderer(dave_graphics_release_thread);
+        }
+        bool poll_ui(bool initialized) {
+            return dave_android_poll_ui(initialized, initialized ? updateMemoryPressure : nullptr);
+        }
+        void stop_workers() { dave_android_stop_workers(); }
+    } backend{lookup, ready};
+    Engine::run(backend);
+}

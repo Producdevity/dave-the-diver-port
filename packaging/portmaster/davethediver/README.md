@@ -2,9 +2,10 @@
 
 Under development; the packaged port is not playable yet.
 
-Place an ARM64 Android APK, a complete split APK set, or the original extracted
-`assets` and `lib` folders in `davethediver/apk`. Setup prepares these files through
-PortMaster's patcher. Game files are not included. Saves belong in
+Place the complete Android 1.0.35 ARM64 APK set in `davethediver/apk`. Keep the
+original APK names and files after setup; Android services still read them.
+Setup needs about 4 GB of additional storage and runs through PortMaster's
+patcher. Interrupted preparation can be retried. Game files are not included. Saves belong in
 `davethediver/savedata`.
 
 | Firmware | Device | Status |

@@ -15,6 +15,7 @@ Build with Zig 0.14.1:
 tools/zig.sh build -Doptimize=ReleaseSafe
 tools/zig.sh build test fmt-check
 tools/zig.sh build runtime -Doptimize=ReleaseSafe -Dffmpeg-include=/path/to/ffmpeg-4.4-headers
+tools/zig.sh build jni-library -Doptimize=ReleaseSafe -Dsdl-include=/path/to/SDL2/include -Dgraphics-include=/path/to/khronos
 ```
 
 Set `ZIG` if the compiler is not on `PATH`. The default target is Linux ARM64,
@@ -23,8 +24,8 @@ kernel 4.9 or newer. Use `-Dtarget=native` for host-side asset preparation.
 `assets/` and `lib/arm64-v8a/` directories. PortMaster uses `--install` for atomic
 installation and recovery after interruption; `--check <directory>` rejects
 incomplete preparation before launch. The player accepts a prepared game-data
-directory and loads `jni-library.so` beside the executable. Integration of that
-Android service bridge and the complete asset pipeline is still in progress.
+directory and loads `jni-library.so` beside the executable. Integration of the
+remaining scene residency, memory and graphics adapters is still in progress.
 Media extraction uses the firmware's FFmpeg 4.4 libraries; video decoding remains
 unfinished.
 
@@ -36,6 +37,8 @@ audio; the graphics backend supplies the interface in `src/runtime/android/graph
 `tools/zig.sh build graphics graphics-tests -Dsdl-include=/path/to/SDL2/include -Dgraphics-include=/path/to/khronos`
 builds the SDL/EGL backend and controller/surface tests. SDL2 and EGL are loaded
 from the firmware and are not bundled.
+The Khronos header directory must contain `EGL/`, `GLES3/` and `KHR/`.
+`jni-library` builds the bridge, renderer loop and startup adapters from source.
 
 `tools/zig.sh build managed-tests` builds native ARM64 tests for checked hooks
 and managed API failure handling.
