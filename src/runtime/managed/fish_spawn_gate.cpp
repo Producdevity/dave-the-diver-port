@@ -1,10 +1,42 @@
 #include "fish_spawn_gate.h"
+#include <cstring>
+#include <sys/mman.h>
+#include <unistd.h>
 
 extern "C" {
 uintptr_t dave_fish_spawn_resume;
 uintptr_t dave_fish_spawn_default;
 uintptr_t dave_fish_spawn_random;
 uintptr_t dave_fish_spawn_yield;
+}
+
+extern "C" bool dave_install_fish_spawn_gate(uintptr_t base) {
+    if (!base || base % 4 || base > UINTPTR_MAX - 0x6ce23c8)
+        return false;
+    // Android 1.0.35: replace only the allocator-kind branch in MoveNext.
+    const uint32_t expected[] = {0xb9402268, 0x7100051f, 0x54000820, 0x34000a08};
+    const auto address = base + 0x6ce227c;
+    if (std::memcmp(reinterpret_cast<void*>(address), expected, sizeof expected))
+        return false;
+    const auto page_size = size_t(sysconf(_SC_PAGESIZE));
+    if (!page_size || (page_size & (page_size - 1)))
+        return false;
+    const auto page = address & ~(page_size - 1);
+    const auto span = ((address + sizeof expected + page_size - 1) & ~(page_size - 1)) - page;
+    if (mprotect(reinterpret_cast<void*>(page), span, PROT_READ | PROT_WRITE))
+        return false;
+    dave_fish_spawn_resume = base + 0x6ce228c;
+    dave_fish_spawn_random = base + 0x6ce2388;
+    dave_fish_spawn_default = base + 0x6ce23c8;
+    dave_fish_spawn_yield = base + 0x6ce2258;
+    const uint32_t jump[] = {0x58000050, 0xd61f0200};
+    const auto target = reinterpret_cast<uintptr_t>(dave_fish_spawn_gate);
+    std::memcpy(reinterpret_cast<void*>(address), jump, sizeof jump);
+    std::memcpy(reinterpret_cast<void*>(address + 8), &target, sizeof target);
+    __builtin___clear_cache(reinterpret_cast<char*>(address), reinterpret_cast<char*>(address + sizeof expected));
+    if (mprotect(reinterpret_cast<void*>(page), span, PROT_READ | PROT_EXEC))
+        _exit(91);
+    return true;
 }
 
 // The original coroutine keeps the allocator in x19 and the iterator in x20.

@@ -2,6 +2,8 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
 static unsigned permitted;
 static void* expected_owner;
 static void* expected_iterator;
@@ -106,7 +108,44 @@ fixture_yield:
  stp q30,q31,[x16,#480]
  ret
 )ASM");
+static void test_install(){
+ const auto size=size_t(sysconf(_SC_PAGESIZE));
+ auto memory=static_cast<unsigned char*>(mmap(nullptr,size,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0));
+ assert(memory!=MAP_FAILED && size>=4096);
+ const auto base=reinterpret_cast<uintptr_t>(memory)-0x6ce2000;
+ auto code=memory+0x27c;
+ const uint32_t expected[]={0xb9402268,0x7100051f,0x54000820,0x34000a08};
+ assert(!dave_install_fish_spawn_gate(0) && !dave_install_fish_spawn_gate(UINTPTR_MAX));
+ assert(!dave_install_fish_spawn_gate(base+1));
+ for(unsigned i=0;i<4;i++){
+  memcpy(code,expected,sizeof expected);
+  reinterpret_cast<uint32_t*>(code)[i]^=1;
+  unsigned char before[16];memcpy(before,code,sizeof before);
+  assert(!dave_install_fish_spawn_gate(base));
+  assert(!memcmp(code,before,sizeof before));
+  assert(!dave_fish_spawn_resume && !dave_fish_spawn_default && !dave_fish_spawn_random && !dave_fish_spawn_yield);
+ }
+ memcpy(code,expected,sizeof expected);
+ assert(!mprotect(memory,size,PROT_READ|PROT_EXEC));
+ assert(dave_install_fish_spawn_gate(base));
+ const uint32_t jump[]={0x58000050,0xd61f0200};
+ assert(!memcmp(code,jump,sizeof jump));
+ uintptr_t destination;memcpy(&destination,code+8,sizeof destination);
+ assert(destination==reinterpret_cast<uintptr_t>(dave_fish_spawn_gate));
+ assert(dave_fish_spawn_resume==base+0x6ce228c && dave_fish_spawn_random==base+0x6ce2388);
+ assert(dave_fish_spawn_default==base+0x6ce23c8 && dave_fish_spawn_yield==base+0x6ce2258);
+ assert(!dave_install_fish_spawn_gate(base));
+ auto maps=fopen("/proc/self/maps","r");assert(maps);bool protected_code=false;char line[256];
+ while(fgets(line,sizeof line,maps)){
+  unsigned long low,high;char permissions[5];
+  if(sscanf(line,"%lx-%lx %4s",&low,&high,permissions)==3 && reinterpret_cast<uintptr_t>(code)>=low && reinterpret_cast<uintptr_t>(code)<high){
+   assert(!strcmp(permissions,"r-xp"));protected_code=true;
+  }
+ }
+ fclose(maps);assert(protected_code);assert(!munmap(memory,size));
+}
 int main(){
+ test_install();
  alignas(16) unsigned char owner[64]{}, iterator[64]{};
  expected_owner=owner;expected_iterator=iterator;
  dave_fish_spawn_resume=reinterpret_cast<uintptr_t>(fixture_resume);
@@ -120,5 +159,5 @@ int main(){
   assert(fixture_registers[0]==0x2222 && fixture_registers[1]==0x3333);
   for(unsigned v=0;v<32;v++)for(unsigned b=0;b<16;b++)assert(fixture_vectors[v*16+b]==80+v);
  }
- puts("ARM coroutine gate PASS: original branches, owner/iterator, vector registers, bounded stack");
+ puts("ARM coroutine gate PASS: checked installation, original branches, owner/iterator, vector registers");
 }
