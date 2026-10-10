@@ -2,6 +2,34 @@ const std = @import("std");
 const bundle = @import("bundle");
 const allocator = std.testing.allocator;
 
+fn unpack(file: std.fs.File, output: []u8) !void {
+    try file.seekTo(0);
+    var header: [64]u8 = undefined;
+    try file.reader().readNoEof(&header);
+    const info_size = std.mem.readInt(u32, header[38..42], .big);
+    const info = try allocator.alloc(u8, info_size);
+    defer allocator.free(info);
+    try file.reader().readNoEof(info);
+    if (std.mem.readInt(u32, header[46..50], .big) & 0x200 != 0)
+        try file.seekTo(std.mem.alignForward(u64, 64 + info_size, 16));
+    const count = std.mem.readInt(u32, info[16..20], .big);
+    var at: usize = 0;
+    for (0..count) |index| {
+        const entry = info[20 + index * 10 ..][0..10];
+        const raw = std.mem.readInt(u32, entry[0..4], .big);
+        const size = std.mem.readInt(u32, entry[4..8], .big);
+        const compressed = try allocator.alloc(u8, size);
+        defer allocator.free(compressed);
+        try file.reader().readNoEof(compressed);
+        if (std.mem.readInt(u16, entry[8..10], .big) & 63 == 0)
+            @memcpy(output[at..][0..raw], compressed)
+        else
+            try bundle.decodeBlock(compressed, output[at..][0..raw], std.mem.readInt(u16, entry[8..10], .big));
+        at += raw;
+    }
+    try std.testing.expectEqual(output.len, at);
+}
+
 fn rawFixture(file: std.fs.File, data: []const u8) !usize {
     var info = std.ArrayList(u8).init(allocator);
     defer info.deinit();
@@ -45,7 +73,7 @@ test "font export preserves bytes, object tail and other objects across block bo
     @memcpy(data[32..48], "0123456789ABCDEF");
     const source = try tmp.dir.createFile("source", .{ .read = true });
     defer source.close();
-    const start = try rawFixture(source, &data);
+    _ = try rawFixture(source, &data);
     const expected = try bundle.hash(source);
     const output = try tmp.dir.createFile("output", .{ .read = true });
     defer output.close();
@@ -54,8 +82,7 @@ test "font export preserves bytes, object tail and other objects across block bo
     const font = bundle.Font{ .data = 20, .length = 11, .size_offset = 0, .original_size = 36, .tail = 16, .digest = digest };
     try bundle.streamFonts(allocator, source, output, expected, &.{}, &.{font}, tmp.dir);
     var bytes: [64]u8 = undefined;
-    try output.seekTo(start);
-    try output.reader().readNoEof(&bytes);
+    try unpack(output, &bytes);
     try std.testing.expectEqual(@as(u32, 24), std.mem.readInt(u32, bytes[0..4], .little));
     try std.testing.expectEqualSlices(u8, data[4..16], bytes[4..16]);
     try std.testing.expectEqual(@as(u32, 0), std.mem.readInt(u32, bytes[16..20], .little));
@@ -82,7 +109,7 @@ test "smaller objects retain selected fields without moving surrounding objects"
     std.mem.writeInt(u32, data[0..4], 32, .little);
     const source = try tmp.dir.createFile("source", .{ .read = true });
     defer source.close();
-    const start = try rawFixture(source, &data);
+    _ = try rawFixture(source, &data);
     const expected = try bundle.hash(source);
     const output = try tmp.dir.createFile("output", .{ .read = true });
     defer output.close();
@@ -94,8 +121,7 @@ test "smaller objects retain selected fields without moving surrounding objects"
     const object = bundle.ObjectEdit{ .data = 12, .size_offset = 0, .original_size = 32, .parts = &parts };
     try bundle.streamFontsAndObjects(allocator, source, output, expected, &.{}, tmp.dir, &.{object});
     var bytes: [64]u8 = undefined;
-    try output.seekTo(start);
-    try output.reader().readNoEof(&bytes);
+    try unpack(output, &bytes);
     try std.testing.expectEqual(@as(u32, 19), std.mem.readInt(u32, bytes[0..4], .little));
     try std.testing.expectEqualSlices(u8, data[4..20], bytes[4..20]);
     try std.testing.expectEqualStrings("new", bytes[20..23]);
@@ -166,10 +192,12 @@ test "patches across compressed block boundaries and preserves untouched blocks"
         try output.seekTo(0);
         const bytes = try output.readToEndAlloc(allocator, 4096);
         defer allocator.free(bytes);
-        try std.testing.expect(std.mem.endsWith(u8, bytes, "hello world12345AAAAAAAAAAAAabcde\x60SOURCE"));
+        var raw: [39]u8 = undefined;
+        try unpack(output, &raw);
+        try std.testing.expectEqualStrings("hello world12345AAAAAAAAAAAAabcdeSOURCE", &raw);
+        try std.testing.expect(std.mem.endsWith(u8, bytes, "\x60SOURCE"));
         try std.testing.expectEqual(@as(u64, bytes.len), std.mem.readInt(u64, bytes[30..38], .big));
         try std.testing.expectEqual(@as(u16, 0), std.mem.readInt(u16, bytes[64 + 28 ..][0..2], .big));
-        try std.testing.expectEqual(@as(u16, 0), std.mem.readInt(u16, bytes[64 + 38 ..][0..2], .big));
         try std.testing.expectEqual(@as(u16, 2), std.mem.readInt(u16, bytes[64 + 48 ..][0..2], .big));
     }
 }
@@ -262,8 +290,10 @@ test "object patches and type removal share one verified streaming rewrite" {
     try output.seekTo(0);
     const bytes = try output.readToEndAlloc(allocator, 4096);
     defer allocator.free(bytes);
-    try std.testing.expectEqual(@as(u8, 0), bytes[64 + info.items.len + 48 + type_flag]);
-    try std.testing.expect(std.mem.endsWith(u8, bytes, "scene-new-value!"));
+    var rebuilt: [data.len]u8 = undefined;
+    try unpack(output, &rebuilt);
+    try std.testing.expectEqual(@as(u8, 0), rebuilt[48 + type_flag]);
+    try std.testing.expect(std.mem.endsWith(u8, &rebuilt, "scene-new-value!"));
     try std.testing.expectEqual(expected, try bundle.hash(source));
     try std.testing.expectError(error.InvalidPatch, bundle.patchAndStripTypes(allocator, source, output, expected, &.{.{ .offset = 48, .before = "6", .after = "7" }}));
     try std.testing.expectError(error.PatchMismatch, bundle.patchAndStripTypes(allocator, source, output, expected, &.{.{ .offset = 102, .before = "bad", .after = "new" }}));

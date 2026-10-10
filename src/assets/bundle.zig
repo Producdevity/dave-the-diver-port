@@ -73,7 +73,7 @@ fn rewrite(allocator: std.mem.Allocator, source: std.fs.File, destination: std.f
     const at_end = flags & 0x80 != 0;
     try source.seekTo(if (at_end) size - packed_info_size else header_size);
     try source.reader().readNoEof(packed_info);
-    try decompress(packed_info, info, flags);
+    try decodeBlock(packed_info, info, flags);
 
     cursor = .{ .bytes = info };
     _ = try cursor.take(16);
@@ -214,11 +214,11 @@ fn rewrite(allocator: std.mem.Allocator, source: std.fs.File, destination: std.f
         previous_end = change.offset + change.before.len;
     }
 
-    const compressed = try allocator.alloc(u8, largest_compressed);
+    const compressed = try allocator.alloc(u8, @max(largest_compressed, try lz4.bound(largest_raw)));
     defer allocator.free(compressed);
     const raw = try allocator.alloc(u8, largest_raw);
     defer allocator.free(raw);
-    // Keep the original block boundaries and resource bytes. Changed blocks are raw.
+    // Keep the original block boundaries and resource bytes.
     @memset(info[0..16], 0);
     std.mem.writeInt(u32, header[size_offset + 8 ..][0..4], info_size, .big);
     std.mem.writeInt(u32, header[size_offset + 16 ..][0..4], (flags & 0x200) | 0x40, .big);
@@ -237,7 +237,7 @@ fn rewrite(allocator: std.mem.Allocator, source: std.fs.File, destination: std.f
         try source.reader().readNoEof(compressed[0..block.compressed]);
         const block_end = offset + block.raw;
         if (change_index < changes.len and changes[change_index].offset < block_end) {
-            try decompress(compressed[0..block.compressed], raw[0..block.raw], block.flags);
+            try decodeBlock(compressed[0..block.compressed], raw[0..block.raw], block.flags);
             while (change_index < changes.len and changes[change_index].offset < block_end) {
                 const change = changes[change_index];
                 const start = @max(offset, change.offset);
@@ -249,9 +249,11 @@ fn rewrite(allocator: std.mem.Allocator, source: std.fs.File, destination: std.f
                 if (end != change.offset + change.before.len) break;
                 change_index += 1;
             }
-            try destination.writeAll(raw[0..block.raw]);
-            std.mem.writeInt(u32, entry[4..8], block.raw, .big);
-            std.mem.writeInt(u16, entry[8..10], block.flags & ~@as(u16, 0x3f), .big);
+            const encoded = try lz4.encode(raw[0..block.raw], compressed);
+            const smaller = encoded.len < block.raw;
+            try destination.writeAll(if (smaller) encoded else raw[0..block.raw]);
+            std.mem.writeInt(u32, entry[4..8], if (smaller) @intCast(encoded.len) else block.raw, .big);
+            std.mem.writeInt(u16, entry[8..10], (block.flags & ~@as(u16, 0x3f)) | @as(u16, if (smaller) 2 else 0), .big);
         } else try destination.writeAll(compressed[0..block.compressed]);
         offset = block_end;
     }
@@ -289,7 +291,7 @@ fn exportFont(allocator: std.mem.Allocator, source: std.fs.File, data_start: u64
             defer allocator.free(raw);
             try source.seekTo(packed_at);
             try source.reader().readNoEof(compressed);
-            try decompress(compressed, raw, block.flags);
+            try decodeBlock(compressed, raw, block.flags);
             const start = @max(raw_at, font.data);
             const stop = @min(end, font.data + font.length);
             const bytes = raw[@intCast(start - raw_at)..@intCast(stop - raw_at)];
@@ -324,7 +326,7 @@ fn supported(flags: u32) bool {
     };
 }
 
-fn decompress(input: []const u8, output: []u8, flags: u32) !void {
+pub fn decodeBlock(input: []const u8, output: []u8, flags: u32) !void {
     switch (flags & 0x3f) {
         0 => {
             if (input.len != output.len) return error.InvalidBundle;
@@ -378,7 +380,7 @@ fn readRange(allocator: std.mem.Allocator, source: std.fs.File, data_start: u64,
             defer allocator.free(raw);
             try source.seekTo(packed_at);
             try source.reader().readNoEof(compressed);
-            try decompress(compressed, raw, block.flags);
+            try decodeBlock(compressed, raw, block.flags);
             const start = @max(raw_at, offset);
             const stop = @min(end, offset + destination.len);
             const n: usize = @intCast(stop - start);
