@@ -102,7 +102,7 @@ pub fn build(b: *std.Build) void {
             bridge.root_module.strip = true;
             bridge.root_module.addImport("jni_string", b.createModule(.{ .root_source_file = b.path("src/runtime/jni_string.zig") }));
             bridge.addIncludePath(.{ .cwd_relative = graphics_include });
-            bridge.addCSourceFiles(.{ .files = &.{ "src/runtime/android/runtime.cpp", "src/runtime/platform/sdl.cpp", "src/runtime/engine.cpp", "src/runtime/memory/runtime.cpp", "src/runtime/graphics/hooks.cpp" }, .flags = &.{ "-std=c++17", "-DEnableJNIVMGC", "-DEGL_NO_X11", "-O2", "-fno-sanitize=undefined" } });
+            bridge.addCSourceFiles(.{ .files = &.{ "src/runtime/android/runtime.cpp", "src/runtime/platform/sdl.cpp", "src/runtime/engine.cpp", "src/runtime/memory/runtime.cpp", "src/runtime/graphics/hooks.cpp", "src/runtime/catalogue/runtime.cpp", "src/runtime/catalogue/stream.cpp", "src/runtime/catalogue/index.cpp" }, .flags = &.{ "-std=c++17", "-DEnableJNIVMGC", "-DEGL_NO_X11", "-O2", "-fno-sanitize=undefined" } });
             bridge.addCSourceFile(.{ .file = b.path("src/runtime/graphics/compositor.c"), .flags = &.{ "-std=c11", "-O2", "-fno-sanitize=undefined" } });
             addPageCodecSources(bridge, false);
             addAndroidDependencies(b, bridge, sdl_include);
@@ -222,6 +222,15 @@ pub fn build(b: *std.Build) void {
     fmt_step.dependOn(&b.addFmt(.{ .paths = &.{ "build.zig", "src", "tests" }, .check = true }).step);
 
     const device_tests = b.step("device-tests", "Build native ARM64 runtime tests");
+    const catalogue_step = b.step("catalogue-tests", "Build native catalogue reader tests");
+    const catalogue_tests = b.addExecutable(.{ .name = "catalogue-reader-test", .target = target, .optimize = .ReleaseSafe });
+    catalogue_tests.addCSourceFile(.{ .file = b.path("tests/catalogue_reader_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
+    catalogue_tests.addIncludePath(b.path("src/runtime"));
+    catalogue_tests.linkLibCpp();
+    catalogue_tests.linkLibC();
+    const install_catalogue_tests = b.addInstallArtifact(catalogue_tests, .{});
+    catalogue_step.dependOn(&install_catalogue_tests.step);
+    device_tests.dependOn(&install_catalogue_tests.step);
     const camera_step = b.step("camera-tests", "Build native camera option lifecycle tests");
     const native_camera_tests = b.addTest(.{ .name = "camera-options-test", .root_source_file = b.path("src/runtime/camera_options.zig"), .target = target, .optimize = .ReleaseSafe });
     const install_camera_tests = b.addInstallArtifact(native_camera_tests, .{});

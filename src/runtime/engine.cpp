@@ -12,6 +12,7 @@
 #include "ui/mission.h"
 #include "memory/runtime.h"
 #include "graphics/runtime.h"
+#include "catalogue/runtime.h"
 
 static void updateMemoryPressure() {
     static auto next = std::chrono::steady_clock::time_point{};
@@ -41,6 +42,7 @@ static void updateMemoryPressure() {
 extern "C" void dave_jni_render(ManagedLookup lookup, void (*ready)(unsigned)) {
     MemoryRuntime::install(lookup);
     dave_camera_install(lookup);
+    CatalogueRuntime::install(lookup, dave_android_asset_root());
     configureInputRegistry(lookup);
     VolumeRegistry::install(lookup);
     Typography::install(lookup);
