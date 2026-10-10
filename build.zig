@@ -44,7 +44,7 @@ pub fn build(b: *std.Build) void {
     managed_tests.linkLibC();
     managed_test_step.dependOn(&b.addInstallArtifact(managed_tests, .{}).step);
     const managed_scene_tests = b.addExecutable(.{ .name = "scene-test", .target = target, .optimize = .ReleaseSafe });
-    managed_scene_tests.addCSourceFile(.{ .file = b.path("tests/scene_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
+    managed_scene_tests.addCSourceFiles(.{ .files = &.{ "tests/scene_test.cpp", "tests/scene_state_peer.cpp" }, .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
     managed_scene_tests.linkLibCpp();
     managed_scene_tests.linkLibC();
     managed_test_step.dependOn(&b.addInstallArtifact(managed_scene_tests, .{}).step);
@@ -102,7 +102,8 @@ pub fn build(b: *std.Build) void {
             bridge.root_module.strip = true;
             bridge.root_module.addImport("jni_string", b.createModule(.{ .root_source_file = b.path("src/runtime/jni_string.zig") }));
             bridge.addIncludePath(.{ .cwd_relative = graphics_include });
-            bridge.addCSourceFiles(.{ .files = &.{ "src/runtime/android/runtime.cpp", "src/runtime/platform/sdl.cpp", "src/runtime/engine.cpp" }, .flags = &.{ "-std=c++17", "-DEnableJNIVMGC", "-DEGL_NO_X11", "-O2", "-fno-sanitize=undefined" } });
+            bridge.addCSourceFiles(.{ .files = &.{ "src/runtime/android/runtime.cpp", "src/runtime/platform/sdl.cpp", "src/runtime/engine.cpp", "src/runtime/memory/runtime.cpp" }, .flags = &.{ "-std=c++17", "-DEnableJNIVMGC", "-DEGL_NO_X11", "-O2", "-fno-sanitize=undefined" } });
+            addPageCodecSources(bridge, false);
             addAndroidDependencies(b, bridge, sdl_include);
             bridge.linker_allow_shlib_undefined = false;
             bridge_step.dependOn(&b.addInstallArtifact(bridge, .{ .dest_dir = .{ .override = .bin }, .dest_sub_path = "jni-library.so" }).step);
@@ -279,6 +280,14 @@ pub fn build(b: *std.Build) void {
     const install_pressure = b.addInstallArtifact(pressure_tests, .{});
     cache_step.dependOn(&install_pressure.step);
     device_tests.dependOn(&install_pressure.step);
+    const cache_policy_tests = b.addExecutable(.{ .name = "cache-policy-test", .target = target, .optimize = .ReleaseSafe });
+    cache_policy_tests.addCSourceFile(.{ .file = b.path("tests/cache_policy_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
+    cache_policy_tests.linkLibCpp();
+    cache_policy_tests.linkLibC();
+    cache_policy_tests.root_module.strip = true;
+    const install_cache_policy = b.addInstallArtifact(cache_policy_tests, .{});
+    cache_step.dependOn(&install_cache_policy.step);
+    device_tests.dependOn(&install_cache_policy.step);
     const page_tests = b.addTest(.{ .name = "resident-pages-test", .root_source_file = b.path("src/runtime/resident_pages.zig"), .target = target, .optimize = .ReleaseSafe });
     const install_pages = b.addInstallArtifact(page_tests, .{});
     device_tests.dependOn(&install_pages.step);

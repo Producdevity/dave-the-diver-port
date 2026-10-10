@@ -1,0 +1,127 @@
+#include "../src/runtime/memory/cache_policy.h"
+#include <cassert>
+#include <cstdio>
+
+struct Backend {
+    bool metadata = false, managed = false;
+    size_t saving = 0;
+    unsigned installs = 0, growth = 0, repacks = 0, collector = 0, full = 0, batches = 0;
+    bool metadata_active() const { return metadata; }
+    bool managed_active() const { return managed; }
+    size_t metadata_saving() const { return saving; }
+    void install_metadata() { metadata = true; }
+    void install_managed() {
+        managed = true;
+        ++installs;
+    }
+    void grow_managed() { ++growth; }
+    void repack_managed() { ++repacks; }
+    void repack_collector() { ++collector; }
+    void repack_metadata() { ++full; }
+    void step_metadata(size_t pages, uint64_t nanoseconds) {
+        assert(pages == 128 && nanoseconds == 3000000);
+        ++batches;
+    }
+};
+using Clock = std::chrono::steady_clock;
+static auto time(unsigned milliseconds) { return Clock::time_point(std::chrono::milliseconds(milliseconds)); }
+
+static void startup_and_collector_ordering() {
+    Backend backend;
+    MemoryCache::Coordinator<Backend> policy(backend);
+    MemoryCache::Scene scene{true, false, true, false, 1};
+    policy.poll(570, scene, 256 * 1024, time(20000));
+    assert(!backend.metadata && !backend.managed);
+    scene.collector_disabled = true;
+    policy.poll(600, scene, 256 * 1024, time(20000));
+    assert(!backend.metadata);
+    scene.collector_disabled = false;
+    scene.changing = true;
+    policy.poll(630, scene, 256 * 1024, time(20000));
+    assert(!backend.metadata);
+    scene.changing = false;
+    scene.lobby = false;
+    policy.poll(660, scene, 256 * 1024, time(20000));
+    assert(!backend.metadata);
+    scene.lobby = true;
+    policy.poll(690, scene, 256 * 1024, time(20000));
+    assert(backend.metadata && !backend.managed);
+    policy.poll(696, scene, 256 * 1024, time(20200));
+    assert(!backend.managed);
+    policy.poll(720, scene, 256 * 1024, time(20600));
+    assert(!backend.managed);
+    policy.poll(726, scene, 256 * 1024, time(20800));
+    assert(backend.installs == 1);
+    const auto collector = backend.collector;
+    scene.collector_disabled = true;
+    scene.generation = 2;
+    policy.poll(732, scene, 64 * 1024, time(21000));
+    assert(backend.full == 0 && backend.growth == 0 && backend.collector == collector);
+    scene.collector_disabled = false;
+    policy.poll(756, scene, 256 * 1024, time(22000));
+    assert(backend.repacks == 0);
+    policy.poll(762, scene, 256 * 1024, time(22200));
+    assert(backend.installs == 1 && backend.repacks == 1);
+}
+
+static void loading_tail_and_growth_cadence() {
+    Backend backend;
+    backend.metadata = backend.managed = true;
+    MemoryCache::Coordinator<Backend> policy(backend);
+    MemoryCache::Scene scene{true, true, false, false, 1};
+    policy.poll(600, scene, 128 * 1024, time(20000));
+    assert(backend.growth == 1 && backend.full == 1 && backend.batches == 0);
+    scene.changing = false;
+    policy.poll(606, scene, 128 * 1024, time(20200));
+    assert(policy.loading(606) && backend.growth == 1 && backend.full == 1);
+    policy.poll(612, scene, 128 * 1024, time(20600));
+    assert(backend.growth == 2);
+    policy.poll(618, scene, 100 * 1024, time(20700));
+    assert(backend.growth == 3);
+    policy.poll(630, scene, 128 * 1024, time(23000));
+    assert(!policy.loading(630) && backend.batches == 1 && backend.repacks == 1);
+    assert(backend.growth == 3);
+}
+
+static void pressure_preserves_headroom_and_bounds_work() {
+    Backend backend;
+    backend.metadata = backend.managed = true;
+    backend.saving = 48 * 1024 * 1024;
+    MemoryCache::Coordinator<Backend> policy(backend);
+    MemoryCache::Scene scene{true, false, false, false, 0};
+    policy.poll(600, scene, 160 * 1024, time(20000));
+    assert(backend.batches == 0);
+    backend.saving = 0;
+    policy.poll(606, scene, 160 * 1024, time(20200));
+    assert(backend.batches == 1);
+    policy.poll(612, scene, 200 * 1024, time(20400));
+    assert(backend.batches == 2);
+    policy.poll(618, scene, 224 * 1024, time(20600));
+    assert(backend.batches == 2);
+    policy.poll(624, scene, 200 * 1024, time(20800));
+    assert(backend.batches == 2);
+    scene.known = false;
+    policy.poll(630, scene, 128 * 1024, time(23000));
+    assert(backend.full == 1 && backend.batches == 2);
+    assert(MemoryCache::metadata_target(95 * 1024, false) == 72 * 1024 * 1024);
+    assert(MemoryCache::metadata_target(96 * 1024, false) == 64 * 1024 * 1024);
+    assert(MemoryCache::metadata_target(128 * 1024, true) == 56 * 1024 * 1024);
+}
+
+static void reset_window() {
+    MemoryCache::LoadingWindow window;
+    window.observe(true, 1, 1000);
+    assert(window.active(1029) && !window.active(1030));
+    window.observe(false, 1, 0);
+    assert(!window.active(0));
+    window.observe(false, 2, 6);
+    assert(window.active(6) && !window.active(36));
+}
+
+int main() {
+    startup_and_collector_ordering();
+    loading_tail_and_growth_cadence();
+    pressure_preserves_headroom_and_bounds_work();
+    reset_window();
+    std::puts("PASS cache startup, collector ordering, loading growth and bounded pressure recovery");
+}

@@ -4,16 +4,16 @@
 #include <cmath>
 namespace SceneWindow {
 using namespace SceneObjects;
-static bool enabled;
-static bool (*before_navigation)();
-static void (*before_load)();
-static void (*after_operation)();
-static unsigned cache_seen;
-static uintptr_t pending;
-static int pending_id;
-static unsigned pending_frame;
-static bool pending_load;
-static uintptr_t loader_weak, player_weak;
+inline bool enabled;
+inline bool (*before_navigation)();
+inline void (*before_load)();
+inline void (*after_operation)();
+inline unsigned cache_seen;
+inline uintptr_t pending;
+inline int pending_id;
+inline unsigned pending_frame;
+inline bool pending_load;
+inline uintptr_t loader_weak, player_weak;
 static void clear_reference(uintptr_t& weak) {
     if (weak)
         SceneObjects::release(weak);

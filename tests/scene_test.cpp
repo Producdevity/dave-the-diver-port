@@ -131,9 +131,16 @@ static void identifier_guards() {
         assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 91);
     }
 }
+bool scene_state_shared(uintptr_t, unsigned, uintptr_t);
 int main() {
     Managed::lookup = lookup;
     weak_lifetimes();
     identifier_guards();
+    SceneResidency::initial_cache = 123;
+    SceneResidency::cache_generation = 7;
+    SceneWindow::pending = 456;
+    assert(scene_state_shared(123, 7, 456));
+    SceneResidency::initial_cache = SceneWindow::pending = 0;
+    assert(scene_state_shared(0, 7, 0));
     std::puts("PASS scene object reuse, unloaded/destroyed/inactive references and identifier bounds");
 }

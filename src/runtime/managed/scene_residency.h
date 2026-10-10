@@ -4,11 +4,11 @@
 
 namespace SceneResidency {
 using namespace SceneObjects;
-static uintptr_t base;
-static void* cache_type;
-static uintptr_t initial_cache;
-static unsigned cache_generation;
-static void* (*original_enumerator)(void*, void*);
+inline uintptr_t base;
+inline void* cache_type;
+inline uintptr_t initial_cache;
+inline unsigned cache_generation;
+inline void* (*original_enumerator)(void*, void*);
 static void* enumerate(void* self, void* info) {
     auto caller = reinterpret_cast<uintptr_t>(__builtin_return_address(0)) - base;
     auto original = original_enumerator(self, info);

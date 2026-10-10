@@ -10,6 +10,7 @@
 #include "ui/typography.h"
 #include "ui/restaurant.h"
 #include "ui/mission.h"
+#include "memory/runtime.h"
 
 static void updateMemoryPressure() {
     static auto next = std::chrono::steady_clock::time_point{};
@@ -37,6 +38,7 @@ static void updateMemoryPressure() {
 }
 
 extern "C" void dave_jni_render(ManagedLookup lookup, void (*ready)(unsigned)) {
+    MemoryRuntime::install(lookup);
     configureInputRegistry(lookup);
     VolumeRegistry::install(lookup);
     Typography::install(lookup);
@@ -61,6 +63,7 @@ extern "C" void dave_jni_render(ManagedLookup lookup, void (*ready)(unsigned)) {
             }
             if (frame == 600) configureInputLayoutCache(lookup, false);
             if (frame % 30 == 0) finishUnavailablePurchasing(lookup);
+            MemoryRuntime::poll(frame);
         }
         void stop_renderer() {
             configureInputLayoutCache(lookup, false);

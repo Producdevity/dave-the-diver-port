@@ -102,11 +102,9 @@ pub fn run(data_directory: []const u8) !void {
     defer allocator.free(apk_directory);
     set_apks(apk_directory);
     const vm_handle = prepare();
-    if (std.posix.getenv("DAVE_MANAGED_POINTERFREE_CACHE") != null) {
-        managed_memory_operation = bridge.lookup(@typeInfo(@TypeOf(managed_memory_operation)).optional.child, "dave_managed_memory_operation") orelse return error.MissingManagedMemoryBridge;
-        const ready = bridge.lookup(*const fn () callconv(.c) void, "dave_managed_memory_bridge_ready") orelse return error.MissingManagedMemoryBridge;
-        ready();
-    }
+    managed_memory_operation = bridge.lookup(@typeInfo(@TypeOf(managed_memory_operation)).optional.child, "dave_managed_memory_operation") orelse return error.MissingManagedMemoryBridge;
+    const ready = bridge.lookup(*const fn () callconv(.c) void, "dave_managed_memory_bridge_ready") orelse return error.MissingManagedMemoryBridge;
+    ready();
     const start = bridge.lookup(*const fn () callconv(.c) void, "dave_graphics_init") orelse return error.MissingGraphics;
     start();
     const sensor_count = bridge.lookup(*const fn () callconv(.c) c_int, "dave_sensor_count") orelse return error.MissingSensorInventory;
