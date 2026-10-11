@@ -249,6 +249,8 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(lz4_tests).step);
     const shader_tests = b.addTest(.{ .root_source_file = b.path("src/assets/shader_blob.zig"), .target = b.graph.host });
     test_step.dependOn(&b.addRunArtifact(shader_tests).step);
+    const asset_resource_tests = b.addTest(.{ .root_source_file = b.path("src/assets/resources.zig"), .target = b.graph.host });
+    test_step.dependOn(&b.addRunArtifact(asset_resource_tests).step);
     const unity_tests = b.addTest(.{ .root_source_file = b.path("src/runtime/unity.zig"), .target = b.graph.host });
     test_step.dependOn(&b.addRunArtifact(unity_tests).step);
     const loading_tests = b.addTest(.{ .root_source_file = b.path("src/runtime/loading_window.zig"), .target = b.graph.host });
@@ -445,6 +447,8 @@ pub fn build(b: *std.Build) void {
     const native_catalogue_tests = b.addTest(.{ .name = "catalogue-test", .root_source_file = b.path("tests/catalogue_test.zig"), .target = target, .optimize = .ReleaseSafe });
     native_catalogue_tests.root_module.addImport("catalogue", b.createModule(.{ .root_source_file = b.path("src/assets/catalogue.zig") }));
     device_tests.dependOn(&b.addInstallArtifact(native_catalogue_tests, .{}).step);
+    const native_asset_resource_tests = b.addTest(.{ .name = "asset-resources-test", .root_source_file = b.path("src/assets/resources.zig"), .target = target, .optimize = .ReleaseSafe });
+    device_tests.dependOn(&b.addInstallArtifact(native_asset_resource_tests, .{}).step);
     const native_catalogue_string_tests = b.addTest(.{ .name = "catalogue-strings-test", .root_source_file = b.path("tests/catalogue_strings_test.zig"), .target = target, .optimize = .ReleaseSafe });
     native_catalogue_string_tests.root_module.addImport("catalogue_strings", b.createModule(.{ .root_source_file = b.path("src/assets/catalogue_strings.zig") }));
     device_tests.dependOn(&b.addInstallArtifact(native_catalogue_string_tests, .{}).step);

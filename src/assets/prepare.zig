@@ -56,15 +56,7 @@ pub fn prepare(directory: std.fs.Dir) !void {
     try @import("terrain.zig").prepare(directory);
     try @import("portrait.zig").prepare(directory);
     // Unity resolves loose resources against the active data pack after startup.
-    const resources = [_][]const u8{ "Resources/unity default resources", "resources.resource", "sharedassets0.resource" };
-    try directory.makePath("UnityDataAssetPack/assets/bin/Data/Resources");
-    for (resources) |name| {
-        var from_buffer: [128]u8 = undefined;
-        var to_buffer: [128]u8 = undefined;
-        const from = try std.fmt.bufPrint(&from_buffer, "assets/bin/Data/{s}", .{name});
-        const to = try std.fmt.bufPrint(&to_buffer, "UnityDataAssetPack/assets/bin/Data/{s}", .{name});
-        try directory.copyFile(from, directory, to, .{});
-    }
+    try @import("resources.zig").prepare(directory);
 }
 
 pub fn prepareSceneLayouts(directory: std.fs.Dir) !void {
