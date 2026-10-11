@@ -29,6 +29,19 @@ Open PortMaster from the device frontend to install it, then launch DAVE THE
 DIVER from Ports. Place the complete supported APK set in `davethediver/apk`;
 the first launch prepares the game through PortMaster's patcher.
 
+To copy the installed game from an Android phone, enable USB debugging, connect
+it by USB and accept the debugging prompt. With Android platform-tools and
+Python 3.11 or newer installed, run:
+
+```sh
+adb devices -l
+python3 tools/pull-apks.py PHONE_SERIAL dave-apk
+```
+
+Use the phone's serial from the device list. The script copies and verifies the
+complete APK set from that phone into a new directory. Copy all resulting APKs
+to `davethediver/apk` on the handheld; no phone save files are needed.
+
 Build individual components and run checks with:
 
 ```sh
