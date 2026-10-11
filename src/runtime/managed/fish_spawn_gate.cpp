@@ -13,7 +13,7 @@ uintptr_t dave_fish_spawn_yield;
 extern "C" bool dave_install_fish_spawn_gate(uintptr_t base) {
     if (!base || base % 4 || base > UINTPTR_MAX - 0x7353160)
         return false;
-    // Android 1.0.35: replace only the allocator-kind branch in MoveNext.
+    // Android 1.0.41: replace only the allocator-kind branch in MoveNext.
     const uint32_t expected[] = {0xb9402268, 0x7100051f, 0x54000820, 0x34000a08};
     const auto address = base + 0x7353014;
     if (std::memcmp(reinterpret_cast<void*>(address), expected, sizeof expected))

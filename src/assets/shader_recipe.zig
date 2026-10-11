@@ -112,7 +112,7 @@ pub const banks = [_]Bank{
         .{ .id = 9078852998451053582, .prefix = 12432, .blob = 12508, .tail = 22992, .size = 23044 },
         .{ .id = 9090040883248174706, .prefix = 12160, .blob = 12236, .tail = 22568, .size = 22620 },
     } },
-    .{ .path = "UnityDataAssetPack/assets/bin/Data/datapack.unity3d", .hash = hash("74eb6713b5c01b308133dd7fd895b5de04b9d0a4ce577382a9d37f88ffa03fab"), .objects = &.{
+    .{ .path = "UnityDataAssetPack/assets/bin/Data/datapack.unity3d", .hash = hash("55f7e388859bc05a42088ded2d818f8a6e5fa4d325db7192bf9f1233a3bf22b4"), .objects = &.{
         .{ .id = 674, .prefix = 1424, .blob = 1500, .tail = 1512, .size = 1564 },
         .{ .id = 675, .prefix = 20360, .blob = 20436, .tail = 107980, .size = 108032 },
         .{ .id = 676, .prefix = 5484, .blob = 5560, .tail = 21596, .size = 21636 },

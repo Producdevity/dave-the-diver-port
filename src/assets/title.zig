@@ -6,7 +6,7 @@ const name = "f2ab152a90f2533f928b282a0f30b5db.bundle";
 const node_name = "CAB-c67a869e4e0bc9c3e82d3e280e7459fe";
 const hash = value: {
     var bytes: [32]u8 = undefined;
-    _ = std.fmt.hexToBytes(&bytes, "2fb281deabe634416b342f2ba814c9f62b41cad932dc0e8d9c93287064fee20e") catch unreachable;
+    _ = std.fmt.hexToBytes(&bytes, "bbc125d206f85ad37b41832f96c6c7505166ccd1f477d0fc1ad97b15f391d933") catch unreachable;
     break :value bytes;
 };
 
@@ -34,10 +34,10 @@ pub fn convert(allocator: std.mem.Allocator, input: std.fs.File, output: std.fs.
     const index = selected orelse return error.InvalidTitle;
     var file = try serialized.File.open(allocator, &source, source.nodes[index]);
     defer file.deinit();
-    if (file.objects.len != 9656) return error.InvalidTitle;
-    const panel = try file.find(1370);
-    const duplicate = try file.find(6571);
-    const retained = try file.find(6497);
+    if (file.objects.len != 9822) return error.InvalidTitle;
+    const panel = try file.find(1391);
+    const duplicate = try file.find(6685);
+    const retained = try file.find(6611);
     if (panel.class != 1 or panel.size != 95 or duplicate.class != 114 or retained.class != 114 or
         duplicate.size != 148 or retained.size != 148) return error.InvalidTitle;
     var first: [148]u8 = undefined;

@@ -1,4 +1,4 @@
-// Android 1.0.35: keep common Vorbis sound effects compressed.
+// Android 1.0.41: keep common Vorbis sound effects compressed.
 // Offsets identify AudioClip.m_LoadType in uncompressed bundle data.
 pub const banks = [_]struct { name: []const u8, hash: []const u8, offsets: []const u64 }{
     .{
@@ -130,7 +130,7 @@ pub const banks = [_]struct { name: []const u8, hash: []const u8, offsets: []con
     },
     .{
         .name = "baa63b89e2eb2021984c92801f550cdb.bundle",
-        .hash = "c9e46c64b95c59e839829ff6409be0735529fe41641f201e40b3b0f1a20ba928",
+        .hash = "0e3fc2909c42a84894da63f75f811e7d277c07540a9215aa32deedc2e843df40",
         .offsets = &.{
             1769396,
         },
@@ -165,7 +165,7 @@ pub const banks = [_]struct { name: []const u8, hash: []const u8, offsets: []con
     },
     .{
         .name = "f59bdb38c70c97db7764de89fdca3c46.bundle",
-        .hash = "14edd6e31aad132879acae247b6b13107bbc517fdc7bec54b86e2fe7f479b2ea",
+        .hash = "7a7bc3547c2411c801f0f23528f31bc1ad69fc7ed1d4bdc1738a222b06f41a84",
         .offsets = &.{
             874528, 1052832,
         },

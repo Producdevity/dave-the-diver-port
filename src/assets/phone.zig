@@ -14,7 +14,7 @@ const external_id = 85;
 pub const bundle_name = "289af80ca492027a13e12090206a1679.bundle";
 pub const expected = hash: {
     var bytes: [32]u8 = undefined;
-    _ = std.fmt.hexToBytes(&bytes, "af7636559d2d1d5113c2f149da306715c5f2acc8bfcc19b5bbbf855462981cf0") catch unreachable;
+    _ = std.fmt.hexToBytes(&bytes, "d47888479707c2fb26b0b1c0005c834af61e882e619b6cca5155272238020474") catch unreachable;
     break :hash bytes;
 };
 
@@ -48,7 +48,7 @@ pub fn split(allocator: std.mem.Allocator, input: std.fs.File, shell: std.fs.Fil
     defer allocator.free(original);
     try file.read(object, 0, original);
     const parsed = try AssetBundle.parse(original);
-    if (parsed.preloads.len != 45144 * 12 or parsed.containers[0].count != 46 or parsed.containers[1].count != 45098)
+    if (parsed.preloads.len != 45313 * 12 or parsed.containers[0].count != 46 or parsed.containers[1].count != 45267)
         return error.InvalidPhoneBundle;
     const metadata = try allocator.alloc(u8, 48 + file.metadata_size);
     defer allocator.free(metadata);
@@ -229,7 +229,7 @@ const AssetBundle = struct {
         try writer.writeAll(self.dependencies);
         if (app) try writeString(writer, &stream, "cab-d0a7e923a6b6c99a6838bb2d87446996");
         try writer.writeAll(self.tail);
-        if (!app and (counts[0] != 46 or counts[1] != 4583)) return error.InvalidPhoneBundle;
+        if (!app and (counts[0] != 46 or counts[1] != 4749)) return error.InvalidPhoneBundle;
         return buffer[0..stream.pos];
     }
 };
