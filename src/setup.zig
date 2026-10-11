@@ -29,6 +29,13 @@ fn prepare() !void {
 const prepared_marker = "DAVE THE DIVER Android 1.0.35; asset recipe 10\n";
 const stage_marker = "DAVE THE DIVER PortMaster setup\n";
 
+fn writeStageMarker(directory: std.fs.Dir) !void {
+    const marker = try directory.createFile(".portmaster-setup", .{ .exclusive = true });
+    defer marker.close();
+    try marker.writeAll(stage_marker);
+    try marker.sync();
+}
+
 fn markerMatches(directory: std.fs.Dir, name: [:0]const u8, expected: []const u8) !bool {
     const fd = std.posix.openat(directory.fd, name, .{ .ACCMODE = .RDONLY, .NOFOLLOW = true, .CLOEXEC = true }, 0) catch |err| switch (err) {
         error.FileNotFound => return false,
@@ -132,10 +139,7 @@ fn install(allocator: std.mem.Allocator, input: []const u8, output: []const u8) 
     errdefer discardIncomplete(staging);
     var directory = try std.fs.cwd().openDir(staging, .{});
     defer directory.close();
-    var marker = try directory.createFile(".portmaster-setup", .{ .exclusive = true });
-    defer marker.close();
-    try marker.writeAll(stage_marker);
-    try marker.sync();
+    try writeStageMarker(directory);
     const payload = try std.fs.path.join(allocator, &.{ staging, "gamedata" });
     defer allocator.free(payload);
     try prepareDirectory(input, payload);
@@ -307,4 +311,18 @@ test "incomplete split set fails validation" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     try std.testing.expectError(error.MissingAssetPack, validate(tmp.dir));
+}
+
+test "staging marker is closed before directory cleanup" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.makeDir("stage");
+    {
+        var stage = try tmp.dir.openDir("stage", .{});
+        defer stage.close();
+        try writeStageMarker(stage);
+        try std.testing.expect(try markerMatches(stage, ".portmaster-setup", stage_marker));
+    }
+    try tmp.dir.deleteTree("stage");
+    try std.testing.expectError(error.FileNotFound, tmp.dir.openDir("stage", .{}));
 }
