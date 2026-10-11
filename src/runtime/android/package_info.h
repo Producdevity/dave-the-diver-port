@@ -5,7 +5,7 @@ class PackageManager : public jnivm::Object {};
 class PackageInfo : public jnivm::Object {
 public:
     std::shared_ptr<jnivm::String> packageName, versionName;
-    jint versionCode = 141;
+    jint versionCode = 171;
     // APK metadata has no Android installation history.
     jlong firstInstallTime = 0;
     std::shared_ptr<ApplicationInfo> applicationInfo;
@@ -120,7 +120,7 @@ static void registerPackageInfo(jnivm::ENV* env) {
         auto result = std::make_shared<PackageInfo>();
         result->clazz = e->GetClass("android/content/pm/PackageInfo");
         result->packageName = std::make_shared<jnivm::String>("com.mintrocket.drmobile");
-        result->versionName = std::make_shared<jnivm::String>("1.0.35");
+        result->versionName = std::make_shared<jnivm::String>("1.0.41");
         result->applicationInfo = applicationInfo(flags);
         return result;
     });

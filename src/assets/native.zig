@@ -4,13 +4,13 @@ const bundle = @import("bundle.zig");
 const Patch = struct { offset: u64, before: [4]u8 };
 const nop = "\x1f\x20\x03\xd5";
 const phone_labels = [_]Patch{
-    .{ .offset = 112613028, .before = .{ 0x4a, 0x2f, 0x3d, 0x95 } },
-    .{ .offset = 127321564, .before = .{ 0x7c, 0x13, 0x05, 0x95 } },
-    .{ .offset = 127323528, .before = .{ 0x91, 0x11, 0x05, 0x95 } },
+    .{ .offset = 119372696, .before = .{ 0x10, 0xc8, 0x52, 0x95 } },
+    .{ .offset = 134841196, .before = .{ 0x1b, 0xc6, 0x17, 0x95 } },
+    .{ .offset = 134843160, .before = .{ 0x30, 0xc4, 0x17, 0x95 } },
 };
 const source_hash = hash: {
     var bytes: [32]u8 = undefined;
-    _ = std.fmt.hexToBytes(&bytes, "549d99fdce8e04de71c5cf17ff86ba6e9767184962b10b365536dd7bcbad96af") catch unreachable;
+    _ = std.fmt.hexToBytes(&bytes, "9c4bbb9410f43a7d0fa9d02cd30adec449c3d6d602c17799b752a501cd8b2d9b") catch unreachable;
     break :hash bytes;
 };
 
