@@ -9,16 +9,37 @@ input before extracting and preparing graphics, audio and interface assets.
 Unknown versions fail without leaving a partial installation. Input files and
 existing installations remain unchanged.
 
-Build with Zig 0.14.1:
+Prepare the pinned Zig 0.14.1 toolchain and build headers once:
+
+```sh
+tools/bootstrap.sh
+```
+
+Build and package the current source, then queue it for PortMaster on a device:
+
+```sh
+PORTMASTER_NEW=/path/to/PortMaster-New tools/zig.sh build package -Doptimize=ReleaseSafe
+tools/deploy.sh spruce-flip zig-out/davethediver.zip
+```
+
+Replace `spruce-flip` with another SSH host for Spruce, muOS, KNULLI, ROCKNIX,
+dArkOS or AmberELEC. The package build
+runs the official PortMaster checks and produces `zig-out/davethediver.zip`.
+Open PortMaster from the device frontend to install it, then launch DAVE THE
+DIVER from Ports. Place the complete supported APK set in `davethediver/apk`;
+the first launch prepares the game through PortMaster's patcher.
+
+Build individual components and run checks with:
 
 ```sh
 tools/zig.sh build -Doptimize=ReleaseSafe
 tools/zig.sh build test fmt-check
-tools/zig.sh build runtime -Doptimize=ReleaseSafe -Dffmpeg-include=/path/to/ffmpeg-4.4-headers
-tools/zig.sh build jni-library -Doptimize=ReleaseSafe -Dsdl-include=/path/to/SDL2/include -Dgraphics-include=/path/to/khronos
+tools/zig.sh build runtime jni-library -Doptimize=ReleaseSafe
 ```
 
-Set `ZIG` if the compiler is not on `PATH`. The default target is Linux ARM64,
+Set `ZIG` to use another Zig 0.14.1 executable. Header paths can be overridden
+with `-Dffmpeg-include`, `-Dsdl-include` and `-Dgraphics-include`.
+The default target is Linux ARM64,
 kernel 4.9 or newer. Use `-Dtarget=native` for host-side asset preparation.
 `dave-setup <input-directory> <new-output-directory>` accepts APKs or extracted
 `assets/` and `lib/arm64-v8a/` directories. PortMaster uses `--install` for atomic
@@ -53,10 +74,3 @@ The trust-store tests require OpenSSL.
 coordination and memory thresholds.
 Run `python3 tests/setup_test.py <host-dave-setup>` for extraction regressions.
 Tests do not establish complete gameplay or physical audio compatibility.
-
-Packaging uses `tools/package-portmaster.sh` and the official PortMaster-New
-builder selected by `PORTMASTER_NEW`. A working player, service bridge and game
-screenshots are required for an installable release.
-`tools/deploy.sh <ssh-host> <archive>` queues an archive in PortMaster's autoinstall
-directory on Spruce, muOS, KNULLI, ROCKNIX, dArkOS or AmberELEC. Open PortMaster
-through the device frontend to install it.

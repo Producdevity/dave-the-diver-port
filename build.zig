@@ -101,14 +101,14 @@ pub fn build(b: *std.Build) void {
     const graphics_step = b.step("graphics", "Build the firmware SDL/EGL backend");
     const bridge_step = b.step("jni-library", "Build the Unity JNI bridge from maintained source");
     const graphics_test_step = b.step("graphics-tests", "Build native surface and controller regression tests");
-    if (b.option([]const u8, "sdl-include", "Directory containing firmware-compatible SDL2 headers")) |sdl_include| {
+    if (headerPath(b, "sdl-include", "Directory containing firmware-compatible SDL2 headers", ".tools/deps/sdl2/include")) |sdl_include| {
         const graphics_tests = b.addExecutable(.{ .name = "graphics-test", .target = target, .optimize = .ReleaseSafe });
         graphics_tests.addIncludePath(.{ .cwd_relative = sdl_include });
         graphics_tests.addCSourceFile(.{ .file = b.path("tests/graphics_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
         graphics_tests.linkLibCpp();
         graphics_tests.linkLibC();
         graphics_test_step.dependOn(&b.addInstallArtifact(graphics_tests, .{}).step);
-        if (b.option([]const u8, "graphics-include", "Directory containing Khronos EGL and GLES3 headers")) |graphics_include| {
+        if (headerPath(b, "graphics-include", "Directory containing Khronos EGL and GLES3 headers", ".tools/deps/khronos")) |graphics_include| {
             const graphics = b.addStaticLibrary(.{ .name = "dave-graphics", .target = target, .optimize = optimize });
             graphics.root_module.pic = true;
             graphics.addIncludePath(.{ .cwd_relative = sdl_include });
@@ -179,9 +179,10 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     addPortraitSources(b, setup);
-    b.installArtifact(setup);
+    const install_setup = b.addInstallArtifact(setup, .{});
+    b.getInstallStep().dependOn(&install_setup.step);
     const runtime_step = b.step("runtime", "Build the Unity player (requires FFmpeg 4.4 headers)");
-    if (b.option([]const u8, "ffmpeg-include", "Directory containing FFmpeg 4.4 development headers")) |include| {
+    if (headerPath(b, "ffmpeg-include", "Directory containing FFmpeg 4.4 development headers", ".tools/deps/ffmpeg")) |include| {
         const player = b.addExecutable(.{
             .name = "dave.aarch64",
             .root_source_file = b.path("src/main.zig"),
@@ -206,6 +207,13 @@ pub fn build(b: *std.Build) void {
     } else {
         runtime_step.dependOn(&b.addFail("Set -Dffmpeg-include to FFmpeg 4.4 development headers").step);
     }
+    const package_command = b.addSystemCommand(&.{ "sh", b.pathFromRoot("tools/package-portmaster.sh") });
+    package_command.setCwd(b.path("."));
+    package_command.step.dependOn(&install_setup.step);
+    package_command.step.dependOn(runtime_step);
+    package_command.step.dependOn(bridge_step);
+    b.step("package", "Build the PortMaster archive").dependOn(&package_command.step);
+
     const tests = b.addTest(.{
         .root_source_file = b.path("src/setup.zig"),
         .target = b.graph.host,
@@ -662,6 +670,13 @@ pub fn build(b: *std.Build) void {
     signals_tests.root_module.addImport("signals", b.createModule(.{ .root_source_file = b.path("src/runtime/signals.zig") }));
     signals_tests.linkLibC();
     device_tests.dependOn(&b.addInstallArtifact(signals_tests, .{}).step);
+}
+
+fn headerPath(b: *std.Build, option: []const u8, description: []const u8, fallback: []const u8) ?[]const u8 {
+    if (b.option([]const u8, option, description)) |path| return path;
+    const path = b.pathFromRoot(fallback);
+    std.fs.accessAbsolute(path, .{}) catch return null;
+    return path;
 }
 
 fn addAndroidDependencies(b: *std.Build, artifact: *std.Build.Step.Compile, sdl_include: []const u8) void {
