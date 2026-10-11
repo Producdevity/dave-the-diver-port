@@ -1,6 +1,7 @@
 #include "android/runtime.h"
 #include "android/graphics.h"
 #include "managed/player_settings.h"
+#include "managed/publisher_logo.h"
 #include "engine_loop.h"
 #include <vector>
 #include "managed/input_registry.h"
@@ -51,6 +52,7 @@ static void updateMemoryPressure() {
 }
 
 extern "C" void dave_jni_render(ManagedLookup lookup, void (*ready)(unsigned)) {
+    const auto prepared_root = std::string(dave_android_asset_root()) + "/..";
     MemoryRuntime::install(lookup);
     dave_camera_install(lookup);
     CatalogueRuntime::install(lookup, dave_android_asset_root());
@@ -68,17 +70,17 @@ extern "C" void dave_jni_render(ManagedLookup lookup, void (*ready)(unsigned)) {
     configureInputRegistry(lookup);
     VolumeRegistry::install(lookup);
     Typography::install(lookup);
-    StreamedFonts::install(lookup, dave_android_asset_root());
-    PhoneApps::install(lookup, dave_android_asset_root());
+    StreamedFonts::install(lookup, prepared_root.c_str());
+    PhoneApps::install(lookup, prepared_root.c_str());
     PauseUI::install(lookup);
     PauseUI::memory_checkpoint = MemoryRuntime::reclaim_loading;
     FishResidency::loading_memory_checkpoint = MemoryRuntime::reclaim_loading;
     FishResidency::loading_checkpoint_allowed = [](bool changing, unsigned long) {
         return changing || MemoryRuntime::loading();
     };
-    FishResidency::install(lookup, dave_android_asset_root());
+    FishResidency::install(lookup, prepared_root.c_str());
     FishAsyncSpawn::install(lookup);
-    SceneEffects::install(lookup, dave_android_asset_root());
+    SceneEffects::install(lookup, prepared_root.c_str());
     RestaurantUI::install(lookup);
     MissionUI::install(lookup);
     struct Backend {
@@ -93,6 +95,9 @@ extern "C" void dave_jni_render(ManagedLookup lookup, void (*ready)(unsigned)) {
         void pop_frame() { dave_android_pop_frame(); }
         bool render_frame() { return dave_android_render_frame(); }
         void after_frame(unsigned frame) {
+            static bool logo_completed;
+            if (!logo_completed && frame >= 30 && frame % 30 == 0)
+                logo_completed = completeUnavailablePublisherLogo(lookup);
             if (frame == 0) {
                 configureMaterialAdapters(lookup);
                 configureManagedSettings(lookup, dave_android_asset_root());
