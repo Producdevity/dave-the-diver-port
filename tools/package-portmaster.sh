@@ -27,6 +27,7 @@ cp "$ROOT/third_party/libjnivm/LICENSE.jni.txt" "$payload/licenses/LICENSE.JNI.t
 cp "$ROOT/third_party/tinyxml2/LICENSE.txt" "$payload/licenses/LICENSE.TinyXML2.txt"
 cp "$ROOT/third_party/lz4/LICENSE" "$payload/licenses/LICENSE.LZ4.txt"
 cp "$ROOT/third_party/zstd/LICENSE" "$payload/licenses/LICENSE.Zstandard.txt"
+cp "$ROOT/third_party/astcenc/LICENSE.txt" "$payload/licenses/LICENSE.astcenc.txt"
 cp "$ROOT/third_party/llvm/LICENSE.libcxx.txt" "$payload/licenses/LICENSE.libcxx.txt"
 cp "$ROOT/third_party/llvm/LICENSE.libcxxabi.txt" "$payload/licenses/LICENSE.libcxxabi.txt"
 cp "$ROOT/third_party/khronos/LICENSE.txt" "$payload/licenses/LICENSE.Khronos.txt"

@@ -178,6 +178,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
+    addPortraitSources(b, setup);
     b.installArtifact(setup);
     const runtime_step = b.step("runtime", "Build the Unity player (requires FFmpeg 4.4 headers)");
     if (b.option([]const u8, "ffmpeg-include", "Directory containing FFmpeg 4.4 development headers")) |include| {
@@ -209,8 +210,13 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("src/setup.zig"),
         .target = b.graph.host,
     });
+    addPortraitSources(b, tests);
     const test_step = b.step("test", "Run setup, asset and loader tests");
     test_step.dependOn(&b.addRunArtifact(tests).step);
+    const portrait_tests = b.addExecutable(.{ .name = "portrait-codec-test", .target = b.graph.host, .optimize = .ReleaseSafe });
+    addPortraitSources(b, portrait_tests);
+    portrait_tests.addCSourceFile(.{ .file = b.path("tests/portrait_codec_test.cpp"), .flags = &.{"-std=c++14"} });
+    test_step.dependOn(&b.addRunArtifact(portrait_tests).step);
     const native_asset_tests = b.addTest(.{ .root_source_file = b.path("src/assets/native.zig"), .target = b.graph.host });
     test_step.dependOn(&b.addRunArtifact(native_asset_tests).step);
     const resource_module = b.createModule(.{ .root_source_file = b.path("src/runtime/resources.zig") });
@@ -690,4 +696,39 @@ fn addPageCodecSources(artifact: *std.Build.Step.Compile, instrument: bool) void
         "third_party/zstd/lib/decompress/zstd_decompress.c",
         "third_party/zstd/lib/decompress/zstd_decompress_block.c",
     }, .flags = flags });
+}
+
+fn addPortraitSources(b: *std.Build, artifact: *std.Build.Step.Compile) void {
+    artifact.addIncludePath(b.path("third_party/astcenc"));
+    const sources = [_][]const u8{
+        "src/assets/portrait_codec.cpp",
+        "third_party/astcenc/astcenc_averages_and_directions.cpp",
+        "third_party/astcenc/astcenc_block_sizes.cpp",
+        "third_party/astcenc/astcenc_color_quantize.cpp",
+        "third_party/astcenc/astcenc_color_unquantize.cpp",
+        "third_party/astcenc/astcenc_compress_symbolic.cpp",
+        "third_party/astcenc/astcenc_compute_variance.cpp",
+        "third_party/astcenc/astcenc_decompress_symbolic.cpp",
+        "third_party/astcenc/astcenc_diagnostic_trace.cpp",
+        "third_party/astcenc/astcenc_entry.cpp",
+        "third_party/astcenc/astcenc_find_best_partitioning.cpp",
+        "third_party/astcenc/astcenc_ideal_endpoints_and_weights.cpp",
+        "third_party/astcenc/astcenc_image.cpp",
+        "third_party/astcenc/astcenc_integer_sequence.cpp",
+        "third_party/astcenc/astcenc_mathlib.cpp",
+        "third_party/astcenc/astcenc_mathlib_softfloat.cpp",
+        "third_party/astcenc/astcenc_partition_tables.cpp",
+        "third_party/astcenc/astcenc_percentile_tables.cpp",
+        "third_party/astcenc/astcenc_pick_best_endpoint_format.cpp",
+        "third_party/astcenc/astcenc_quantization.cpp",
+        "third_party/astcenc/astcenc_symbolic_physical.cpp",
+        "third_party/astcenc/astcenc_weight_align.cpp",
+        "third_party/astcenc/astcenc_weight_quant_xfer_tables.cpp",
+    };
+    artifact.addCSourceFiles(.{ .files = &sources, .flags = &.{ "-std=c++14", "-O3", "-ffp-contract=off", "-fno-sanitize=undefined" } });
+    artifact.root_module.addCMacro("ASTCENC_NEON", if (artifact.root_module.resolved_target.?.result.cpu.arch == .aarch64) "1" else "0");
+    for ([_][]const u8{ "ASTCENC_SVE", "ASTCENC_SSE", "ASTCENC_AVX", "ASTCENC_F16C", "ASTCENC_POPCNT" }) |macro|
+        artifact.root_module.addCMacro(macro, "0");
+    artifact.linkLibCpp();
+    artifact.linkLibC();
 }

@@ -43,7 +43,7 @@ The Khronos header directory must contain `EGL/`, `GLES3/` and `KHR/`.
 `tools/zig.sh build managed-tests` builds native ARM64 tests for checked hooks
 and managed API failure handling.
 
-libjnivm and TinyXML-2 sources and licenses are under `third_party/`.
+libjnivm, TinyXML-2 and the ASTC encoder sources and licenses are under `third_party/`.
 The trust-store tests require OpenSSL.
 
 `tools/zig.sh build device-tests` builds the native ARM64 adapter tests;
