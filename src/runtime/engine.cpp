@@ -13,6 +13,7 @@
 #include "ui/typography.h"
 #include "ui/streamed_fonts.h"
 #include "ui/phone_apps.h"
+#include "ui/pause.h"
 #include "ui/phone_viewport.h"
 #include "ui/restaurant.h"
 #include "ui/mission.h"
@@ -62,6 +63,8 @@ extern "C" void dave_jni_render(ManagedLookup lookup, void (*ready)(unsigned)) {
     Typography::install(lookup);
     StreamedFonts::install(lookup, dave_android_asset_root());
     PhoneApps::install(lookup, dave_android_asset_root());
+    PauseUI::install(lookup);
+    PauseUI::memory_checkpoint = MemoryRuntime::reclaim_loading;
     FishResidency::loading_memory_checkpoint = MemoryRuntime::reclaim_loading;
     FishResidency::loading_checkpoint_allowed = [](bool changing, unsigned long) {
         return changing || MemoryRuntime::loading();
@@ -99,9 +102,11 @@ extern "C" void dave_jni_render(ManagedLookup lookup, void (*ready)(unsigned)) {
             FishAsyncSpawn::poll(frame);
             SceneEffects::poll(frame);
             PhoneApps::poll(frame);
+            PauseUI::poll(frame);
             if (frame % 30 == 0) PhoneViewport::poll();
         }
         void stop_renderer() {
+            PauseUI::shutdown();
             SceneEffects::shutdown();
             FishAsyncSpawn::shutdown();
             FishResidency::shutdown();
