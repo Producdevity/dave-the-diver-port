@@ -77,7 +77,7 @@ static void original_event(unsigned) {
 }
 static void* lookup(const char* name) {
     if (!std::strcmp(name, "il2cpp_init"))
-        return reinterpret_cast<void*>(module + 0x556d93c);
+        return reinterpret_cast<void*>(module + 0x5bd45b4);
     if (!std::strcmp(name, "il2cpp_stop_gc_world"))
         return reinterpret_cast<void*>(stop);
     if (!std::strcmp(name, "il2cpp_start_gc_world"))
@@ -91,24 +91,24 @@ static uintptr_t map(size_t bytes) {
 }
 static void put(uintptr_t address, uint64_t value) { std::memcpy(reinterpret_cast<void*>(address), &value, 8); }
 int main() {
-    constexpr size_t image_bytes = 0xd13b000;
+    constexpr size_t image_bytes = 0xde46000;
     module = map(image_bytes);
     Heap::base = module;
     assert(!Heap::eligible(1));
     assert(!Collector::code_matches(module));
-    const uint32_t before[] = {0xf944b2e8, 0xb4000068, 0x528000c0, 0xd63f0100, 0x940002bf};
-    const uint32_t after[] = {0xf944b2e8, 0xb4000068, 0x52800080, 0xd63f0100};
+    const uint32_t before[] = {0xf943c2e8, 0xb4000068, 0x528000c0, 0xd63f0100, 0x940002bf};
+    const uint32_t after[] = {0xf943c2e8, 0xb4000068, 0x52800080, 0xd63f0100};
     const uint32_t heap_code[] = {0x39406528, 0xf9401136, 0x37100268};
-    std::memcpy(reinterpret_cast<void*>(module + 0x55d85a8), before, sizeof before);
+    std::memcpy(reinterpret_cast<void*>(module + 0x5c3f338), before, sizeof before);
     assert(!Collector::code_matches(module));
-    std::memcpy(reinterpret_cast<void*>(module + 0x55d8a68), after, sizeof after);
-    std::memcpy(reinterpret_cast<void*>(module + 0x55e0b50), heap_code, sizeof heap_code);
+    std::memcpy(reinterpret_cast<void*>(module + 0x5c3f7f8), after, sizeof after);
+    std::memcpy(reinterpret_cast<void*>(module + 0x5c478e0), heap_code, sizeof heap_code);
     assert(Collector::code_matches(module) && !Collector::install(module, nullptr));
-    auto slot = reinterpret_cast<Collector::Callback*>(module + 0xd13a960);
+    auto slot = reinterpret_cast<Collector::Callback*>(module + 0xde45780);
     *slot = original_event;
     auto heap = map(64 * 4096), headers = map(4096);
-    auto arrays = module + 0xcf27fb0;
-    put(module + 0xd13a8c0, 1);
+    auto arrays = module + 0xdc32dd0;
+    put(module + 0xde456e0, 1);
     put(arrays + 0x864e0, heap);
     put(arrays + 0x864e8, 32 * 4096);
     uintptr_t previous_key = ~uintptr_t(0), node = 0;
@@ -128,9 +128,9 @@ int main() {
         assert(Heap::eligible(address) == (i < 32));
     }
     assert(!Heap::eligible(heap + 1));
-    put(module + 0xd13a8c0, 4097);
+    put(module + 0xde456e0, 4097);
     assert(!Heap::eligible(heap));
-    put(module + 0xd13a8c0, 1);
+    put(module + 0xde456e0, 1);
     auto kind = reinterpret_cast<unsigned char*>(headers + 24);
     kind[0] = 3;
     put(headers + 40, uint64_t(-21));

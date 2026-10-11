@@ -194,21 +194,21 @@ inline void poll(unsigned frame) {
 }
 inline void install(Managed::Lookup resolve) {
     lookup = resolve;
-    base = reinterpret_cast<uintptr_t>(lookup("il2cpp_init")) - 0x556d93c;
+    base = reinterpret_cast<uintptr_t>(lookup("il2cpp_init")) - 0x5bd45b4;
     BundleRetirement::install(resolve);
     const uint32_t execute_code[] = {0xd10343ff, 0xf90053fe, 0xa90b57f6, 0xa90c4ff4};
     const uint32_t provide_code[] = {0xd10183ff, 0xf90013fe, 0xa9035ff8, 0xa90457f6};
-    const uint32_t release_code[] = {0xd10103ff, 0xa90257fe, 0xa9034ff4, 0xb000b1b5};
+    const uint32_t release_code[] = { 0xd10103ff, 0xa90257fe, 0xa9034ff4, 0x9000bbb5 };
     original_execute = reinterpret_cast<decltype(original_execute)>(
-        BundleRetirement::dependency_hook(base + 0xb8d2f50, execute_code, reinterpret_cast<void *>(execute)));
+        BundleRetirement::dependency_hook(base + 0xc49ec0c, execute_code, reinterpret_cast<void *>(execute)));
     original_provide = reinterpret_cast<decltype(original_provide)>(
-        BundleRetirement::dependency_hook(base + 0xb8e2b3c, provide_code, reinterpret_cast<void *>(provide)));
+        BundleRetirement::dependency_hook(base + 0xc4ae7f8, provide_code, reinterpret_cast<void *>(provide)));
     original_release = reinterpret_cast<decltype(original_release)>(
-        BundleRetirement::dependency_hook(base + 0xb8e2c18, release_code, reinterpret_cast<void *>(release)));
+        BundleRetirement::dependency_hook(base + 0xc4ae8d4, release_code, reinterpret_cast<void *>(release)));
     {
-        const uint32_t load_code[] = {0xd10183ff, 0xa90457fe, 0xa9054ff4, 0xb00337b4};
+        const uint32_t load_code[] = { 0xd10183ff, 0xa90457fe, 0xa9054ff4, 0x90036cb4 };
         original_load_step = reinterpret_cast<decltype(original_load_step)>(
-            BundleRetirement::dependency_hook(base + 0x680d1b8, load_code, reinterpret_cast<void *>(load_step)));
+            BundleRetirement::dependency_hook(base + 0x6e7773c, load_code, reinterpret_cast<void *>(load_step)));
     }
     enabled = true;
 }

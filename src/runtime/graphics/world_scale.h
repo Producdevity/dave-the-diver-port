@@ -1,86 +1,85 @@
 #pragma once
-static uint32_t* native_scale_instruction;
-static uint32_t atomic_scale_original;
+static void* native_resolution;
+static void* native_resolution_field;
 static void* atomic_scale_asset;
 static float atomic_scale_value;
+static float atomic_resolution_value;
 static int atomic_scale_active;
-static uint32_t* native_guard_instruction;
 
-static int guard_code(uint32_t scale, uint32_t* guard) {
-    switch (scale) {
-    case 0x52a857c8:
-        *guard = 0xbd400d21;
-        return 1;
-    case 0x52a85908:
-        *guard = 0xbd400d21;
-        return 1;
-    case 0x52a84908:
-        *guard = 0xbd400d21;
-        return 1;
-    default:
+static int resolution_scale(float* value, int write) {
+    if (!native_resolution || !native_resolution_field || !alive(native_resolution))
         return 0;
+    void* module = graphics_module("libil2cpp.so");
+    API(void, field_get_value, (void*, void*, void*));
+    API(void, field_set_value, (void*, void*, void*));
+    if (write) {
+        if (!isfinite(*value) || *value < 1 || *value > 100)
+            return 0;
+        field_set_value(native_resolution, native_resolution_field, value);
     }
-}
-static int patch_scale(uint32_t value) {
-    uint32_t guard;
-    if (!native_scale_instruction || !native_guard_instruction || !guard_code(value, &guard))
+    float result = 0;
+    field_get_value(native_resolution, native_resolution_field, &result);
+    if (!isfinite(result) || result < 1 || result > 100 || (write && result != *value))
         return 0;
-    uint32_t before_guard = *native_guard_instruction, before_scale = *native_scale_instruction;
-    if (before_guard != 0xbd400d21 && before_guard != 0x1e2e1001 && before_guard != 0x1e2c1001 &&
-        before_guard != 0xbd448121)
-        return 0;
-    uint32_t unused;
-    if (!guard_code(before_scale, &unused))
-        return 0;
-    long page_size = sysconf(_SC_PAGESIZE);
-    void* page = (void*)((uintptr_t)native_scale_instruction & ~((uintptr_t)page_size - 1));
-    if (((uintptr_t)native_guard_instruction & ~((uintptr_t)page_size - 1)) != (uintptr_t)page)
-        return 0;
-    if (mprotect(page, page_size, PROT_READ | PROT_WRITE))
-        return 0;
-    *native_scale_instruction = value;
-    *native_guard_instruction = guard;
-    __builtin___clear_cache((char*)page, (char*)page + page_size);
-    if (mprotect(page, page_size, PROT_READ | PROT_EXEC))
-        _exit(91);
+    *value = result;
     return 1;
 }
-static int native_scale(int remember) {
+
+static int native_scale(void) {
+    if (atomic_scale_active)
+        return 0;
     void* module = graphics_module("libil2cpp.so");
-    API(void*, class_get_method_from_name, (void*, const char*, int));
+    API(void*, class_get_type, (void*));
+    API(void*, type_get_object, (void*));
+    API(void*, class_get_field_from_name, (void*, const char*));
+    API(size_t, field_get_offset, (void*));
     void* resolution = klass("", "CameraResolution", "Assembly-CSharp");
-    void* method = resolution ? class_get_method_from_name(resolution, "UpdateRenderScale", 0) : NULL;
-    if (!method)
+    if (!resolution)
         return 0;
-    void* late = class_get_method_from_name(resolution, "LateUpdate", 0);
-    if (!late)
+    void* field = class_get_field_from_name(resolution, "m_RenderScale");
+    if (!field || field_get_offset(field) != 0x68)
         return 0;
-    uint32_t* guard = (uint32_t*)((char*)*(void**)late + 0xc8);
-    uint32_t* pool = (uint32_t*)((char*)*(void**)late - 0x6cb9680 + 0x22a7480);
-    if (guard[-2] != 0xd0fdaf69 || guard[-1] != 0xf945f508 || *pool != 0x3ecccccd)
+    void* main = call(NULL, klass("UnityEngine", "Camera", "UnityEngine.CoreModule"), "get_main", 0, NULL);
+    unsigned char no = 0;
+    void* args[] = {type_get_object(class_get_type(resolution)), &no};
+    void* array = call(NULL, find_class("Object"), "FindObjectsOfType", 2, args);
+    if (!main || !array)
         return 0;
-    if (*guard != 0xbd400d21 && *guard != 0x1e2e1001 && *guard != 0x1e2c1001 && *guard != 0xbd448121)
+    size_t count = *(size_t*)((char*)array + 24);
+    if (!count || count > 16)
         return 0;
-    native_guard_instruction = guard;
-    native_scale_instruction = (uint32_t*)((char*)*(void**)method + 0x58);
-    uint32_t original = *native_scale_instruction;
-    if (original != 0x52a857c8 && original != 0x52a85908) {
-        fprintf(stderr, "COMPOSITE unexpected CameraResolution scale instruction\n");
-        return 0;
+    void* owner = NULL;
+    for (size_t i = 0; i < count; i++) {
+        void* candidate = ((void**)((char*)array + 32))[i];
+        if (call(candidate, NULL, "get_MainCamera", 0, NULL) != main)
+            continue;
+        if (owner)
+            return 0;
+        owner = candidate;
     }
     void* asset = call(NULL, find_class("GraphicsSettings"), "get_currentRenderPipeline", 0, NULL);
     double scale = 0;
-    if (!asset || !number(asset, "renderScale", 'f', &scale))
+    if (!owner || !asset || !number(asset, "renderScale", 'f', &scale) || !isfinite(scale) ||
+        scale < 0.01 || scale > 1 || failures)
         return 0;
-    if (original != 0x52a85908 && !patch_scale(0x52a85908))
+    native_resolution = owner;
+    native_resolution_field = field;
+    float previous = 0;
+    if (!resolution_scale(&previous, 0)) {
+        native_resolution = NULL;
+        native_resolution_field = NULL;
         return 0;
-    if (remember) {
-        retain_composite(asset);
-        atomic_scale_asset = asset;
-        atomic_scale_value = (float)scale;
-        atomic_scale_original = original;
-        atomic_scale_active = 1;
     }
+    retain_composite(asset);
+    retain_composite(owner);
+    atomic_scale_asset = asset;
+    atomic_scale_value = (float)scale;
+    atomic_resolution_value = previous;
+    atomic_scale_active = 1;
+    // CameraResolution stores a percentage; the world target controls scene resolution.
+    float percent = 100;
+    if (!resolution_scale(&percent, 1))
+        return 0;
     scalar(asset, "renderScale", 1.0f);
     double after = 0;
     if (!number(asset, "renderScale", 'f', &after) || after != 1)
@@ -94,16 +93,17 @@ static void restore_atomic_scale(void) {
         return;
     if (alive(atomic_scale_asset))
         scalar(atomic_scale_asset, "renderScale", atomic_scale_value);
-    if (!patch_scale(atomic_scale_original))
+    if (alive(native_resolution) && !resolution_scale(&atomic_resolution_value, 1))
         _exit(91);
     atomic_scale_active = 0;
     atomic_scale_asset = NULL;
+    native_resolution = NULL;
+    native_resolution_field = NULL;
     fprintf(stderr, "COMPOSITE native render scale restored failures=%d\n", failures);
 }
-#pragma once
 static void* scaled_world_asset;
 static float scaled_world_previous_scale;
-static uint32_t scaled_world_previous_instruction;
+static float scaled_world_previous_resolution;
 static int scaled_world_previous_composite;
 static void scaled_world_restore(void) {
     if (!native_scaled_world_active)
@@ -115,7 +115,7 @@ static void scaled_world_restore(void) {
         boolean(composite, "enabled", scaled_world_previous_composite);
     if (alive(scaled_world_asset))
         scalar(scaled_world_asset, "renderScale", scaled_world_previous_scale);
-    if (!patch_scale(scaled_world_previous_instruction))
+    if (alive(native_resolution) && !resolution_scale(&scaled_world_previous_resolution, 1))
         _exit(91);
     scaled_world_asset = NULL;
     fprintf(stderr, "NATIVE SCALED WORLD restored failures=%d\n", failures);
@@ -128,11 +128,13 @@ static void scaled_world_option(int on) {
     if (native_scaled_world_active)
         return;
     if (!modified || !overlay_count || !world_list || !alive(world) || !alive(composite) || !alive(target) ||
-        !atomic_scale_active || !native_scale_instruction) {
+        !atomic_scale_active || !native_resolution) {
         fprintf(stderr, "NATIVE SCALED WORLD rejected state\n");
         return;
     }
-    if (call(world, NULL, "get_targetTexture", 0, NULL) != target || *native_scale_instruction != 0x52a85908) {
+    float current_percent = 0;
+    if (call(world, NULL, "get_targetTexture", 0, NULL) != target ||
+        !resolution_scale(&current_percent, 0) || current_percent != 100) {
         fprintf(stderr, "NATIVE SCALED WORLD rejected target/scale\n");
         return;
     }
@@ -168,13 +170,14 @@ static void scaled_world_option(int on) {
         return;
     scaled_world_asset = asset;
     scaled_world_previous_scale = scale;
-    scaled_world_previous_instruction = *native_scale_instruction;
+    scaled_world_previous_resolution = current_percent;
     scaled_world_previous_composite = enabled;
-    if (!patch_scale(0x52a84908)) {
-        scaled_world_asset = NULL;
+    native_scaled_world_active = 1;
+    float percent = 50;
+    if (!resolution_scale(&percent, 1)) {
+        scaled_world_restore();
         return;
     }
-    native_scaled_world_active = 1;
     scalar(asset, "renderScale", 0.5f);
     set(world, "targetTexture", NULL);
     boolean(composite, "enabled", 0);

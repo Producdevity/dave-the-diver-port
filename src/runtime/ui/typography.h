@@ -77,17 +77,17 @@ inline void set_text(void* self, void* source, void* info) {
 inline void install(Managed::Lookup lookup, bool enabled = true) {
     if (!enabled) return;
     Managed::lookup = lookup;
-    const auto base = reinterpret_cast<uintptr_t>(Managed::api<void* (*)()>("il2cpp_init")) - 0x556d93c;
-    object_name = reinterpret_cast<decltype(object_name)>(base + 0xbaa9c84);
+    const auto base = reinterpret_cast<uintptr_t>(Managed::api<void* (*)()>("il2cpp_init")) - 0x5bd45b4;
+    object_name = reinterpret_cast<decltype(object_name)>(base + 0xc682490);
     new_string = Managed::api<decltype(new_string)>("il2cpp_string_new_utf16");
     weak = Managed::api<decltype(weak)>("il2cpp_gchandle_new_weakref");
     target = Managed::api<decltype(target)>("il2cpp_gchandle_get_target");
     release = Managed::api<decltype(release)>("il2cpp_gchandle_free");
     const uint32_t text_expected[]{0xf81e0ffe, 0xa9014ff4, 0x39438008, 0xaa0003f3};
-    original_text = reinterpret_cast<decltype(original_text)>(Arm64Hook::install(base + 0xb92e74c, text_expected, reinterpret_cast<void*>(set_text)));
+    original_text = reinterpret_cast<decltype(original_text)>(Arm64Hook::install(base + 0xc505374, text_expected, reinterpret_cast<void*>(set_text)));
     if (!original_text) Managed::fail("dialogue text hook");
     const uint32_t font_expected[]{0xd10183ff, 0xf9001bfe, 0xa90457f6, 0xa9054ff4};
-    original_font = reinterpret_cast<Font>(Arm64Hook::install(base + 0x5c2b310, font_expected, reinterpret_cast<void*>(font)));
+    original_font = reinterpret_cast<Font>(Arm64Hook::install(base + 0x6293394, font_expected, reinterpret_cast<void*>(font)));
     if (!original_font) Managed::fail("shared font hook");
 }
 }

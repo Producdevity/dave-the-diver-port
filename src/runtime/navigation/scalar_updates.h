@@ -55,7 +55,7 @@ static bool eligible(void *graph, void *updates) {
             return false;
     }
     if (!base)
-        base = reinterpret_cast<uintptr_t>(lookup("il2cpp_init")) - 0x556d93c;
+        base = reinterpret_cast<uintptr_t>(lookup("il2cpp_init")) - 0x5bd45b4;
     return true;
 }
 static void schedule(void *promise, void *graph, void *updates) {
@@ -81,7 +81,7 @@ static void dirty(void *graph, void *context, Rect rect) {
         float v[6];
     };
     auto bounds =
-        reinterpret_cast<Bounds (*)(void *, Rect, void *)>(base + 0x6e532e0)(graph, rect, nullptr);
+        reinterpret_cast<Bounds (*)(void *, Rect, void *)>(base + 0x74c4018)(graph, rect, nullptr);
     void *cursor = nullptr, *selected = nullptr;
     while (auto m = api<void *(*)(void *, void **)>("il2cpp_class_get_methods")(klass(context),
                                                                                 &cursor)) {
@@ -117,11 +117,11 @@ static bool apply(void *promise, void *context) {
         float bounds[6];
         api<void (*)(void *, void *, void *)>("il2cpp_field_get_value")(u, field(u, "bounds"),
                                                                         bounds);
-        auto rect = reinterpret_cast<Rect (*)(void *, void *, void *)>(base + 0x6e547fc)(
+        auto rect = reinterpret_cast<Rect (*)(void *, void *, void *)>(base + 0x74c5534)(
             graph, bounds, nullptr);
         Rect original, physics, erosion, affected;
         reinterpret_cast<void (*)(void *, Rect, Rect *, Rect *, Rect *, Rect *, void *)>(
-            base + 0x6e5a4fc)(graph, rect, &original, &physics, &erosion, &affected, nullptr);
+            base + 0x74cb234)(graph, rect, &original, &physics, &erosion, &affected, nullptr);
         for (int y = physics.ymin; y <= physics.ymax; y++)
             for (int x = physics.xmin; x <= physics.xmax; x++) {
                 if (x < 0 || x >= w || y < 0 || y >= h)
@@ -129,13 +129,13 @@ static bool apply(void *promise, void *context) {
                 auto node = nodes[y * w + x];
                 auto p = reinterpret_cast<int *>(node + 28);
                 Point point{p[0] * .001f, p[1] * .001f, p[2] * .001f};
-                bool walk = reinterpret_cast<bool (*)(void *, Point, void *)>(base + 0x6df46ec)(
+                bool walk = reinterpret_cast<bool (*)(void *, Point, void *)>(base + 0x7465420)(
                     collision, point, nullptr);
-                reinterpret_cast<void (*)(void *, bool, void *)>(base + 0x6e3e634)(node, walk,
+                reinterpret_cast<void (*)(void *, bool, void *)>(base + 0x74af36c)(node, walk,
                                                                                    nullptr);
-                reinterpret_cast<void (*)(void *, bool, void *)>(base + 0x6e6cec4)(node, walk,
+                reinterpret_cast<void (*)(void *, bool, void *)>(base + 0x74ddbfc)(node, walk,
                                                                                    nullptr);
-                reinterpret_cast<void (*)(void *, unsigned, void *)>(base + 0x6e3e57c)(
+                reinterpret_cast<void (*)(void *, unsigned, void *)>(base + 0x74af2b4)(
                     node, value(graph, "initialPenalty"), nullptr);
                 ++checks;
             }
@@ -159,7 +159,7 @@ static bool apply(void *promise, void *context) {
                         }
                         bits |= 1u << k;
                     }
-                reinterpret_cast<void (*)(void *, unsigned, void *)>(base + 0x6e6b864)(node, bits,
+                reinterpret_cast<void (*)(void *, unsigned, void *)>(base + 0x74dc59c)(node, bits,
                                                                                        nullptr);
             }
         dirty(graph, context, affected);

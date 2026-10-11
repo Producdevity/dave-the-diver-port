@@ -137,13 +137,13 @@ static void testFreeBlockBoundaries() {
 static unsigned rehashes;
 static void testIndexDensity() {
     using namespace UnityMemory::ObjectIndex;
-    constexpr size_t arena_size = 0x1891000, capacity = 262144;
+    constexpr size_t arena_size = 0x1894000, capacity = 262144;
     auto arena = static_cast<unsigned char *>(
         mmap(nullptr, arena_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
     assert(arena != MAP_FAILED);
     base = reinterpret_cast<uintptr_t>(arena);
     alignas(8) unsigned char manager[0x80]{}, owner[0x88]{};
-    *reinterpret_cast<void **>(arena + 0x1890c80) = manager;
+    *reinterpret_cast<void **>(arena + 0x1893800) = manager;
     *reinterpret_cast<void **>(manager + 0x70) = owner;
     auto map = reinterpret_cast<Map *>(owner + 0x68);
     std::vector<uint64_t> data(capacity * 4, UINT64_MAX);

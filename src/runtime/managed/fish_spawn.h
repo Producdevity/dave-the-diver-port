@@ -135,7 +135,7 @@ static void install(Managed::Lookup lookup) {
         return;
     if (FishResidency::asynchronous_prefetch)
         fail("async fish prefetch conflict");
-    const auto base = reinterpret_cast<uintptr_t>(lookup("il2cpp_init")) - 0x556d93c;
+    const auto base = reinterpret_cast<uintptr_t>(lookup("il2cpp_init")) - 0x5bd45b4;
     if (!dave_install_fish_spawn_gate(base))
         fail("fish coroutine code version");
     installed = true;

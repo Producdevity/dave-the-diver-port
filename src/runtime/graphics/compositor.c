@@ -138,7 +138,7 @@ void dave_camera_poll(unsigned frame) {
     if (frame < next_attempt)
         return;
     next_attempt = frame + 60;
-    if (!native_scale(1)) {
+    if (!native_scale()) {
         restore_atomic_scale();
         release_composite_roots();
         return;

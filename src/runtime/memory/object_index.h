@@ -11,7 +11,7 @@ struct Map {
 static_assert(sizeof(Map) == 24);
 static void (*original_rehash)(Map *, int);
 static bool owned(const Map *map) {
-    auto manager = *reinterpret_cast<unsigned char **>(base + 0x1890c80);
+    auto manager = *reinterpret_cast<unsigned char **>(base + 0x1893800);
     if (!manager)
         return false;
     auto owner = *reinterpret_cast<unsigned char **>(manager + 0x70);

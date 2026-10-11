@@ -40,17 +40,17 @@ inline int load(void *font, int size, int face, void *info) {
 
 inline void install(Managed::Lookup lookup, const char *asset_root) {
     directory = std::string(asset_root) + "/fonts";
-    const auto base = reinterpret_cast<uintptr_t>(lookup("il2cpp_init")) - 0x556d93c;
-    from_file = reinterpret_cast<decltype(from_file)>(base + 0xbb967ec);
-    name_of = reinterpret_cast<decltype(name_of)>(base + 0xbaa9c84);
+    const auto base = reinterpret_cast<uintptr_t>(lookup("il2cpp_init")) - 0x5bd45b4;
+    from_file = reinterpret_cast<decltype(from_file)>(base + 0xc76faac);
+    name_of = reinterpret_cast<decltype(name_of)>(base + 0xc682490);
     string_new = reinterpret_cast<decltype(string_new)>(lookup("il2cpp_string_new"));
     string_chars = reinterpret_cast<decltype(string_chars)>(lookup("il2cpp_string_chars"));
     string_length = reinterpret_cast<decltype(string_length)>(lookup("il2cpp_string_length"));
     if (!string_new || !string_chars || !string_length)
         Managed::fail("font string API");
-    const uint32_t expected[] = {0xa9bd5ffe, 0xa90157f6, 0xa9024ff4, 0x90009c76};
+    const uint32_t expected[] = { 0xa9bd5ffe, 0xa90157f6, 0xa9024ff4, 0xd000a5f6 };
     original = reinterpret_cast<decltype(original)>(
-        Arm64Hook::install(base + 0xbb96ae8, expected, reinterpret_cast<void *>(load)));
+        Arm64Hook::install(base + 0xc76fda8, expected, reinterpret_cast<void *>(load)));
     if (!original)
         Managed::fail("font loading ABI");
 }

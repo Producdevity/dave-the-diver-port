@@ -150,14 +150,14 @@ template <uintptr_t Address, class T> struct Value {
 static void *context(void *method_info) {
     auto &p = *reinterpret_cast<void **>(static_cast<char *>(method_info) + 0x38);
     if (!p)
-        reinterpret_cast<void (*)(void *)>(base + 0x559ff00)(method_info);
+        reinterpret_cast<void (*)(void *)>(base + 0x5c06c90)(method_info);
     if (!p)
         fail("catalogue generic context");
     return p;
 }
 static void *metadata(uintptr_t offset) {
     auto slot = *reinterpret_cast<void **>(base + offset);
-    reinterpret_cast<void (*)(void *)>(base + 0x55669b4)(slot);
+    reinterpret_cast<void (*)(void *)>(base + 0x5bcd614)(slot);
     return *static_cast<void **>(slot);
 }
 static bool cached(void *reader, uint32_t offset, void **value, void *info) {
@@ -165,8 +165,8 @@ static bool cached(void *reader, uint32_t offset, void **value, void *info) {
                                                                                                       value, info);
 }
 static void cache(void *reader, uint32_t offset, void *value) {
-    auto info = metadata(0xc6f7c80);
-    reinterpret_cast<void (*)(void *, uint32_t, void *, void *)>(base + 0x85b3440)(static_cast<char *>(reader) + 0x20,
+    auto info = metadata(0xd36ed30);
+    reinterpret_cast<void (*)(void *, uint32_t, void *, void *)>(base + 0x8de3df8)(static_cast<char *>(reader) + 0x20,
                                                                                    offset, value, info);
 }
 void *array(ArrayRead original, void *reader, uint32_t offset, bool keep, void *info) {
@@ -240,7 +240,7 @@ static void *string(void *reader, uint32_t offset, void *encoding, bool keep, vo
         return original_string(reader, offset, encoding, keep, info);
     }
     void *value = nullptr;
-    if (cached(reader, offset, &value, metadata(0xc75b128)))
+    if (cached(reader, offset, &value, metadata(0xd3dc570)))
         return value;
     uint32_t size;
     std::memcpy(&size, p, 4);
@@ -250,7 +250,7 @@ static void *string(void *reader, uint32_t offset, void *encoding, bool keep, vo
         return original_string(reader, offset, encoding, keep, info);
     }
     value =
-        reinterpret_cast<void *(*)(void *, const void *, int, void *)>(base + 0xaa56cc0)(encoding, p, size, nullptr);
+        reinterpret_cast<void *(*)(void *, const void *, int, void *)>(base + 0xb42756c)(encoding, p, size, nullptr);
     if (!value)
         fail("catalogue string decode");
     if (keep)
@@ -311,13 +311,13 @@ static void *object_array(void *reader, uint32_t offset, bool items, bool whole,
         std::memcpy(&id, p + i * 4, 4);
         void *value = nullptr;
         if (mode == 0)
-            value = reinterpret_cast<void *(*)(void *, uint32_t, bool, void *)>(base + 0x7b8d734)(reader, id, items,
+            value = reinterpret_cast<void *(*)(void *, uint32_t, bool, void *)>(base + 0x82d4364)(reader, id, items,
                                                                                                   item_info);
         else if (mode == 1)
-            value = reinterpret_cast<void *(*)(void *, uint32_t, bool, void *)>(base + 0xb8d5f5c)(reader, id, items,
+            value = reinterpret_cast<void *(*)(void *, uint32_t, bool, void *)>(base + 0xc4a1c18)(reader, id, items,
                                                                                                   nullptr);
         else
-            value = reinterpret_cast<void *(*)(void *, void *, uint32_t, bool, void *)>(base + 0xb8d61d0)(
+            value = reinterpret_cast<void *(*)(void *, void *, uint32_t, bool, void *)>(base + 0xc4a1e8c)(
                 reader, reflection, id, items, nullptr);
         arraySet(result, i, value);
     }
@@ -340,7 +340,7 @@ static void *untyped_objects(void *reader, uint32_t offset, bool items, bool who
     if (!state)
         return original_untyped_objects(reader, offset, items, whole, info);
     auto result =
-        object_array(reader, offset, items, whole, metadata(0xc64e8c8), metadata(0xc75b1b0), nullptr, nullptr, 1);
+        object_array(reader, offset, items, whole, metadata(0xd2c43c8), metadata(0xd3dc5f8), nullptr, nullptr, 1);
     return result;
 }
 static void *(*original_typed_objects)(void *, void *, uint32_t, bool, bool, void *);
@@ -349,7 +349,7 @@ static void *typed_objects(void *reader, void *type, uint32_t offset, bool items
     if (!state)
         return original_typed_objects(reader, type, offset, items, whole, info);
     auto result =
-        object_array(reader, offset, items, whole, metadata(0xc64e8c8), metadata(0xc75b1b0), nullptr, type, 2);
+        object_array(reader, offset, items, whole, metadata(0xd2c43c8), metadata(0xd3dc5f8), nullptr, type, 2);
     return result;
 }
 template <uintptr_t Address> struct ValueObjectArray {
@@ -396,7 +396,7 @@ template <uintptr_t Address> struct ValueObjectArray {
             auto dest = static_cast<char *>(result) + 32 + size_t(i) * size;
             std::memcpy(dest, api<void *(*)(void *)>("il2cpp_object_unbox")(value), size);
             for (int o = 0; o < size; o += 8)
-                reinterpret_cast<void (*)(void *, void *)>(base + 0x5566960)(dest + o, nullptr);
+                reinterpret_cast<void (*)(void *, void *)>(base + 0x5bcd5c0)(dest + o, nullptr);
         }
         if (whole)
             cache(reader, offset, result);
@@ -426,9 +426,9 @@ static int process_objects(void *reader, uint32_t offset, void *data, void *acti
         uint32_t id;
         std::memcpy(&id, p + i * 4, 4);
         auto value =
-            reinterpret_cast<void *(*)(void *, uint32_t, bool, void *)>(base + 0x7b8d734)(reader, id, items, ctx[1]);
+            reinterpret_cast<void *(*)(void *, uint32_t, bool, void *)>(base + 0x82d4364)(reader, id, items, ctx[1]);
         if (!action)
-            reinterpret_cast<void (*)()>(base + 0x5566c5c)();
+            reinterpret_cast<void (*)()>(base + 0x5bcd8bc)();
         auto fn = *reinterpret_cast<void **>(static_cast<char *>(action) + 0x18);
         auto target = *reinterpret_cast<void **>(static_cast<char *>(action) + 0x40);
         auto method = *reinterpret_cast<void **>(static_cast<char *>(action) + 0x28);
@@ -446,15 +446,15 @@ static int shared_process_objects(void *reader, uint32_t offset, void *data, voi
 static void *catalogue_bytes(void *self, void *) {
     auto reader = *reinterpret_cast<void **>(static_cast<char *>(self) + 0xa0);
     if (!reader)
-        reinterpret_cast<void (*)()>(base + 0x5566c5c)();
+        reinterpret_cast<void (*)()>(base + 0x5bcd8bc)();
     return buffer(reader, nullptr);
 }
 static void catalogue_copy(void *self, void *path, void *) {
     auto bytes = catalogue_bytes(self, nullptr);
-    reinterpret_cast<void (*)(void *, void *, void *)>(base + 0xab74ec0)(path, bytes, nullptr);
+    reinterpret_cast<void (*)(void *, void *, void *)>(base + 0xb54c5e0)(path, bytes, nullptr);
 }
 static void install_buffer_getter() {
-    auto address = base + 0xb8d5cc0;
+    auto address = base + 0xc4a197c;
     const uint32_t expected[] = {0xf9400800, 0xd65f03c0};
     if (std::memcmp(reinterpret_cast<void *>(address), expected, 8))
         fail("catalogue buffer getter code");
@@ -491,126 +491,126 @@ void install(Managed::Lookup resolve, const char *root) {
     if (!root || !*root)
         fail("catalogue asset root");
     asset_root = root;
-    base = reinterpret_cast<uintptr_t>(resolve("il2cpp_init")) - 0x556d93c;
+    base = reinterpret_cast<uintptr_t>(resolve("il2cpp_init")) - 0x5bd45b4;
     {
         const uint32_t code[] = {0xd10103ff, 0xf9000bfe, 0xa90257f6, 0xa9034ff4};
-        Value<0x7b8e150, bool>::install(code);
+        Value<0x82d4d80, bool>::install(code);
     }
     {
         const uint32_t code[] = {0xd10103ff, 0xa900fbff, 0xa90257f6, 0xa9034ff4};
-        Value<0x7b8e268, Words<4>>::install(code);
+        Value<0x82d4e98, Words<4>>::install(code);
     }
     {
         const uint32_t code[] = {0xd10103ff, 0xf9000bfe, 0xa90257f6, 0xa9034ff4};
-        Value<0x7b8e37c, Words<1>>::install(code);
+        Value<0x82d4fac, Words<1>>::install(code);
     }
     {
         const uint32_t code[] = {0xd10103ff, 0xa9017ffe, 0xa90257f6, 0xa9034ff4};
-        Value<0x7b8e48c, Words<2>>::install(code);
+        Value<0x82d50bc, Words<2>>::install(code);
     }
     {
         const uint32_t code[] = {0xd10103ff, 0xa9017ffe, 0xa90257f6, 0xa9034ff4};
-        Value<0x7b8e778, Words<2>>::install(code);
+        Value<0x82d53a8, Words<2>>::install(code);
     }
     {
         const uint32_t code[] = {0xd10103ff, 0xa9017ffe, 0xa90257f6, 0xa9034ff4};
-        Value<0x7b8e884, Words<2>>::install(code);
+        Value<0x82d54b4, Words<2>>::install(code);
     }
     {
         const uint32_t code[] = {0xd10103ff, 0xa9017ffe, 0xa90257f6, 0xa9034ff4};
-        Value<0x7b8e990, Words<2>>::install(code);
+        Value<0x82d55c0, Words<2>>::install(code);
     }
     {
         const uint32_t code[] = {0xd10103ff, 0xa9017ffe, 0xa90257f6, 0xa9034ff4};
-        Value<0x7b8ea9c, Words<2>>::install(code);
+        Value<0x82d56cc, Words<2>>::install(code);
     }
     {
         const uint32_t code[] = {0xd10143ff, 0xf90013fe, 0xa90357f6, 0xa9044ff4};
-        Value<0x7b8eba8, Words<5>>::install(code);
+        Value<0x82d57d8, Words<5>>::install(code);
     }
     {
         const uint32_t code[] = {0xd10143ff, 0xf90013fe, 0xa90357f6, 0xa9044ff4};
-        Value<0x7b8ecd0, Words<8>>::install(code);
+        Value<0x82d5900, Words<8>>::install(code);
     }
     {
         const uint32_t code[] = {0xd10103ff, 0xf9000bfe, 0xa90257f6, 0xa9034ff4};
-        Value<0x7b8edec, Words<3>>::install(code);
+        Value<0x82d5a1c, Words<3>>::install(code);
     }
     {
         const uint32_t code[] = {0xd10103ff, 0xa9017ffe, 0xa90257f6, 0xa9034ff4};
-        Value<0x7b8ef08, Words<2>>::install(code);
+        Value<0x82d5b38, Words<2>>::install(code);
     }
     {
         const uint32_t code[] = {0xd10143ff, 0xf90013fe, 0xa90357f6, 0xa9044ff4};
-        Value<0x7b8f014, Words<7>>::install(code);
+        Value<0x82d5c44, Words<7>>::install(code);
     }
     {
         const uint32_t code[] = {0xa9bb6ffe, 0xa90167fa, 0xa9025ff8, 0xa90357f6};
         original_process = reinterpret_cast<decltype(original_process)>(
-            hook(base + 0x7b8d440, code, reinterpret_cast<void *>(process_objects)));
+            hook(base + 0x82d4070, code, reinterpret_cast<void *>(process_objects)));
     }
     {
         const uint32_t code[] = {0xa9ba7bfd, 0xa9016ffc, 0xa90267fa, 0xa9035ff8};
         original_shared_process = reinterpret_cast<decltype(original_shared_process)>(
-            hook(base + 0x7b8d528, code, reinterpret_cast<void *>(shared_process_objects)));
+            hook(base + 0x82d4158, code, reinterpret_cast<void *>(shared_process_objects)));
     }
     {
         const uint32_t code[] = {0xd101c3ff, 0xa9017bfd, 0xa9026ffc, 0xa90367fa};
         original_objects = reinterpret_cast<decltype(original_objects)>(
-            hook(base + 0x7b8da04, code, reinterpret_cast<void *>(objects)));
+            hook(base + 0x82d4634, code, reinterpret_cast<void *>(objects)));
     }
     {
         const uint32_t code[] = {0xd101c3ff, 0xa9017bfd, 0xa9026ffc, 0xa90367fa};
         original_untyped_objects = reinterpret_cast<decltype(original_untyped_objects)>(
-            hook(base + 0xb8d5da8, code, reinterpret_cast<void *>(untyped_objects)));
+            hook(base + 0xc4a1a64, code, reinterpret_cast<void *>(untyped_objects)));
     }
     {
         const uint32_t code[] = {0xd101c3ff, 0xa9017bfd, 0xa9026ffc, 0xa90367fa};
         original_typed_objects = reinterpret_cast<decltype(original_typed_objects)>(
-            hook(base + 0xb8d6014, code, reinterpret_cast<void *>(typed_objects)));
+            hook(base + 0xc4a1cd0, code, reinterpret_cast<void *>(typed_objects)));
     }
     {
         const uint32_t code[] = {0xd10203ff, 0xa9036ffe, 0xa90467fa, 0xa9055ff8};
         original_init =
-            reinterpret_cast<decltype(original_init)>(hook(base + 0xb8d5a70, code, reinterpret_cast<void *>(init)));
+            reinterpret_cast<decltype(original_init)>(hook(base + 0xc4a172c, code, reinterpret_cast<void *>(init)));
     }
     {
         const uint32_t code[] = {0xd10183ff, 0xa90267fe, 0xa9035ff8, 0xa90457f6};
         original_array = reinterpret_cast<decltype(original_array)>(
-            hook(base + 0x7b8f144, code, reinterpret_cast<void *>(read_array)));
+            hook(base + 0x82d5d74, code, reinterpret_cast<void *>(read_array)));
     }
     {
         const uint32_t code[] = {0xa9bb7bfd, 0xf9000bf9, 0xa9025ff8, 0xa90357f6};
         original_shared_value = reinterpret_cast<decltype(original_shared_value)>(
-            hook(base + 0x7b8e598, code, reinterpret_cast<void *>(shared_value)));
+            hook(base + 0x82d51c8, code, reinterpret_cast<void *>(shared_value)));
     }
     {
         const uint32_t code[] = {0xd10143ff, 0xa9025ffe, 0xa90357f6, 0xa9044ff4};
         original_string =
-            reinterpret_cast<decltype(original_string)>(hook(base + 0xb8d65a4, code, reinterpret_cast<void *>(string)));
+            reinterpret_cast<decltype(original_string)>(hook(base + 0xc4a2260, code, reinterpret_cast<void *>(string)));
     }
     {
         const uint32_t code[] = {0xd10103ff, 0xf9000bfe, 0xa90257f6, 0xa9034ff4};
         original_string_length = reinterpret_cast<decltype(original_string_length)>(
-            hook(base + 0xb8d68dc, code, reinterpret_cast<void *>(string_length)));
+            hook(base + 0xc4a2598, code, reinterpret_cast<void *>(string_length)));
     }
     {
         const uint32_t code[] = {0xd10283ff, 0xa9047bfd, 0xa9056ffc, 0xa90667fa};
-        ValueObjectArray<0x7b8db90>::original = reinterpret_cast<ObjectArrayRead>(
-            hook(base + 0x7b8db90, code, reinterpret_cast<void *>(ValueObjectArray<0x7b8db90>::read)));
+        ValueObjectArray<0x82d47c0>::original = reinterpret_cast<ObjectArrayRead>(
+            hook(base + 0x82d47c0, code, reinterpret_cast<void *>(ValueObjectArray<0x82d47c0>::read)));
     }
     {
         const uint32_t code[] = {0xa9ba7bfd, 0xa9016ffc, 0xa90267fa, 0xa9035ff8};
-        ValueObjectArray<0x7b8dd24>::original = reinterpret_cast<ObjectArrayRead>(
-            hook(base + 0x7b8dd24, code, reinterpret_cast<void *>(ValueObjectArray<0x7b8dd24>::read)));
+        ValueObjectArray<0x82d4954>::original = reinterpret_cast<ObjectArrayRead>(
+            hook(base + 0x82d4954, code, reinterpret_cast<void *>(ValueObjectArray<0x82d4954>::read)));
     }
     {
         const uint32_t code[] = {0xf9405008, 0xb4000068, 0xf9400900, 0xd65f03c0};
-        redirect(base + 0xb4b0104, code, reinterpret_cast<void *>(catalogue_bytes));
+        redirect(base + 0xbf0bc64, code, reinterpret_cast<void *>(catalogue_bytes));
     }
     {
         const uint32_t code[] = {0xf9405008, 0xb40000c8, 0xf9400908, 0xaa0103e0};
-        redirect(base + 0xb4b0cbc, code, reinterpret_cast<void *>(catalogue_copy));
+        redirect(base + 0xbf0c81c, code, reinterpret_cast<void *>(catalogue_copy));
     }
     original_buffer = [](void *r, void *) { return *reinterpret_cast<void **>(static_cast<char *>(r) + 0x10); };
     install_buffer_getter();

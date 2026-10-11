@@ -156,16 +156,16 @@ inline void install(Managed::Lookup resolve, const char *root, const char *bindi
     const auto path = std::string(root) + "/effects-bindings.bin";
     if (!EffectBindings::load(bindings ? bindings : path.c_str(), specs) || specs.size() != 50)
         fail("effect asset bindings");
-    const auto base = reinterpret_cast<uintptr_t>(api<void *>("il2cpp_init")) - 0x556d93c;
-    const uint32_t find_code[] = {0xa9be57fe, 0xa9014ff4, 0x90033ad5, 0xaa0103f3};
-    const uint32_t origin_code[] = {0xa9be57fe, 0xa9014ff4, 0xf0033ab5, 0xaa0103f3};
-    const uint32_t count_code[] = {0xf81d0ffe, 0xa90157f6, 0xa9024ff4, 0x90033ad6};
+    const auto base = reinterpret_cast<uintptr_t>(api<void *>("il2cpp_init")) - 0x5bd45b4;
+    const uint32_t find_code[] = { 0xa9be57fe, 0xa9014ff4, 0x90036fd5, 0xaa0103f3 };
+    const uint32_t origin_code[] = { 0xa9be57fe, 0xa9014ff4, 0xf0036fb5, 0xaa0103f3 };
+    const uint32_t count_code[] = { 0xf81d0ffe, 0xa90157f6, 0xa9024ff4, 0x90036fd6 };
     original_find = reinterpret_cast<decltype(original_find)>(
-        Arm64Hook::install(base + 0x67a98f0, find_code, reinterpret_cast<void *>(find)));
+        Arm64Hook::install(base + 0x6e13e74, find_code, reinterpret_cast<void *>(find)));
     original_origin = reinterpret_cast<decltype(original_origin)>(
-        Arm64Hook::install(base + 0x67aa514, origin_code, reinterpret_cast<void *>(origin)));
+        Arm64Hook::install(base + 0x6e14a98, origin_code, reinterpret_cast<void *>(origin)));
     original_count = reinterpret_cast<decltype(original_count)>(
-        Arm64Hook::install(base + 0x67a97a8, count_code, reinterpret_cast<void *>(count)));
+        Arm64Hook::install(base + 0x6e13d2c, count_code, reinterpret_cast<void *>(count)));
     if (!original_find || !original_origin || !original_count)
         fail("effect native hook");
     enabled = true;

@@ -159,13 +159,13 @@ static void install(Managed::Lookup resolve) {
     if (enabled || !states.empty())
         fail("pause installation order");
     lookup = resolve;
-    const auto base = reinterpret_cast<uintptr_t>(lookup("il2cpp_init")) - 0x556d93c;
+    const auto base = reinterpret_cast<uintptr_t>(lookup("il2cpp_init")) - 0x5bd45b4;
     const uint32_t start_code[] = {0xd10103ff, 0xf9000bfe, 0xa90257f6, 0xa9034ff4};
-    const uint32_t popup_code[] = {0xf81d0ffe, 0xa90157f6, 0xa9024ff4, 0xb0033334};
+    const uint32_t popup_code[] = { 0xf81d0ffe, 0xa90157f6, 0xa9024ff4, 0x90036834 };
     original_start = reinterpret_cast<decltype(original_start)>(
-        Arm64Hook::install(base + 0x689cf30, start_code, reinterpret_cast<void *>(start)));
+        Arm64Hook::install(base + 0x6f076d8, start_code, reinterpret_cast<void *>(start)));
     original_popup = reinterpret_cast<decltype(original_popup)>(
-        Arm64Hook::install(base + 0x689d150, popup_code, reinterpret_cast<void *>(popup)));
+        Arm64Hook::install(base + 0x6f078f8, popup_code, reinterpret_cast<void *>(popup)));
     if (!original_start || !original_popup)
         fail("pause native hook");
     enabled = true;

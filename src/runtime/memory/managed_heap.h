@@ -23,7 +23,8 @@ template <class Store, class Collector = CollectorHook> struct Layout {
         return __atomic_load_n(reinterpret_cast<const uint64_t*>(address), __ATOMIC_ACQUIRE);
     }
     static uintptr_t header(uintptr_t block) {
-        const auto arrays = base + 0xcf27fb0, sentinel = word(arrays + 0xa8);
+        const auto arrays = base + 0xdc32dd0;
+        const auto sentinel = word(arrays + 0xa8);
         for (unsigned forward = 0; forward < 128; ++forward) {
             const auto key = block >> 22;
             auto index = word(arrays + 0x20e4e0 + (key & 2047) * 8);
@@ -54,8 +55,8 @@ template <class Store, class Collector = CollectorHook> struct Layout {
     static bool eligible(uintptr_t address) {
         if (!base || address % 4096)
             return false;
-        const auto arrays = base + 0xcf27fb0;
-        auto n = word(base + 0xd13a8c0);
+        const auto arrays = base + 0xdc32dd0;
+        auto n = word(base + 0xde456e0);
         if (!n || n > 4096)
             return false;
         bool heap = false;
@@ -107,9 +108,9 @@ template <class Store, class Collector = CollectorHook> struct Layout {
         if (Store::active.load())
             Managed::fail("managed cache already installed");
         Store::deferred_protection = collector_fault_restore;
-        base = reinterpret_cast<uintptr_t>(lookup("il2cpp_init")) - 0x556d93c;
+        base = reinterpret_cast<uintptr_t>(lookup("il2cpp_init")) - 0x5bd45b4;
         const uint32_t code[] = {0x39406528, 0xf9401136, 0x37100268};
-        if (std::memcmp(reinterpret_cast<void*>(base + 0x55e0b50), code, sizeof code))
+        if (std::memcmp(reinterpret_cast<void*>(base + 0x5c478e0), code, sizeof code))
             Managed::fail("managed heap header ABI");
         auto stop = function<void (*)()>(lookup, "il2cpp_stop_gc_world"),
              start = function<void (*)()>(lookup, "il2cpp_start_gc_world");
@@ -118,11 +119,11 @@ template <class Store, class Collector = CollectorHook> struct Layout {
         stop();
         if (collector_visible && !Collector::install(base, restore_visible))
             Managed::fail("managed collector callback ABI");
-        auto n = word(base + 0xd13a8c0);
+        auto n = word(base + 0xde456e0);
         if (!n || n > 4096)
             Managed::fail("managed heap sections");
         for (size_t i = 0; i < n; ++i) {
-            auto s = word(base + 0xcf27fb0 + 0x864e0 + i * 16), bytes = word(base + 0xcf27fb0 + 0x864e8 + i * 16);
+            auto s = word(base + 0xdc32dd0 + 0x864e0 + i * 16), bytes = word(base + 0xdc32dd0 + 0x864e8 + i * 16);
             if (s % 4096 || bytes % 4096 || bytes > 128 * 1024 * 1024)
                 Managed::fail("managed heap section bounds");
             for (size_t off = 0; off < bytes; off += 4096)
@@ -178,11 +179,11 @@ template <class Store, class Collector = CollectorHook> struct Layout {
         if (collector_visible)
             restore_visible();
         stop();
-        auto n = word(base + 0xd13a8c0);
+        auto n = word(base + 0xde456e0);
         if (!n || n > 4096)
             Managed::fail("managed growth sections");
         for (size_t i = 0; i < n && addresses.size() < Store::page_limit; ++i) {
-            auto address = word(base + 0xcf27fb0 + 0x864e0 + i * 16), bytes = word(base + 0xcf27fb0 + 0x864e8 + i * 16);
+            auto address = word(base + 0xdc32dd0 + 0x864e0 + i * 16), bytes = word(base + 0xdc32dd0 + 0x864e8 + i * 16);
             if (address % 4096 || bytes % 4096 || bytes > 128 * 1024 * 1024)
                 Managed::fail("managed growth bounds");
             for (size_t off = 0; off < bytes && addresses.size() < Store::page_limit; off += 4096) {
@@ -203,12 +204,12 @@ template <class Store, class Collector = CollectorHook> struct Layout {
             repack();
     }
     static uint64_t heap_bytes() {
-        auto n = word(base + 0xd13a8c0);
+        auto n = word(base + 0xde456e0);
         if (!n || n > 4096)
             return 0;
         uint64_t bytes = 0;
         for (size_t i = 0; i < n; ++i)
-            bytes += word(base + 0xcf27fb0 + 0x864e8 + i * 16);
+            bytes += word(base + 0xdc32dd0 + 0x864e8 + i * 16);
         return bytes;
     }
 };

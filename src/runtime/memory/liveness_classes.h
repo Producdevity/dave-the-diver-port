@@ -135,7 +135,7 @@ static bool add(void* object, State* state) {
     return false;
 }
 static void install(Managed::Lookup lookup) {
-    base = reinterpret_cast<uintptr_t>(lookup("il2cpp_init")) - 0x556d93c;
+    base = reinterpret_cast<uintptr_t>(lookup("il2cpp_init")) - 0x5bd45b4;
     table = static_cast<Entry*>(
         mmap(nullptr, capacity * sizeof(Entry), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
     if (table == MAP_FAILED)
@@ -145,11 +145,11 @@ static void install(Managed::Lookup lookup) {
     const uint32_t filter_code[] = {0xa9be7bfd, 0xa9014ff4, 0xd10803ff, 0xf9400008};
     const uint32_t add_code[] = {0xf81e0ffe, 0xa9014ff4, 0xf9400008, 0xaa0003f3};
     const uint32_t null_code = 0xb40005c0;
-    if (std::memcmp(reinterpret_cast<void*>(base + 0x55b1968), &null_code, 4))
+    if (std::memcmp(reinterpret_cast<void*>(base + 0x5c186f8), &null_code, 4))
         Managed::fail("liveness null guard");
-    push = reinterpret_cast<void (*)(Array*, void*, State*)>(base + 0x55b1230);
+    push = reinterpret_cast<void (*)(Array*, void*, State*)>(base + 0x5c17fc0);
     original_filter = reinterpret_cast<void (*)(State*)>(
-        MetadataItems::hook(base + 0x55b158c, filter_code, reinterpret_cast<void*>(filter)));
-    MetadataItems::hook(base + 0x55b196c, add_code, reinterpret_cast<void*>(add));
+        MetadataItems::hook(base + 0x5c1831c, filter_code, reinterpret_cast<void*>(filter)));
+    MetadataItems::hook(base + 0x5c186fc, add_code, reinterpret_cast<void*>(add));
 }
 } // namespace LivenessClassCache

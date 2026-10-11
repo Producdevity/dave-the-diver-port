@@ -12,8 +12,8 @@ inline void* (*original_enumerator)(void*, void*);
 static void* enumerate(void* self, void* info) {
     auto caller = reinterpret_cast<uintptr_t>(__builtin_return_address(0)) - base;
     auto original = original_enumerator(self, info);
-    // Android 1.0.35: only filter the scene loader's enumerator call.
-    if (caller != 0x6a8ef34)
+    // Android 1.0.41: only filter the scene loader's enumerator call.
+    if (caller != 0x7101a50)
         return original;
     if (!cache_type)
         cache_type = type("Assembly-CSharp", "", "SceneMapLayerDataCache");
@@ -70,9 +70,9 @@ static void install(Managed::Lookup resolve, bool enabled) {
     if (!enabled)
         return;
     lookup = resolve;
-    base = reinterpret_cast<uintptr_t>(api<void* (*)()>("il2cpp_init")) - 0x556d93c;
-    const uint32_t code[] = {0xd10143ff, 0xf9001bfe, 0xa9044ff4, 0xd0032414};
-    auto original = Arm64Hook::install(base + 0x6a81ee4, code, reinterpret_cast<void*>(enumerate));
+    base = reinterpret_cast<uintptr_t>(api<void* (*)()>("il2cpp_init")) - 0x5bd45b4;
+    const uint32_t code[] = { 0xd10143ff, 0xf9001bfe, 0xa9044ff4, 0xb00358d4 };
+    auto original = Arm64Hook::install(base + 0x70f476c, code, reinterpret_cast<void*>(enumerate));
     if (!original)
         fail("scene enumeration code version");
     original_enumerator = reinterpret_cast<decltype(original_enumerator)>(original);

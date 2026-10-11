@@ -143,17 +143,17 @@ static void restore(bool full = true) {
 }
 static void install(Managed::Lookup resolve) {
     lookup = resolve;
-    auto base = reinterpret_cast<uintptr_t>(resolve("il2cpp_init")) - 0x556d93c;
-    const uint32_t open_words[] = {0xf81d0ffe, 0xa90157f6, 0xa9024ff4, 0x90030834};
+    auto base = reinterpret_cast<uintptr_t>(resolve("il2cpp_init")) - 0x5bd45b4;
+    const uint32_t open_words[] = { 0xf81d0ffe, 0xa90157f6, 0xa9024ff4, 0x90033cf4 };
     original_open = reinterpret_cast<decltype(original_open)>(
-        NavigationTypes::hook(base + 0x6e0243c, open_words, reinterpret_cast<void *>(open)));
+        NavigationTypes::hook(base + 0x7473170, open_words, reinterpret_cast<void *>(open)));
     const uint32_t deserialize_words[] = {0xa9bc67fe, 0xa9015ff8, 0xa90257f6, 0xa9034ff4};
     original_deserialize = reinterpret_cast<decltype(original_deserialize)>(NavigationTypes::hook(
-        base + 0x6e57584, deserialize_words, reinterpret_cast<void *>(deserialize)));
+        base + 0x74c82bc, deserialize_words, reinterpret_cast<void *>(deserialize)));
     {
         const uint32_t clear_words[] = {0xd100c3ff, 0xa9024ffe, 0x2a1f03e1, 0xaa0003f3};
         original_clear = reinterpret_cast<decltype(original_clear)>(
-            NavigationTypes::hook(base + 0x6de1200, clear_words, reinterpret_cast<void *>(clear)));
+            NavigationTypes::hook(base + 0x7451f34, clear_words, reinterpret_cast<void *>(clear)));
     }
 }
 } // namespace NavigationResidency

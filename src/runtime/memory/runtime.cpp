@@ -39,13 +39,13 @@ static bool configured;
 static void (*register_original)(const Allocators*);
 static void register_allocators(const Allocators* callbacks) {
     size_t region;
-    std::memcpy(&region, reinterpret_cast<void*>(base + 0xcef6710), sizeof(region));
+    std::memcpy(&region, reinterpret_cast<void*>(base + 0xdbffa18), sizeof(region));
     if (configured || (region != 65536 && region != 65504))
         Managed::fail("metadata registration order");
     if (!callbacks || !callbacks->allocate || !callbacks->aligned || !callbacks->release ||
         !callbacks->aligned_release || !callbacks->zero || !callbacks->resize || !callbacks->aligned_resize)
         Managed::fail("metadata allocators");
-    if (!metadata_install_anonymous(callbacks, register_original, base + 0x559c1f8, 65504, 128 * 1024 * 1024))
+    if (!metadata_install_anonymous(callbacks, register_original, base + 0x5c02f64, 65504, 128 * 1024 * 1024))
         Managed::fail("metadata anonymous arena");
     configured = true;
 }
@@ -101,15 +101,15 @@ static unsigned current_frame;
 
 void install(Managed::Lookup lookup) {
     Managed::lookup = lookup;
-    base = reinterpret_cast<uintptr_t>(Managed::api<void* (*)()>("il2cpp_init")) - 0x556d93c;
+    base = reinterpret_cast<uintptr_t>(Managed::api<void* (*)()>("il2cpp_init")) - 0x5bd45b4;
     Heap::collector_visible = true;
     Heap::collector_fault_restore = true;
     const uint32_t callsite[] = {0xaa1303e0, 0xf9000aa8, 0xd63f0120};
-    if (std::memcmp(reinterpret_cast<void*>(base + 0x559c1ec), callsite, sizeof(callsite)))
+    if (std::memcmp(reinterpret_cast<void*>(base + 0x5c02f58), callsite, sizeof(callsite)))
         Managed::fail("metadata pool ABI");
-    const uint32_t registration[] = {0xad408002, 0xf003cac8, 0x911b6108, 0xf9401809};
+    const uint32_t registration[] = { 0xad408002, 0xb003ffe8, 0x91278108, 0xf9401809 };
     register_original = reinterpret_cast<decltype(register_original)>(
-        Arm64Hook::install(base + 0x559bd60, registration, reinterpret_cast<void*>(register_allocators)));
+        Arm64Hook::install(base + 0x5c02acc, registration, reinterpret_cast<void*>(register_allocators)));
     if (!register_original)
         Managed::fail("metadata registration ABI");
     LivenessClassCache::install(lookup);

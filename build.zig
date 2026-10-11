@@ -31,6 +31,12 @@ pub fn build(b: *std.Build) void {
     metadata_cache_tests.linkSystemLibrary("pthread");
     codec_test_step.dependOn(&b.addInstallArtifact(metadata_cache_tests, .{}).step);
     const managed_test_step = b.step("managed-tests", "Build native managed adapter and ARM64 hook regression tests");
+    const render_scale_tests = b.addExecutable(.{ .name = "render-scale-test", .target = target, .optimize = .ReleaseSafe });
+    render_scale_tests.addCSourceFile(.{ .file = b.path("tests/render_scale_test.c"), .flags = &.{ "-std=c11", "-O2", "-UNDEBUG" } });
+    render_scale_tests.linkLibC();
+    const render_scale_step = b.step("render-scale-tests", "Build render-scale regression tests");
+    render_scale_step.dependOn(&b.addInstallArtifact(render_scale_tests, .{}).step);
+    managed_test_step.dependOn(render_scale_step);
     const engine_tests = b.addExecutable(.{ .name = "engine-loop-test", .target = target, .optimize = .ReleaseSafe });
     engine_tests.addCSourceFile(.{ .file = b.path("tests/engine_loop_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
     engine_tests.linkLibCpp();

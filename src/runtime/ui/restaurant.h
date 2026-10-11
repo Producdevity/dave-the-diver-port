@@ -27,9 +27,9 @@ inline void show(void* self, void* parent, int recipe, bool top, void* info) {
 
 inline void install(Managed::Lookup lookup) {
     Managed::lookup = lookup;
-    const auto base = reinterpret_cast<uintptr_t>(Managed::api<void* (*)()>("il2cpp_init")) - 0x556d93c;
+    const auto base = reinterpret_cast<uintptr_t>(Managed::api<void* (*)()>("il2cpp_init")) - 0x5bd45b4;
     const uint32_t expected[]{0x6dbc23e9, 0xf9000bfe, 0xa90257f6, 0xa9034ff4};
-    original_show = reinterpret_cast<Show>(Arm64Hook::install(base + 0x6c7a998, expected, reinterpret_cast<void*>(show)));
+    original_show = reinterpret_cast<Show>(Arm64Hook::install(base + 0x72eb62c, expected, reinterpret_cast<void*>(show)));
     if (!original_show) Managed::fail("restaurant preview hook");
 }
 }

@@ -160,7 +160,7 @@ static void calculate(State* state) {
     LivenessClassCache::filter(state);
 }
 static void install(Managed::Lookup lookup) {
-    base = reinterpret_cast<uintptr_t>(lookup("il2cpp_init")) - 0x556d93c;
+    base = reinterpret_cast<uintptr_t>(lookup("il2cpp_init")) - 0x5bd45b4;
     entries = static_cast<Entry*>(
         mmap(nullptr, capacity * sizeof(Entry), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
     records = static_cast<Record*>(
@@ -170,21 +170,21 @@ static void install(Managed::Lookup lookup) {
     for (size_t i = 0; i < capacity; ++i)
         new (entries + i) Entry();
 
-    classes = reinterpret_cast<decltype(classes)>(base + 0x55caf44);
-    get_fields = reinterpret_cast<decltype(get_fields)>(base + 0x55c8484);
-    normal_static = reinterpret_cast<decltype(normal_static)>(base + 0x55c4d64);
-    contains_references = reinterpret_cast<decltype(contains_references)>(base + 0x55b1a24);
-    is_structure = reinterpret_cast<decltype(is_structure)>(base + 0x55c1d2c);
-    is_generic = reinterpret_cast<decltype(is_generic)>(base + 0x55c1af4);
-    type_class = reinterpret_cast<decltype(type_class)>(base + 0x55c1cd8);
-    static_value = reinterpret_cast<decltype(static_value)>(base + 0x55c4bf0);
-    traverse_structure = reinterpret_cast<decltype(traverse_structure)>(base + 0x55b1844);
-    traverse_objects = reinterpret_cast<decltype(traverse_objects)>(base + 0x55b14c0);
-    corlib = pointer(reinterpret_cast<void*>(base + 0xcf277a0), 0);
+    classes = reinterpret_cast<decltype(classes)>(base + 0x5c31cd4);
+    get_fields = reinterpret_cast<decltype(get_fields)>(base + 0x5c2f214);
+    normal_static = reinterpret_cast<decltype(normal_static)>(base + 0x5c2baf4);
+    contains_references = reinterpret_cast<decltype(contains_references)>(base + 0x5c187b4);
+    is_structure = reinterpret_cast<decltype(is_structure)>(base + 0x5c28abc);
+    is_generic = reinterpret_cast<decltype(is_generic)>(base + 0x5c28884);
+    type_class = reinterpret_cast<decltype(type_class)>(base + 0x5c28a68);
+    static_value = reinterpret_cast<decltype(static_value)>(base + 0x5c2b980);
+    traverse_structure = reinterpret_cast<decltype(traverse_structure)>(base + 0x5c185d4);
+    traverse_objects = reinterpret_cast<decltype(traverse_objects)>(base + 0x5c18250);
+    corlib = pointer(reinterpret_cast<void*>(base + 0xdc325c0), 0);
     const uint32_t expected[] = {0xd10183ff, 0xf9000bfe, 0xa90267fa, 0xa9035ff8};
-    MetadataItems::hook(base + 0x55b1b40, expected, reinterpret_cast<void*>(calculate));
+    MetadataItems::hook(base + 0x5c188d0, expected, reinterpret_cast<void*>(calculate));
     const uint32_t generic_code[] = {0xf9400008, 0xaa0103e3, 0x927ff902, 0x39402048};
     LivenessDispatchCache::original_generic = reinterpret_cast<decltype(LivenessDispatchCache::original_generic)>(
-        MetadataItems::hook(base + 0x55b1558, generic_code, reinterpret_cast<void*>(LivenessDispatchCache::generic)));
+        MetadataItems::hook(base + 0x5c182e8, generic_code, reinterpret_cast<void*>(LivenessDispatchCache::generic)));
 }
 } // namespace LivenessStaticCache

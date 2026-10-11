@@ -66,7 +66,7 @@ struct Buffer {
     }
 };
 static void *decode(void *reader, uint32_t offset) {
-    return reinterpret_cast<void *(*)(void *, uint32_t, bool, void *)>(base + 0xb8d5f5c)(reader, offset, true, nullptr);
+    return reinterpret_cast<void *(*)(void *, uint32_t, bool, void *)>(base + 0xc4a1c18)(reader, offset, true, nullptr);
 }
 static bool equals(void *string, const std::u16string &expected) {
     if (klass(string) != string_class)
@@ -78,7 +78,7 @@ static bool equals(void *string, const std::u16string &expected) {
 static void *key_array(void *reader, uint32_t offset, bool cache, void *method_info) {
     auto array = Stream::array(original_array, reader, offset, cache, method_info);
     if (!building || building->reader != reader ||
-        reinterpret_cast<uintptr_t>(__builtin_return_address(0)) - base != 0xb4b0f2c)
+        reinterpret_cast<uintptr_t>(__builtin_return_address(0)) - base != 0xbf0ca8c)
         return array;
     Buffer data(reader);
     auto n = length(array);
@@ -207,21 +207,21 @@ static void *all(void *self, void *info) {
 }
 void install(Managed::Lookup resolve) {
     lookup = resolve;
-    base = reinterpret_cast<uintptr_t>(resolve("il2cpp_init")) - 0x556d93c;
+    base = reinterpret_cast<uintptr_t>(resolve("il2cpp_init")) - 0x5bd45b4;
     const uint32_t ctor[] = {0xd102c3ff, 0xf9002bfe, 0xa9066ffc, 0xa90767fa};
     const uint32_t array[] = {0xd10143ff, 0xf9000bfe, 0xa9025ff8, 0xa90357f6};
     const uint32_t locate_code[] = {0xd10243ff, 0xf90023fe, 0xa90567fa, 0xa9065ff8};
-    const uint32_t keys_code[] = {0xf81e0ffe, 0xa9014ff4, 0xf000d314, 0xaa0003f3};
+    const uint32_t keys_code[] = { 0xf81e0ffe, 0xa9014ff4, 0xd000e894, 0xaa0003f3 };
     const uint32_t all_code[] = {0xd10383ff, 0xa9087bfd, 0xa9096ffc, 0xa90a67fa};
     original_ctor =
-        reinterpret_cast<decltype(original_ctor)>(hook(base + 0xb4b0d7c, ctor, reinterpret_cast<void *>(construct)));
+        reinterpret_cast<decltype(original_ctor)>(hook(base + 0xbf0c8dc, ctor, reinterpret_cast<void *>(construct)));
     original_array =
-        reinterpret_cast<decltype(original_array)>(hook(base + 0x7b8f398, array, reinterpret_cast<void *>(key_array)));
+        reinterpret_cast<decltype(original_array)>(hook(base + 0x82d5fc8, array, reinterpret_cast<void *>(key_array)));
     original_locate = reinterpret_cast<decltype(original_locate)>(
-        hook(base + 0xb4b2660, locate_code, reinterpret_cast<void *>(locate)));
+        hook(base + 0xbf0e1c0, locate_code, reinterpret_cast<void *>(locate)));
     original_keys =
-        reinterpret_cast<decltype(original_keys)>(hook(base + 0xb4b2158, keys_code, reinterpret_cast<void *>(keys)));
+        reinterpret_cast<decltype(original_keys)>(hook(base + 0xbf0dcb8, keys_code, reinterpret_cast<void *>(keys)));
     original_all =
-        reinterpret_cast<decltype(original_all)>(hook(base + 0xb4b21d8, all_code, reinterpret_cast<void *>(all)));
+        reinterpret_cast<decltype(original_all)>(hook(base + 0xbf0dd38, all_code, reinterpret_cast<void *>(all)));
 }
 } // namespace Catalogue::Index

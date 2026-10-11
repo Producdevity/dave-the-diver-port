@@ -108,12 +108,12 @@ inline void mark(void *handle, std::vector<void *> &visited, unsigned depth = 0)
 }
 inline void install(Managed::Lookup resolve) {
     lookup = resolve;
-    auto base = reinterpret_cast<uintptr_t>(lookup("il2cpp_init")) - 0x556d93c;
-    const uint32_t code[] = {0xa9be57fe, 0xa9014ff4, 0x9000a8b4, 0x2a0103f3};
+    auto base = reinterpret_cast<uintptr_t>(lookup("il2cpp_init")) - 0x5bd45b4;
+    const uint32_t code[] = { 0xa9be57fe, 0xa9014ff4, 0xf000b234, 0x2a0103f3 };
     original_unload = reinterpret_cast<decltype(original_unload)>(
-        dependency_hook(base + 0xba05920, code, reinterpret_cast<void *>(unload)));
+        dependency_hook(base + 0xc5dd6f4, code, reinterpret_cast<void *>(unload)));
     original_unload_async = reinterpret_cast<decltype(original_unload_async)>(
-        dependency_hook(base + 0xba059e4, code, reinterpret_cast<void *>(unload_async)));
+        dependency_hook(base + 0xc5dd7b8, code, reinterpret_cast<void *>(unload_async)));
     enabled = true;
 }
 } // namespace BundleRetirement

@@ -11,11 +11,11 @@ uintptr_t dave_fish_spawn_yield;
 }
 
 extern "C" bool dave_install_fish_spawn_gate(uintptr_t base) {
-    if (!base || base % 4 || base > UINTPTR_MAX - 0x6ce23c8)
+    if (!base || base % 4 || base > UINTPTR_MAX - 0x7353160)
         return false;
     // Android 1.0.35: replace only the allocator-kind branch in MoveNext.
     const uint32_t expected[] = {0xb9402268, 0x7100051f, 0x54000820, 0x34000a08};
-    const auto address = base + 0x6ce227c;
+    const auto address = base + 0x7353014;
     if (std::memcmp(reinterpret_cast<void*>(address), expected, sizeof expected))
         return false;
     const auto page_size = size_t(sysconf(_SC_PAGESIZE));
@@ -25,10 +25,10 @@ extern "C" bool dave_install_fish_spawn_gate(uintptr_t base) {
     const auto span = ((address + sizeof expected + page_size - 1) & ~(page_size - 1)) - page;
     if (mprotect(reinterpret_cast<void*>(page), span, PROT_READ | PROT_WRITE))
         return false;
-    dave_fish_spawn_resume = base + 0x6ce228c;
-    dave_fish_spawn_random = base + 0x6ce2388;
-    dave_fish_spawn_default = base + 0x6ce23c8;
-    dave_fish_spawn_yield = base + 0x6ce2258;
+    dave_fish_spawn_resume = base + 0x7353024;
+    dave_fish_spawn_random = base + 0x7353120;
+    dave_fish_spawn_default = base + 0x7353160;
+    dave_fish_spawn_yield = base + 0x7352ff0;
     const uint32_t jump[] = {0x58000050, 0xd61f0200};
     const auto target = reinterpret_cast<uintptr_t>(dave_fish_spawn_gate);
     std::memcpy(reinterpret_cast<void*>(address), jump, sizeof jump);

@@ -112,8 +112,8 @@ static void test_install(){
  const auto size=size_t(sysconf(_SC_PAGESIZE));
  auto memory=static_cast<unsigned char*>(mmap(nullptr,size,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0));
  assert(memory!=MAP_FAILED && size>=4096);
- const auto base=reinterpret_cast<uintptr_t>(memory)-0x6ce2000;
- auto code=memory+0x27c;
+ const auto base=reinterpret_cast<uintptr_t>(memory)-0x7353000;
+ auto code=memory+0x14;
  const uint32_t expected[]={0xb9402268,0x7100051f,0x54000820,0x34000a08};
  assert(!dave_install_fish_spawn_gate(0) && !dave_install_fish_spawn_gate(UINTPTR_MAX));
  assert(!dave_install_fish_spawn_gate(base+1));
@@ -132,8 +132,8 @@ static void test_install(){
  assert(!memcmp(code,jump,sizeof jump));
  uintptr_t destination;memcpy(&destination,code+8,sizeof destination);
  assert(destination==reinterpret_cast<uintptr_t>(dave_fish_spawn_gate));
- assert(dave_fish_spawn_resume==base+0x6ce228c && dave_fish_spawn_random==base+0x6ce2388);
- assert(dave_fish_spawn_default==base+0x6ce23c8 && dave_fish_spawn_yield==base+0x6ce2258);
+ assert(dave_fish_spawn_resume==base+0x7353024 && dave_fish_spawn_random==base+0x7353120);
+ assert(dave_fish_spawn_default==base+0x7353160 && dave_fish_spawn_yield==base+0x7352ff0);
  assert(!dave_install_fish_spawn_gate(base));
  auto maps=fopen("/proc/self/maps","r");assert(maps);bool protected_code=false;char line[256];
  while(fgets(line,sizeof line,maps)){

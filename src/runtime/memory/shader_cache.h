@@ -90,11 +90,11 @@ static void initialize(void *self, void *blob, void *offsets, void *packed, void
         Managed::fail("Unity shader cache geometry");
     auto chunks = *reinterpret_cast<unsigned char **>(data);
 
-    auto clear = reinterpret_cast<void (*)(void *)>(base + 0x7dbf5c);
+    auto clear = reinterpret_cast<void (*)(void *)>(base + 0x7de264);
     for (size_t i = 1; i < count; ++i)
         clear(chunks + i * 32);
     const int empty = -1;
-    reinterpret_cast<void (*)(void *, size_t, const int *)>(base + 0x7f7134)(data + 0x100, 1, &empty);
+    reinterpret_cast<void (*)(void *, size_t, const int *)>(base + 0x7f943c)(data + 0x100, 1, &empty);
     if (*reinterpret_cast<size_t *>(data + 0x110) != 1)
         Managed::fail("Unity shader cache geometry");
     data[0x12e] = 0;

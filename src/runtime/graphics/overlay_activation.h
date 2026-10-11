@@ -41,7 +41,7 @@ static void deferred_overlay_will_render(void* method) {
 static void install_deferred_overlay(uintptr_t base) {
     if (overlay_original_will_render)
         return;
-    const uint32_t words[] = {0xf81e0ffe, 0xa9014ff4, 0xf0008b33, 0xf0004d54};
-    overlay_original_will_render = dave_graphics_hook_checked(base + 0xbdbd16c, words, deferred_overlay_will_render);
+    const uint32_t words[] = { 0xf81e0ffe, 0xa9014ff4, 0xb00094d3, 0x900052b4 };
+    overlay_original_will_render = dave_graphics_hook_checked(base + 0xc9964c0, words, deferred_overlay_will_render);
     fprintf(stderr, "UI OVERLAY deferred activation hook checked=1\n");
 }

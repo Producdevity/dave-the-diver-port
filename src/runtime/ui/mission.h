@@ -26,12 +26,12 @@ inline void show(void* self, void* info) {
 
 inline void install(Managed::Lookup lookup) {
     Managed::lookup = lookup;
-    const auto base = reinterpret_cast<uintptr_t>(Managed::api<void* (*)()>("il2cpp_init")) - 0x556d93c;
+    const auto base = reinterpret_cast<uintptr_t>(Managed::api<void* (*)()>("il2cpp_init")) - 0x5bd45b4;
     const uint32_t init_expected[]{0xd10183ff, 0xa9016ffe, 0xa90267fa, 0xa9035ff8};
-    original_init = reinterpret_cast<Callback>(Arm64Hook::install(base + 0x6b2b2e4, init_expected, reinterpret_cast<void*>(init)));
+    original_init = reinterpret_cast<Callback>(Arm64Hook::install(base + 0x719d808, init_expected, reinterpret_cast<void*>(init)));
     if (!original_init) Managed::fail("mission initialization hook");
-    const uint32_t show_expected[]{0xf81d0ffe, 0xa90157f6, 0xa9024ff4, 0xb0031ed4};
-    original_show = reinterpret_cast<Callback>(Arm64Hook::install(base + 0x6b2bdf8, show_expected, reinterpret_cast<void*>(show)));
+    const uint32_t show_expected[]{ 0xf81d0ffe, 0xa90157f6, 0xa9024ff4, 0xf0035374 };
+    original_show = reinterpret_cast<Callback>(Arm64Hook::install(base + 0x719e33c, show_expected, reinterpret_cast<void*>(show)));
     if (!original_show) Managed::fail("mission visibility hook");
 }
 }

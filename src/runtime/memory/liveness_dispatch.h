@@ -94,11 +94,11 @@ static void install(Managed::Lookup lookup) {
         new (entries + i) Entry();
         new (initialized + i) std::atomic<uintptr_t>(0);
     }
-    auto base = reinterpret_cast<uintptr_t>(lookup("il2cpp_init")) - 0x556d93c;
+    auto base = reinterpret_cast<uintptr_t>(lookup("il2cpp_init")) - 0x5bd45b4;
     const uint32_t code[] = {0xd10083ff, 0xa9014ffe, 0x9104d408, 0x79400108};
     original_init = reinterpret_cast<decltype(original_init)>(
-        MetadataItems::hook(base + 0x55c84f0, code, reinterpret_cast<void*>(init)));
-    traverse_array = reinterpret_cast<decltype(traverse_array)>(base + 0x55b1710);
-    traverse_object = reinterpret_cast<decltype(traverse_object)>(base + 0x55b1844);
+        MetadataItems::hook(base + 0x5c2f280, code, reinterpret_cast<void*>(init)));
+    traverse_array = reinterpret_cast<decltype(traverse_array)>(base + 0x5c184a0);
+    traverse_object = reinterpret_cast<decltype(traverse_object)>(base + 0x5c185d4);
 }
 } // namespace LivenessDispatchCache

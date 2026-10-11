@@ -111,9 +111,9 @@ static int process(void *list, void *context, uint64_t slice, void *info) {
 }
 static void install(Managed::Lookup resolve) {
     lookup = resolve;
-    auto base = reinterpret_cast<uintptr_t>(resolve("il2cpp_init")) - 0x556d93c;
-    const uint32_t words[] = {0xa9bd5ffe, 0xa90157f6, 0xa9024ff4, 0xb0030637};
+    auto base = reinterpret_cast<uintptr_t>(resolve("il2cpp_init")) - 0x5bd45b4;
+    const uint32_t words[] = { 0xa9bd5ffe, 0xa90157f6, 0xa9024ff4, 0xd0033af7 };
     original = reinterpret_cast<decltype(original)>(
-        NavigationTypes::hook(base + 0x6e411f0, words, reinterpret_cast<void *>(process)));
+        NavigationTypes::hook(base + 0x74b1f28, words, reinterpret_cast<void *>(process)));
 }
 } // namespace NavigationUpdateWindow

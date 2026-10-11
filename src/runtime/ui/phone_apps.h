@@ -273,16 +273,16 @@ static void poll(unsigned frame) {
 }
 static void install(Managed::Lookup resolve, const char *asset_root) {
     Managed::lookup = resolve;
-    native_base = reinterpret_cast<uintptr_t>(resolve("il2cpp_init")) - 0x556d93c;
+    native_base = reinterpret_cast<uintptr_t>(resolve("il2cpp_init")) - 0x5bd45b4;
     bundle_path = std::string(asset_root) + "/phone-apps.bundle";
     const uint32_t show_code[] = {0xd10183ff, 0xa90457fe, 0xa9054ff4, 0xb0031d35};
     const uint32_t execute_code[] = {0xa9be57fe, 0xa9014ff4, 0x90031d35, 0x2a0103f4};
     original_show = reinterpret_cast<decltype(original_show)>(
-        Arm64Hook::install(native_base + 0x6b5f8ac, show_code, reinterpret_cast<void *>(show)));
+        Arm64Hook::install(native_base + 0x71d1d80, show_code, reinterpret_cast<void *>(show)));
     original_execute = reinterpret_cast<decltype(original_execute)>(
-        Arm64Hook::install(native_base + 0x6b60a00, execute_code, reinterpret_cast<void *>(execute)));
+        Arm64Hook::install(native_base + 0x71d2ed4, execute_code, reinterpret_cast<void *>(execute)));
     {
-        const uintptr_t offsets[] = {0x6b696a4, 0x79705dc, 0x7970d88};
+        const uintptr_t offsets[] = {0x71dbb98, 0x809c36c, 0x809cb18};
         const long page_size = sysconf(_SC_PAGESIZE);
         if (page_size <= 0)
             fail("phone label page size");

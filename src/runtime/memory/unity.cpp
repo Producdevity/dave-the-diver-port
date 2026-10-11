@@ -16,11 +16,11 @@ static void *hook(uintptr_t address, const uint32_t *expected, void *target) {
 using ObjectIndex::Map;
 using ObjectIndex::original_rehash;
 void compact_index() {
-    auto manager = *reinterpret_cast<void **>(base + 0x1890c80);
+    auto manager = *reinterpret_cast<void **>(base + 0x1893800);
     if (!manager)
         Managed::fail("serialized object index geometry");
-    auto lock = reinterpret_cast<void (*)(void *, int)>(base + 0x925a58);
-    auto unlock = reinterpret_cast<void (*)(void *, int)>(base + 0x924240);
+    auto lock = reinterpret_cast<void (*)(void *, int)>(base + 0x927e5c);
+    auto unlock = reinterpret_cast<void (*)(void *, int)>(base + 0x926644);
     lock(manager, 3);
     auto owner = *reinterpret_cast<unsigned char **>(static_cast<char *>(manager) + 0x70);
     if (!owner)
@@ -36,7 +36,7 @@ void compact_index() {
     if (target < capacity) {
         const auto count = map->count;
         const auto label = map->label;
-        auto resize = original_rehash ? original_rehash : reinterpret_cast<void (*)(Map *, int)>(base + 0x933d5c);
+        auto resize = original_rehash ? original_rehash : reinterpret_cast<void (*)(Map *, int)>(base + 0x936160);
         resize(map, (target - 1) * 32);
         if (map->count != count || map->label != label || map->mask != (target - 1) * 32 ||
             map->remaining != target * 2 / 3 - count)
@@ -46,11 +46,11 @@ void compact_index() {
 }
 static void lazy_serialization() {
     const uint32_t lookup[] = {0xd10183ff, 0xa9035ffe, 0xa90457f6, 0xa9054ff4};
-    if (std::memcmp(reinterpret_cast<void *>(base + 0x914658), lookup, sizeof lookup))
+    if (std::memcmp(reinterpret_cast<void *>(base + 0x916a5c), lookup, sizeof lookup))
         Managed::fail("serialization lookup ABI");
-    constexpr uintptr_t calls[] = {0x9148f0, 0x914908, 0x914924, 0x914940, 0x914958};
+    constexpr uintptr_t calls[] = {0x916cf4, 0x916d0c, 0x916d28, 0x916d44, 0x916d5c};
     for (auto off : calls) {
-        auto expected = 0x94000000u | uint32_t((0x9149e8 - off) / 4);
+        auto expected = 0x94000000u | uint32_t((0x916dec - off) / 4);
         if (*reinterpret_cast<uint32_t *>(base + off) != expected)
             Managed::fail("serialization constructor ABI");
     }
@@ -78,23 +78,23 @@ void install(uintptr_t unity) {
     lazy_serialization();
     const uint32_t insert_code[] = {0xf9400429, 0x528003e8, 0xd360fd2a, 0x927ef52b};
     FreePages::original_insert = reinterpret_cast<decltype(FreePages::original_insert)>(
-        hook(base + 0x1282fc4, insert_code, reinterpret_cast<void *>(FreePages::insert)));
+        hook(base + 0x1285b84, insert_code, reinterpret_cast<void *>(FreePages::insert)));
     const uint32_t choose_code[] = {0xa9bd5ffe, 0xa90157f6, 0xa9024ff4, 0xf943b408};
     JobPages::original_choose = reinterpret_cast<decltype(JobPages::original_choose)>(
-        hook(base + 0x67c184, choose_code, reinterpret_cast<void *>(JobPages::choose)));
-    ShaderCache::load_chunk = reinterpret_cast<decltype(ShaderCache::load_chunk)>(base + 0x7f721c);
-    ShaderCache::clear_chunk = reinterpret_cast<decltype(ShaderCache::clear_chunk)>(base + 0x7dbf5c);
+        hook(base + 0x67dfc0, choose_code, reinterpret_cast<void *>(JobPages::choose)));
+    ShaderCache::load_chunk = reinterpret_cast<decltype(ShaderCache::load_chunk)>(base + 0x7f9524);
+    ShaderCache::clear_chunk = reinterpret_cast<decltype(ShaderCache::clear_chunk)>(base + 0x7de264);
     const uint32_t get_code[] = {0xd10183ff, 0xa9016ffe, 0xa90267fa, 0xa9035ff8};
     const uint32_t release_code[] = {0x3944b808, 0x34000048, 0xd65f03c0, 0xf9400808};
     const uint32_t init_code[] = {0xd10203ff, 0xf90013fe, 0xa9036ffc, 0xa90467fa};
     ShaderCache::original_get = reinterpret_cast<decltype(ShaderCache::original_get)>(
-        hook(base + 0x7f72e0, get_code, reinterpret_cast<void *>(ShaderCache::get_program)));
+        hook(base + 0x7f95e8, get_code, reinterpret_cast<void *>(ShaderCache::get_program)));
     ShaderCache::original_release = reinterpret_cast<decltype(ShaderCache::original_release)>(
-        hook(base + 0x7f7950, release_code, reinterpret_cast<void *>(ShaderCache::release_program)));
+        hook(base + 0x7f9c58, release_code, reinterpret_cast<void *>(ShaderCache::release_program)));
     ShaderCache::original_initialize = reinterpret_cast<decltype(ShaderCache::original_initialize)>(
-        hook(base + 0x7f6e78, init_code, reinterpret_cast<void *>(ShaderCache::initialize)));
+        hook(base + 0x7f9180, init_code, reinterpret_cast<void *>(ShaderCache::initialize)));
     const uint32_t rehash_code[] = {0xa9be57fe, 0xa9014ff4, 0x11007c28, 0x7100003f};
     ObjectIndex::original_rehash = reinterpret_cast<decltype(ObjectIndex::original_rehash)>(
-        hook(base + 0x933d5c, rehash_code, reinterpret_cast<void *>(ObjectIndex::rehash)));
+        hook(base + 0x936160, rehash_code, reinterpret_cast<void *>(ObjectIndex::rehash)));
 }
 } // namespace UnityMemory

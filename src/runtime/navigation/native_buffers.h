@@ -228,32 +228,32 @@ static void relocate(void *self, Point point, Rotation rotation, float size, flo
 static void install(Managed::Lookup resolve) {
     enabled = true;
     lookup = resolve;
-    auto base = reinterpret_cast<uintptr_t>(resolve("il2cpp_init")) - 0x556d93c;
-    allocate = reinterpret_cast<decltype(allocate)>(base + 0x6df5800);
-    dispose_data = reinterpret_cast<decltype(dispose_data)>(base + 0x6df5de4);
+    auto base = reinterpret_cast<uintptr_t>(resolve("il2cpp_init")) - 0x5bd45b4;
+    allocate = reinterpret_cast<decltype(allocate)>(base + 0x7466534);
+    dispose_data = reinterpret_cast<decltype(dispose_data)>(base + 0x7466b18);
     const uint32_t load_words[] = {0xd10683ff, 0xa9157bfd, 0xa91667fa, 0xa9175ff8};
     original_load = reinterpret_cast<decltype(original_load)>(
-        NavigationTypes::hook(base + 0x6e5777c, load_words, reinterpret_cast<void *>(load)));
-    const uint32_t update_words[] = {0xa9bd5ffe, 0xa90157f6, 0xa9024ff4, 0xb0030595};
+        NavigationTypes::hook(base + 0x74c84b4, load_words, reinterpret_cast<void *>(load)));
+    const uint32_t update_words[] = { 0xa9bd5ffe, 0xa90157f6, 0xa9024ff4, 0xd0033a55 };
     original_update = reinterpret_cast<decltype(original_update)>(
-        NavigationTypes::hook(base + 0x6e55174, update_words, reinterpret_cast<void *>(update)));
+        NavigationTypes::hook(base + 0x74c5eac, update_words, reinterpret_cast<void *>(update)));
     const uint32_t apply_words[] = {0xf81b0ffe, 0xa90167fa, 0xa9025ff8, 0xa90357f6};
     original_apply = reinterpret_cast<decltype(original_apply)>(
-        NavigationTypes::hook(base + 0x6e5c9a4, apply_words, reinterpret_cast<void *>(apply)));
-    const uint32_t dispose_words[] = {0xa9be57fe, 0xa9014ff4, 0x900305d5, 0xf002c234};
+        NavigationTypes::hook(base + 0x74cd6dc, apply_words, reinterpret_cast<void *>(apply)));
+    const uint32_t dispose_words[] = { 0xa9be57fe, 0xa9014ff4, 0x90033a95, 0x9002f274 };
     original_dispose = reinterpret_cast<decltype(original_dispose)>(
-        NavigationTypes::hook(base + 0x6e4eb10, dispose_words, reinterpret_cast<void *>(dispose)));
+        NavigationTypes::hook(base + 0x74bf848, dispose_words, reinterpret_cast<void *>(dispose)));
     const uint32_t recalculate_words[] = {0xfc190fe8, 0xa9017bfd, 0xa9026ffc, 0xa90367fa};
     original_recalculate = reinterpret_cast<decltype(original_recalculate)>(NavigationTypes::hook(
-        base + 0x6e52d5c, recalculate_words, reinterpret_cast<void *>(recalculate)));
+        base + 0x74c3a94, recalculate_words, reinterpret_cast<void *>(recalculate)));
     const uint32_t serialize_words[] = {0x6dbb23e9, 0xa90167fe, 0xa9025ff8, 0xa90357f6};
     original_serialize = reinterpret_cast<decltype(original_serialize)>(NavigationTypes::hook(
-        base + 0x6e57448, serialize_words, reinterpret_cast<void *>(serialize)));
+        base + 0x74c8180, serialize_words, reinterpret_cast<void *>(serialize)));
     const uint32_t snapshot_words[] = {0xf81c0ffd, 0xa9015ffe, 0xa90257f6, 0xa9034ff4};
     original_snapshot = reinterpret_cast<decltype(original_snapshot)>(NavigationTypes::hook(
-        base + 0x6e55294, snapshot_words, reinterpret_cast<void *>(snapshot)));
+        base + 0x74c5fcc, snapshot_words, reinterpret_cast<void *>(snapshot)));
     const uint32_t relocate_words[] = {0x6db83bef, 0x6d0133ed, 0x6d022beb, 0x6d0323e9};
     original_relocate = reinterpret_cast<decltype(original_relocate)>(NavigationTypes::hook(
-        base + 0x6e4f180, relocate_words, reinterpret_cast<void *>(relocate)));
+        base + 0x74bfeb8, relocate_words, reinterpret_cast<void *>(relocate)));
 }
 } // namespace NavigationNativeData

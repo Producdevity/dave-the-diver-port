@@ -414,19 +414,19 @@ inline void install(Managed::Lookup resolve, const char *root, const char *bindi
         fail("fish asset bindings");
     for (const auto &spec : specs)
         paths[spec.path].push_back(&spec);
-    const auto base = reinterpret_cast<uintptr_t>(resolve("il2cpp_init")) - 0x556d93c;
-    const uint32_t ac[] = {0xa9be57fe, 0xa9014ff4, 0xd0031134, 0xf002cbb5};
+    const auto base = reinterpret_cast<uintptr_t>(resolve("il2cpp_init")) - 0x5bd45b4;
+    const uint32_t ac[] = { 0xa9be57fe, 0xa9014ff4, 0xd00345f4, 0x9002fbf5 };
     const uint32_t fc[] = {0xd10183ff, 0xf9001bfe, 0xa90457f6, 0xa9054ff4};
     const uint32_t ic[] = {0xd103c3ff, 0xfd002bee, 0x6d0633ed, 0x6d072beb};
     const uint32_t rc[] = {0xd10283ff, 0xf90023fe, 0xa9056ffc, 0xa90667fa};
     original_awake = reinterpret_cast<decltype(original_awake)>(
-        checked_hook(base + 0x6cdfc94, ac, reinterpret_cast<void *>(awake)));
+        checked_hook(base + 0x7350a2c, ac, reinterpret_cast<void *>(awake)));
     original_first = reinterpret_cast<decltype(original_first)>(
-        checked_hook(base + 0x6cdf6d4, fc, reinterpret_cast<void *>(first)));
+        checked_hook(base + 0x735046c, fc, reinterpret_cast<void *>(first)));
     original_instance = reinterpret_cast<decltype(original_instance)>(
-        checked_hook(base + 0x6ce0620, ic, reinterpret_cast<void *>(instance)));
+        checked_hook(base + 0x73513b8, ic, reinterpret_cast<void *>(instance)));
     original_random = reinterpret_cast<decltype(original_random)>(
-        checked_hook(base + 0x6cdfea4, rc, reinterpret_cast<void *>(random)));
+        checked_hook(base + 0x7350c3c, rc, reinterpret_cast<void *>(random)));
     enabled = true;
     std::fprintf(stderr, "Fish asset bindings loaded: %zu\n", specs.size());
 }
