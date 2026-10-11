@@ -334,7 +334,7 @@ pub fn build(b: *std.Build) void {
     const player_tests = b.step("player-tests", "Build native player memory and sensor tests");
     const cache_step = b.step("memory-cache-tests", "Build native compressed-page tests");
     const cache_tests = b.addExecutable(.{ .name = "compressed-pages-test", .target = target, .optimize = .ReleaseSafe });
-    cache_tests.addCSourceFile(.{ .file = b.path("tests/compressed_pages_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-fno-sanitize=undefined" } });
+    cache_tests.addCSourceFile(.{ .file = b.path("tests/compressed_pages_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
     cache_tests.addIncludePath(b.path("src/runtime"));
     cache_tests.linkLibCpp();
     cache_tests.linkLibC();
@@ -342,7 +342,7 @@ pub fn build(b: *std.Build) void {
     cache_step.dependOn(&install_cache.step);
     device_tests.dependOn(&install_cache.step);
     const collector_tests = b.addExecutable(.{ .name = "collector-cache-test", .target = target, .optimize = .ReleaseSafe });
-    collector_tests.addCSourceFile(.{ .file = b.path("tests/collector_cache_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-fno-sanitize=undefined" } });
+    collector_tests.addCSourceFile(.{ .file = b.path("tests/collector_cache_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
     collector_tests.addIncludePath(b.path("src/runtime"));
     collector_tests.linkLibCpp();
     collector_tests.linkLibC();
