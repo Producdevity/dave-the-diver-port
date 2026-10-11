@@ -1,0 +1,159 @@
+#pragma once
+#include "../managed/scene_residency.h"
+#include "types.h"
+#include <cmath>
+extern "C" bool dave_navigation_crop(const unsigned char *, size_t, unsigned, unsigned,
+                                     unsigned char **, size_t *);
+extern "C" void dave_navigation_free(unsigned char *, size_t);
+namespace NavigationResidency {
+using namespace SceneObjects;
+static bool restoring;
+static std::vector<unsigned char> original_archive;
+static thread_local bool replacing;
+static void (*original_clear)(void *, void *);
+static void clear(void *self, void *info) {
+    original_clear(self, info);
+    if (!replacing)
+        return;
+    auto graphs = read(self, "graphs");
+    if (graphs && length(graphs))
+        fail("navigation old graphs retained");
+    auto used = api<size_t (*)()>("il2cpp_gc_get_used_size");
+    auto before = used();
+    api<void (*)(int)>("il2cpp_gc_collect")(0);
+    std::fprintf(stderr, "Navigation retired graphs collected used_before=%zu used_after=%zu\n",
+                 before, used());
+}
+static bool (*original_open)(void *, void *, void *);
+static void (*original_deserialize)(void *, void *, void *);
+static bool window(int &bottom, int &top) {
+    if (!SceneResidency::initial_cache)
+        return false;
+    auto source = SceneObjects::target(SceneResidency::initial_cache);
+    auto held = SceneObjects::retain(source);
+    int count = *static_cast<int *>(
+        SceneObjects::unbox(call(method(klass(source), "get_Count", 0), source)));
+    float full_top = -INFINITY, full_bottom = INFINITY, keep_top = -INFINITY,
+          keep_bottom = INFINITY;
+    int retained = 0;
+    auto scalar = [](void *object, const char *name) {
+        float result = 0;
+        api<void (*)(void *, void *, void *)>("il2cpp_field_get_value")(object, field(object, name),
+                                                                        &result);
+        return result;
+    };
+    for (int i = 0; i < count; ++i) {
+        void *args[] = {&i};
+        auto layer = call(method(klass(source), "get_Item", 1), source, args);
+        bool loaded = false, required = false;
+        api<void (*)(void *, void *, void *)>("il2cpp_field_get_value")(
+            layer, field(layer, "IsSceneLoaded"), &loaded);
+        api<void (*)(void *, void *, void *)>("il2cpp_field_get_value")(
+            layer, field(layer, "PreloadAndNotUnloadable"), &required);
+        auto high = scalar(layer, "TopYCoord"), low = scalar(layer, "BottomYCoord");
+        if (!std::isfinite(high) || !std::isfinite(low) || low > high)
+            fail("navigation region bounds");
+        full_top = std::max(full_top, high);
+        full_bottom = std::min(full_bottom, low);
+        if (loaded || required) {
+            keep_top = std::max(keep_top, high);
+            keep_bottom = std::min(keep_bottom, low);
+            ++retained;
+        }
+        std::fprintf(stderr, "Navigation region name=%s top=%g bottom=%g retained=%d\n",
+                     SceneResidency::text(read(layer, "SceneName")).c_str(), high, low,
+                     loaded || required);
+    }
+    SceneObjects::release(held);
+    if (!retained || retained == count)
+        return false;
+    top = std::max(0, int(std::floor((full_top - keep_top - 10.f) / 5.f)) * 5);
+    bottom = std::max(0, int(std::floor((keep_bottom - full_bottom - 10.f) / 5.f)) * 5);
+    return top || bottom;
+}
+static bool open(void *self, void *data, void *info) {
+    if (restoring)
+        return original_open(self, data, info);
+    if (!replacing) {
+        auto bytes = static_cast<unsigned char *>(data) + 32;
+        original_archive.assign(bytes, bytes + length(data));
+    }
+    int bottom = 0, top = 0;
+    bool bounded = window(bottom, top);
+    std::fprintf(stderr, "Navigation archive bytes=%zu bounded=%d cut_bottom=%d cut_top=%d\n",
+                 size_t(length(data)), bounded, bottom, top);
+    if (!bounded)
+        return original_open(self, data, info);
+    {
+        unsigned char *bytes = nullptr;
+        size_t size = 0;
+        if (!dave_navigation_crop(static_cast<unsigned char *>(data) + 32, length(data), bottom,
+                                  top, &bytes, &size))
+            fail("native navigation conversion");
+        auto replacement = api<void *(*)(void *, uintptr_t)>("il2cpp_array_new")(
+            type("mscorlib", "System", "Byte"), size);
+        auto held = SceneObjects::retain(replacement);
+        std::memcpy(static_cast<char *>(replacement) + 32, bytes, size);
+        dave_navigation_free(bytes, size);
+        bool result = original_open(self, replacement, info);
+        SceneObjects::release(held);
+        std::fprintf(stderr, "Navigation native cropped original=%zu replacement=%zu opened=%d\n",
+                     size_t(length(data)), size, result);
+        return result;
+    }
+}
+static void deserialize(void *self, void *context, void *info) {
+    original_deserialize(self, context, info);
+    auto b = static_cast<char *>(self);
+    std::fprintf(stderr, "Navigation graph width=%d depth=%d node=%g center=%g,%g,%g\n",
+                 *reinterpret_cast<int *>(b + 88), *reinterpret_cast<int *>(b + 92),
+                 *reinterpret_cast<float *>(b + 140), *reinterpret_cast<float *>(b + 120),
+                 *reinterpret_cast<float *>(b + 124), *reinterpret_cast<float *>(b + 128));
+}
+static void restore(bool full = true) {
+    if (!original_open || restoring)
+        fail("navigation restore scope");
+    void *data = nullptr;
+    uintptr_t held = 0;
+    {
+        if (original_archive.empty())
+            fail("navigation original archive missing");
+        data = api<void *(*)(void *, uintptr_t)>("il2cpp_array_new")(
+            type("mscorlib", "System", "Byte"), original_archive.size());
+        held = SceneObjects::retain(data);
+        std::memcpy(static_cast<char *>(data) + 32, original_archive.data(),
+                    original_archive.size());
+    }
+    auto path_type = type("AstarPathfindingProject", "", "AstarPath");
+    auto active_field = api<void *(*)(void *, const char *)>("il2cpp_class_get_field_from_name")(
+        path_type, "active");
+    void *active = nullptr;
+    api<void (*)(void *, void *)>("il2cpp_field_static_get_value")(active_field, &active);
+    if (!active)
+        fail("navigation active path");
+    auto astar_data = read(active, "data");
+    void *args[] = {data};
+    restoring = full;
+    replacing = true;
+    call(signature(klass(astar_data), "DeserializeGraphs", {"Byte[]"}), astar_data, args);
+    replacing = false;
+    restoring = false;
+    SceneObjects::release(held);
+    std::fprintf(stderr, "Navigation original archive reloaded\n");
+}
+static void install(Managed::Lookup resolve) {
+    lookup = resolve;
+    auto base = reinterpret_cast<uintptr_t>(resolve("il2cpp_init")) - 0x556d93c;
+    const uint32_t open_words[] = {0xf81d0ffe, 0xa90157f6, 0xa9024ff4, 0x90030834};
+    original_open = reinterpret_cast<decltype(original_open)>(
+        NavigationTypes::hook(base + 0x6e0243c, open_words, reinterpret_cast<void *>(open)));
+    const uint32_t deserialize_words[] = {0xa9bc67fe, 0xa9015ff8, 0xa90257f6, 0xa9034ff4};
+    original_deserialize = reinterpret_cast<decltype(original_deserialize)>(NavigationTypes::hook(
+        base + 0x6e57584, deserialize_words, reinterpret_cast<void *>(deserialize)));
+    {
+        const uint32_t clear_words[] = {0xd100c3ff, 0xa9024ffe, 0x2a1f03e1, 0xaa0003f3};
+        original_clear = reinterpret_cast<decltype(original_clear)>(
+            NavigationTypes::hook(base + 0x6de1200, clear_words, reinterpret_cast<void *>(clear)));
+    }
+}
+} // namespace NavigationResidency

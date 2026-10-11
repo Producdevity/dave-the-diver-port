@@ -10,6 +10,9 @@
 #include "managed/terrain_dependencies.h"
 #include "managed/fish_spawn.h"
 #include "managed/effects.h"
+#include "navigation/residency.h"
+#include "navigation/native_buffers.h"
+#include "navigation/updates.h"
 #include "ui/typography.h"
 #include "ui/streamed_fonts.h"
 #include "ui/phone_apps.h"
@@ -58,6 +61,10 @@ extern "C" void dave_jni_render(ManagedLookup lookup, void (*ready)(unsigned)) {
     SceneResidency::install(lookup, true);
     SceneWindow::enable();
     SceneWindow::before_load = UnityMemory::compact_index;
+    NavigationResidency::install(lookup);
+    NavigationNativeData::install(lookup);
+    NavigationUpdateWindow::install(lookup);
+    SceneWindow::after_operation = [] { NavigationResidency::restore(false); };
     configureInputRegistry(lookup);
     VolumeRegistry::install(lookup);
     Typography::install(lookup);
@@ -110,6 +117,8 @@ extern "C" void dave_jni_render(ManagedLookup lookup, void (*ready)(unsigned)) {
             SceneEffects::shutdown();
             FishAsyncSpawn::shutdown();
             FishResidency::shutdown();
+            NavigationUpdateWindow::shutdown();
+            NavigationNativeData::shutdown();
             PhoneViewport::restore();
             dave_camera_shutdown();
             configureInputLayoutCache(lookup, false);

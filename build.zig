@@ -258,6 +258,11 @@ pub fn build(b: *std.Build) void {
     const metadata_tests = b.addTest(.{ .root_source_file = b.path("src/runtime/metadata.zig"), .target = b.graph.host });
     metadata_tests.linkLibC();
     test_step.dependOn(&b.addRunArtifact(metadata_tests).step);
+    const navigation_tests = b.addTest(.{ .root_source_file = b.path("src/runtime/navigation/archive.zig"), .target = b.graph.host });
+    test_step.dependOn(&b.addRunArtifact(navigation_tests).step);
+    const navigation_buffer_tests = b.addTest(.{ .root_source_file = b.path("src/runtime/navigation/buffers.zig"), .target = b.graph.host });
+    navigation_buffer_tests.linkLibC();
+    test_step.dependOn(&b.addRunArtifact(navigation_buffer_tests).step);
     const jni_tests = b.addTest(.{ .root_source_file = b.path("tests/jni_test.zig"), .target = b.graph.host });
     jni_tests.root_module.addImport("jni", b.createModule(.{ .root_source_file = b.path("src/runtime/jni.zig") }));
     jni_tests.linkLibC();
@@ -271,6 +276,16 @@ pub fn build(b: *std.Build) void {
     fmt_step.dependOn(&b.addFmt(.{ .paths = &.{ "build.zig", "src", "tests" }, .check = true }).step);
 
     const device_tests = b.step("device-tests", "Build native ARM64 runtime tests");
+    const native_navigation_tests = b.addTest(.{ .name = "navigation-archive-test", .root_source_file = b.path("src/runtime/navigation/archive.zig"), .target = target, .optimize = .ReleaseSafe });
+    device_tests.dependOn(&b.addInstallArtifact(native_navigation_tests, .{}).step);
+    const native_navigation_buffer_tests = b.addTest(.{ .name = "navigation-buffers-test", .root_source_file = b.path("src/runtime/navigation/buffers.zig"), .target = target, .optimize = .ReleaseSafe });
+    native_navigation_buffer_tests.linkLibC();
+    device_tests.dependOn(&b.addInstallArtifact(native_navigation_buffer_tests, .{}).step);
+    const navigation_lifecycle_tests = b.addExecutable(.{ .name = "navigation-lifecycle-test", .target = target, .optimize = .ReleaseSafe });
+    navigation_lifecycle_tests.addCSourceFile(.{ .file = b.path("tests/navigation_lifecycle_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
+    navigation_lifecycle_tests.linkLibCpp();
+    navigation_lifecycle_tests.linkLibC();
+    device_tests.dependOn(&b.addInstallArtifact(navigation_lifecycle_tests, .{}).step);
     const catalogue_step = b.step("catalogue-tests", "Build native catalogue reader tests");
     const catalogue_reader_tests = b.addExecutable(.{ .name = "catalogue-reader-test", .target = target, .optimize = .ReleaseSafe });
     catalogue_reader_tests.addCSourceFile(.{ .file = b.path("tests/catalogue_reader_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });

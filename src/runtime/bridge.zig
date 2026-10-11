@@ -3,4 +3,6 @@ comptime {
     _ = @import("unity.zig");
     _ = @import("metadata.zig");
     _ = @import("camera_options.zig");
+    _ = @import("navigation/archive.zig");
+    _ = @import("navigation/buffers.zig");
 }
