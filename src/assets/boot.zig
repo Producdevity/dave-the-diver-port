@@ -10,7 +10,7 @@ pub fn prepare(directory: std.fs.Dir) !void {
     var hash: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(bytes, &hash, .{});
     const hex = std.fmt.bytesToHex(hash, .lower);
-    if (!std.mem.eql(u8, &hex, "61917f35d320ce546a331a37bd37e0880cab14cd31d84684403fa1c56eb569eb"))
+    if (!std.mem.eql(u8, &hex, "5d5ccfb76065f4c1779797caa6f055199c0de579f4e9259179c3756b8a44b857"))
         return error.UnsupportedGameVersion;
 
     const settings = "gfx-disable-mt-rendering=0\ngfx-threading-mode=2\n";

@@ -4,7 +4,7 @@ Native Linux ARM64 port of the official Android release for PortMaster handhelds
 Under development; the packaged port is not playable yet. Users supply the game
 APKs or original extracted files. No game binaries or assets are distributed.
 
-Setup supports Android build 1.0.35, Unity 6000.0.78f1 and IL2CPP. It verifies the
+The port targets Android build 1.0.41, Unity 6000.0.78f1 and IL2CPP. Setup verifies the
 input before extracting and preparing graphics, audio and interface assets.
 Unknown versions fail without leaving a partial installation. Input files and
 existing installations remain unchanged.

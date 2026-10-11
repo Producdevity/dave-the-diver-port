@@ -70,7 +70,7 @@ class SetupTest(unittest.TestCase):
             text=True, capture_output=True, timeout=30,
         )
 
-    def prepared(self, destination, recipe):
+    def prepared(self, destination):
         destination.mkdir(parents=True)
         for name, contents in self.payload().items():
             if name == "assets/bin/Data/datapack.unity3d":
@@ -79,7 +79,7 @@ class SetupTest(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(contents)
         (destination / ".portmaster-prepared").write_text(
-            f"DAVE THE DIVER Android 1.0.35; asset recipe {recipe}\n"
+            "DAVE THE DIVER Android 1.0.41; asset recipe 1\n"
         )
 
     def snapshot(self, directory):
@@ -87,111 +87,41 @@ class SetupTest(unittest.TestCase):
                 for p in directory.rglob("*") if p.is_file()}
 
     def test_current_recipe_is_idempotent_without_input(self):
-        self.prepared(self.output, 10)
+        self.prepared(self.output)
         before = self.snapshot(self.output)
         self.assertEqual(self.run_install().returncode, 0)
         self.assertEqual(self.snapshot(self.output), before)
 
-    def test_failed_upgrade_preserves_previous_recipe_and_apk(self):
-        self.prepared(self.output, 1)
+    def test_different_preparation_is_preserved(self):
+        self.prepared(self.output)
+        (self.output / ".portmaster-prepared").write_text("unsupported preparation\n")
         before = self.snapshot(self.output)
         self.write_apk("game.apk", self.payload())
-        apk = (self.apks / "game.apk").read_bytes()
-        result = self.run_install()
-        self.assertIn("UnsupportedGameVersion", result.stdout)
+        original = (self.apks / "game.apk").read_bytes()
+        self.assertIn("PathAlreadyExists", self.run_install().stdout)
         self.assertEqual(self.snapshot(self.output), before)
-        self.assertEqual((self.apks / "game.apk").read_bytes(), apk)
+        self.assertEqual((self.apks / "game.apk").read_bytes(), original)
         self.assertFalse((self.root / "gamedata.setup").exists())
 
-    def test_failed_font_upgrade_preserves_recipe_two(self):
-        self.prepared(self.output, 2)
+    def test_completed_install_cleans_owned_interruption(self):
+        self.prepared(self.output)
         before = self.snapshot(self.output)
-        self.assertIn("NoGameAssets", self.run_install().stdout)
-        self.assertEqual(self.snapshot(self.output), before)
-        self.assertFalse((self.root / "gamedata.setup").exists())
-
-    def test_failed_phone_upgrade_preserves_recipe_three(self):
-        self.prepared(self.output, 3)
-        before = self.snapshot(self.output)
-        self.assertIn("NoGameAssets", self.run_install().stdout)
-        self.assertEqual(self.snapshot(self.output), before)
-        self.assertFalse((self.root / "gamedata.setup").exists())
-
-    def test_failed_fish_upgrade_preserves_recipe_four(self):
-        self.prepared(self.output, 4)
-        before = self.snapshot(self.output)
-        self.assertIn("NoGameAssets", self.run_install().stdout)
-        self.assertEqual(self.snapshot(self.output), before)
-        self.assertFalse((self.root / "gamedata.setup").exists())
-
-    def test_failed_effects_upgrade_preserves_recipe_five(self):
-        self.prepared(self.output, 5)
-        before = self.snapshot(self.output)
-        self.assertIn("NoGameAssets", self.run_install().stdout)
-        self.assertEqual(self.snapshot(self.output), before)
-        self.assertFalse((self.root / "gamedata.setup").exists())
-
-    def test_failed_pause_upgrade_preserves_recipe_six(self):
-        self.prepared(self.output, 6)
-        before = self.snapshot(self.output)
-        self.assertIn("NoGameAssets", self.run_install().stdout)
-        self.assertEqual(self.snapshot(self.output), before)
-        self.assertFalse((self.root / "gamedata.setup").exists())
-
-    def test_failed_coral_upgrade_preserves_recipe_seven(self):
-        self.prepared(self.output, 7)
-        before = self.snapshot(self.output)
-        self.assertIn("NoGameAssets", self.run_install().stdout)
-        self.assertEqual(self.snapshot(self.output), before)
-        self.assertFalse((self.root / "gamedata.setup").exists())
-
-    def test_failed_terrain_upgrade_preserves_recipe_eight(self):
-        self.prepared(self.output, 8)
-        before = self.snapshot(self.output)
-        self.assertIn("NoGameAssets", self.run_install().stdout)
-        self.assertEqual(self.snapshot(self.output), before)
-        self.assertFalse((self.root / "gamedata.setup").exists())
-
-    def test_failed_portrait_upgrade_preserves_recipe_nine(self):
-        self.prepared(self.output, 9)
-        before = self.snapshot(self.output)
-        self.assertIn("NoGameAssets", self.run_install().stdout)
-        self.assertEqual(self.snapshot(self.output), before)
-        self.assertFalse((self.root / "gamedata.setup").exists())
-
-    def test_interrupted_replacement_restores_previous_recipe(self):
         staging = self.root / "gamedata.setup"
-        self.prepared(staging / "previous", 1)
-        before = self.snapshot(staging / "previous")
+        (staging / "gamedata").mkdir(parents=True)
         (staging / ".portmaster-setup").write_text("DAVE THE DIVER PortMaster setup\n")
-        (staging / "gamedata").mkdir()
         (staging / "gamedata" / "partial").write_bytes(b"partial")
-        result = self.run_install()
-        self.assertIn("NoGameAssets", result.stdout)
-        self.assertEqual(self.snapshot(self.output), before)
-        self.assertFalse(staging.exists())
-
-    def test_completed_replacement_cleans_previous_recipe(self):
-        self.prepared(self.output, 10)
-        before = self.snapshot(self.output)
-        staging = self.root / "gamedata.setup"
-        self.prepared(staging / "previous", 1)
-        (staging / ".portmaster-setup").write_text("DAVE THE DIVER PortMaster setup\n")
         self.assertEqual(self.run_install().returncode, 0)
         self.assertEqual(self.snapshot(self.output), before)
         self.assertFalse(staging.exists())
 
-    def test_recovery_preserves_both_trees_when_new_output_is_unrecognized(self):
-        self.output.mkdir()
-        (self.output / "original").write_bytes(b"preserve")
+    def test_recovery_preserves_unrecognized_owned_staging_contents(self):
         staging = self.root / "gamedata.setup"
-        self.prepared(staging / "previous", 1)
-        before = self.snapshot(staging / "previous")
+        staging.mkdir()
         (staging / ".portmaster-setup").write_text("DAVE THE DIVER PortMaster setup\n")
-        result = self.run_install()
-        self.assertIn("UnrecognizedSetupDirectory", result.stdout)
-        self.assertEqual(self.snapshot(staging / "previous"), before)
-        self.assertEqual((self.output / "original").read_bytes(), b"preserve")
+        (staging / "original").write_bytes(b"preserve")
+        before = self.snapshot(staging)
+        self.assertIn("UnrecognizedSetupDirectory", self.run_install().stdout)
+        self.assertEqual(self.snapshot(staging), before)
 
     def test_install_recovers_owned_interruption(self):
         staging = self.root / "gamedata.setup"
@@ -250,56 +180,14 @@ class SetupTest(unittest.TestCase):
 
     def test_launch_check_rejects_partial_preparation(self):
         self.output.mkdir()
-        result = subprocess.run([BINARY, "--check", str(self.output)],
-                                capture_output=True, text=True, timeout=30)
-        self.assertIn("IncompleteSetup", result.stdout)
+        for marker in (None, "unsupported preparation\n"):
+            if marker is not None:
+                (self.output / ".portmaster-prepared").write_text(marker)
+            result = subprocess.run([BINARY, "--check", str(self.output)],
+                                    capture_output=True, text=True, timeout=30)
+            self.assertIn("IncompleteSetup", result.stdout)
         (self.output / ".portmaster-prepared").write_text(
-            "DAVE THE DIVER Android 1.0.35; asset recipe 1\n")
-        result = subprocess.run([BINARY, "--check", str(self.output)],
-                                capture_output=True, text=True, timeout=30)
-        self.assertIn("IncompleteSetup", result.stdout)
-        (self.output / ".portmaster-prepared").write_text(
-            "DAVE THE DIVER Android 1.0.35; asset recipe 2\n")
-        result = subprocess.run([BINARY, "--check", str(self.output)],
-                                capture_output=True, text=True, timeout=30)
-        self.assertIn("IncompleteSetup", result.stdout)
-        (self.output / ".portmaster-prepared").write_text(
-            "DAVE THE DIVER Android 1.0.35; asset recipe 3\n")
-        result = subprocess.run([BINARY, "--check", str(self.output)],
-                                capture_output=True, text=True, timeout=30)
-        self.assertIn("IncompleteSetup", result.stdout)
-        (self.output / ".portmaster-prepared").write_text(
-            "DAVE THE DIVER Android 1.0.35; asset recipe 4\n")
-        result = subprocess.run([BINARY, "--check", str(self.output)],
-                                capture_output=True, text=True, timeout=30)
-        self.assertIn("IncompleteSetup", result.stdout)
-        (self.output / ".portmaster-prepared").write_text(
-            "DAVE THE DIVER Android 1.0.35; asset recipe 5\n")
-        result = subprocess.run([BINARY, "--check", str(self.output)],
-                                capture_output=True, text=True, timeout=30)
-        self.assertIn("IncompleteSetup", result.stdout)
-        (self.output / ".portmaster-prepared").write_text(
-            "DAVE THE DIVER Android 1.0.35; asset recipe 6\n")
-        result = subprocess.run([BINARY, "--check", str(self.output)],
-                                capture_output=True, text=True, timeout=30)
-        self.assertIn("IncompleteSetup", result.stdout)
-        (self.output / ".portmaster-prepared").write_text(
-            "DAVE THE DIVER Android 1.0.35; asset recipe 7\n")
-        result = subprocess.run([BINARY, "--check", str(self.output)],
-                                capture_output=True, text=True, timeout=30)
-        self.assertIn("IncompleteSetup", result.stdout)
-        (self.output / ".portmaster-prepared").write_text(
-            "DAVE THE DIVER Android 1.0.35; asset recipe 8\n")
-        result = subprocess.run([BINARY, "--check", str(self.output)],
-                                capture_output=True, text=True, timeout=30)
-        self.assertIn("IncompleteSetup", result.stdout)
-        (self.output / ".portmaster-prepared").write_text(
-            "DAVE THE DIVER Android 1.0.35; asset recipe 9\n")
-        result = subprocess.run([BINARY, "--check", str(self.output)],
-                                capture_output=True, text=True, timeout=30)
-        self.assertIn("IncompleteSetup", result.stdout)
-        (self.output / ".portmaster-prepared").write_text(
-            "DAVE THE DIVER Android 1.0.35; asset recipe 10\n")
+            "DAVE THE DIVER Android 1.0.41; asset recipe 1\n")
         result = subprocess.run([BINARY, "--check", str(self.output)],
                                 capture_output=True, text=True, timeout=30)
         self.assertIn("MissingAssetPack", result.stdout)
