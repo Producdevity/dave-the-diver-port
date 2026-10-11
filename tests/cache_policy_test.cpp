@@ -40,10 +40,10 @@ static void startup_and_collector_ordering() {
     policy.poll(630, scene, 256 * 1024, time(20000));
     assert(!backend.metadata);
     scene.changing = false;
-    scene.lobby = false;
+    scene.startup_ready = false;
     policy.poll(660, scene, 256 * 1024, time(20000));
     assert(!backend.metadata);
-    scene.lobby = true;
+    scene.startup_ready = true;
     policy.poll(690, scene, 256 * 1024, time(20000));
     assert(backend.metadata && !backend.managed);
     policy.poll(696, scene, 256 * 1024, time(20200));

@@ -7,7 +7,7 @@ namespace MemoryCache {
 struct Scene {
     bool known = false;
     bool changing = false;
-    bool lobby = false;
+    bool startup_ready = false;
     bool collector_disabled = false;
     unsigned generation = 0;
 };
@@ -85,7 +85,7 @@ template <class Backend> class Coordinator {
         if (frame % 6 && !recovering)
             return;
         if (!backend.metadata_active()) {
-            if (frame % 30 == 0 && scene.known && scene.lobby && !scene.changing && !scene.collector_disabled)
+            if (frame % 30 == 0 && scene.known && scene.startup_ready && !scene.changing && !scene.collector_disabled)
                 backend.install_metadata();
             return;
         }

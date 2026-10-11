@@ -74,6 +74,8 @@ struct Backend {
                                               Managed::api<void (*)()>("il2cpp_start_gc_world"),
                                               metadata_anonymous_capacity(), metadata_anonymous_range))
             Managed::fail("metadata cache installation");
+        std::fprintf(stderr, "Metadata cache initialized arena_kib=%zu saving_kib=%zu\n", length / 1024,
+                     metadata_saving() / 1024);
     }
     void install_managed() { Heap::install(Managed::lookup); }
     void grow_managed() { Heap::grow(Managed::lookup); }
@@ -138,10 +140,15 @@ void poll(unsigned frame) {
         }
         if (!backend.metadata_active() && frame % 30 == 0 && scene.known && !scene.changing) {
             const auto manager = Managed::type("UnityEngine.CoreModule", "UnityEngine.SceneManagement", "SceneManager");
-            void* args[] = {Managed::api<void* (*)(const char*)>("il2cpp_string_new")("DR_Lobby")};
-            const auto lobby = Managed::call(Managed::method(manager, "GetSceneByName", 1), nullptr, args);
-            scene.lobby = *static_cast<bool*>(SceneObjects::unbox(
-                Managed::call(Managed::method(Managed::klass(lobby), "get_isLoaded", 0), SceneObjects::unbox(lobby))));
+            for (const char* name : {"DR_Title_Global", "DR_Lobby"}) {
+                void* args[] = {Managed::api<void* (*)(const char*)>("il2cpp_string_new")(name)};
+                const auto loaded = Managed::call(Managed::method(manager, "GetSceneByName", 1), nullptr, args);
+                if (*static_cast<bool*>(SceneObjects::unbox(Managed::call(
+                        Managed::method(Managed::klass(loaded), "get_isLoaded", 0), SceneObjects::unbox(loaded))))) {
+                    scene.startup_ready = true;
+                    break;
+                }
+            }
         }
         available = available_memory();
     }
