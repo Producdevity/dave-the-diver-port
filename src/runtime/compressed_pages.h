@@ -21,7 +21,7 @@ struct NoRestoreScope {
 };
 
 // Page owners must identify pointer-free storage and forward mapping changes.
-template <class Codec, class RestoreScope = NoRestoreScope> struct Store {
+template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32768> struct Store {
     struct Page {
         uintptr_t address{};
         std::atomic<unsigned> state{0};
@@ -33,7 +33,8 @@ template <class Codec, class RestoreScope = NoRestoreScope> struct Store {
     inline static unsigned *references;
     inline static unsigned *order;
     inline static char *payload;
-    static constexpr size_t page_limit = 32768;
+    static_assert(MaxPages && MaxPages <= UINT32_MAX / 4096);
+    static constexpr size_t page_limit = MaxPages;
     inline static size_t count, capacity, used;
     inline static int memory_fd = -1;
     inline static bool (*eligible)(uintptr_t);
@@ -181,7 +182,7 @@ template <class Codec, class RestoreScope = NoRestoreScope> struct Store {
             chain(signal, info, context);
     }
     static bool install(const uintptr_t *addresses, size_t n, bool (*valid)(uintptr_t)) {
-        if (active.load() || !addresses || !valid || !n || n > 32768 ||
+        if (active.load() || !addresses || !valid || !n || n > page_limit ||
             sysconf(_SC_PAGESIZE) != 4096)
             return false;
         for (size_t i = 0; i < n; ++i)
@@ -199,7 +200,8 @@ template <class Codec, class RestoreScope = NoRestoreScope> struct Store {
                                              PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS,
                                              -1, 0));
         payload = static_cast<char *>(
-            mmap(nullptr, capacity, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+            mmap(nullptr, capacity, PROT_READ | PROT_WRITE,
+                 MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0));
         if (pages == MAP_FAILED || references == MAP_FAILED || order == MAP_FAILED ||
             payload == MAP_FAILED)
             return false;

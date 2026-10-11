@@ -288,6 +288,38 @@ static void growth() {
     assert(!Store::compress(0));
 }
 
+static void expanded_growth() {
+    using Expanded = CompressedPages::Store<RunCodec, DecodeCounter, 65536>;
+    constexpr size_t initial = 32768, count = initial + 17;
+    char* data = allocate(count);
+    std::vector<uintptr_t> addresses;
+    for (size_t i = 0; i < count; ++i)
+        addresses.push_back(uintptr_t(data + i * 4096));
+    assert(!Store::install(addresses.data(), count, eligible));
+    Expanded::deferred_protection = Store::deferred_protection;
+    assert(Expanded::install(addresses.data(), initial, eligible));
+    std::memset(data, 41, 4096);
+    assert(Expanded::compress(0));
+    size_t added;
+    assert(Expanded::extend(addresses.data(), count, added) && added == 17);
+    for (size_t i : {initial, count - 1}) {
+        std::memset(data + i * 4096, 73, 4096);
+        assert(Expanded::compress(i));
+    }
+    assert(data[137] == 41);
+    for (size_t i : {initial, count - 1}) {
+        assert(data[i * 4096 + 137] == 73);
+        data[i * 4096 + 137] = 89;
+        assert(Expanded::compress(i));
+        assert(data[i * 4096 + 137] == 89);
+    }
+    std::vector<uintptr_t> overflow;
+    for (size_t i = 0; i <= Expanded::page_limit; ++i)
+        overflow.push_back(uintptr_t(data) + i * 4096);
+    assert(!Expanded::extend(overflow.data(), overflow.size(), added) && added == 0);
+    assert(Expanded::count == count && data[137] == 41);
+}
+
 static void cached_liveness() {
     char *data = allocate(2);
     std::memset(data, 0, 8192);
@@ -379,6 +411,7 @@ int main() {
         {"payload accounting and compaction", storage},
         {"discard, mapping failures, reuse and protection", mappings},
         {"growth, concurrent faults, writes and ownership", growth},
+        {"growth beyond 128 MiB and configured capacity", expanded_growth},
         {"deferred protection and original write barriers", deferred_barrier},
         {"cached words, invalidation, permissions and root clearing", cached_words},
         {"cold liveness headers and original mark writes", cached_liveness},

@@ -32,7 +32,7 @@ struct PageCodec {
         return LZ4_decompress_safe(source, target, size, capacity);
     }
 };
-using Store = CompressedPages::Store<PageCodec>;
+using Store = CompressedPages::Store<PageCodec, CompressedPages::NoRestoreScope, 65536>;
 using Heap = ManagedHeap::Layout<Store>;
 static uintptr_t base;
 static bool configured;
@@ -162,10 +162,7 @@ bool reclaim_loading() {
         return true;
     if (Managed::api<bool (*)()>("il2cpp_gc_is_disabled")() || !ManagedHeap::CollectorHook::allowed())
         return false;
-    const auto count = Store::count;
     backend.grow_managed();
-    if (count == Store::count)
-        backend.repack_managed();
     backend.repack_metadata();
     return true;
 }

@@ -121,7 +121,8 @@ static bool install(const Options& configuration, void* pointer, size_t length, 
     count = length / 4096;
     capacity_pages = capacity / 4096;
     current_range = range;
-    encoded = static_cast<char*>(mmap(nullptr, capacity, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+    encoded = static_cast<char*>(
+        mmap(nullptr, capacity, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0));
     pages = static_cast<Page*>(
         mmap(nullptr, capacity_pages * sizeof(Page), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
     references = static_cast<std::atomic<unsigned>*>(mmap(nullptr, capacity_pages * sizeof(*references),

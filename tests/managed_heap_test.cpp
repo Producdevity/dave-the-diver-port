@@ -167,5 +167,16 @@ int main() {
     assert(!Heap::Fresh::schedule(&heap, Store::page_limit + 1));
     Heap::collector_fault_restore = true;
     assert(Heap::restore_visible() == 0);
+    Heap::repack();
+    const auto count = Store::count;
+    auto compressed = Store::compressed;
+    Store::restore(Store::pages[1]);
+    Heap::grow(lookup);
+    assert(Store::count == count && Store::pages[1].state == 1 && Store::compressed == compressed + 1);
+    compressed = Store::compressed;
+    Store::restore(Store::pages[2]);
+    Heap::grow(lookup, true);
+    assert(Store::count == count && Store::pages[2].state == 0 && Store::compressed == compressed);
+    assert(Heap::Fresh::idle() && stops == starts && !stopped);
     std::puts("PASS guarded heap ABI, typed collector visibility, original callbacks, growth and bounded fresh pages");
 }

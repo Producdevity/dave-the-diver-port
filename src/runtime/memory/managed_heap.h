@@ -114,7 +114,7 @@ template <class Store, class Collector = CollectorHook> struct Layout {
         auto stop = function<void (*)()>(lookup, "il2cpp_stop_gc_world"),
              start = function<void (*)()>(lookup, "il2cpp_start_gc_world");
         std::vector<uintptr_t> addresses;
-        addresses.reserve(32768);
+        addresses.reserve(Store::page_limit);
         stop();
         if (collector_visible && !Collector::install(base, restore_visible))
             Managed::fail("managed collector callback ABI");
@@ -127,7 +127,7 @@ template <class Store, class Collector = CollectorHook> struct Layout {
                 Managed::fail("managed heap section bounds");
             for (size_t off = 0; off < bytes; off += 4096)
                 if (eligible(s + off)) {
-                    if (addresses.size() == 32768)
+                    if (addresses.size() == Store::page_limit)
                         Managed::fail("managed page capacity");
                     addresses.push_back(s + off);
                 }
@@ -199,7 +199,7 @@ template <class Store, class Collector = CollectorHook> struct Layout {
         if (!Store::extend(addresses.data(), addresses.size(), added))
             Managed::fail("managed growth extension");
         start();
-        if (added && !fresh_only)
+        if (!fresh_only)
             repack();
     }
     static uint64_t heap_bytes() {
