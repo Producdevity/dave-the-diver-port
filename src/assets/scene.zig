@@ -3,7 +3,7 @@ const bundle = @import("bundle.zig");
 
 pub const name = "cb637bdf36d18d101e3d9a5ebca3751a.bundle";
 pub const source_hash = decodeHash("50eb06c81ddf4adedbeba8a1875363606f6fd690024cbc6ed09462504df0525b");
-pub const catalogue_hash = decodeHash("99d9f1ef00611bd80c69599f38e1fc801fe1df8f009a364bd69dce5276424f27");
+pub const catalogue_hash = decodeHash("b952718227b93df766f7bd92a257197accea8aef3e9dd72215ed52d6657e04af");
 
 fn decodeHash(comptime hex: []const u8) [32]u8 {
     var value: [32]u8 = undefined;
@@ -36,7 +36,7 @@ pub fn prepareCatalogue(input: std.fs.File, output: std.fs.File) !void {
     try @import("catalogue_aliases.zig").append(std.heap.page_allocator, input, output);
 }
 
-// Android 1.0.35: the addressable event prefab loads by key when its mission selects it.
+// The addressable event prefab loads by key when its mission selects it.
 pub const changes = [_]bundle.Change{
     .{ .offset = 120316, .before = "\x0b\x00\x00\x00\x9f\x6b\xa4\x7b\xa4\xb1\x7f\xb7", .after = "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" },
     .{ .offset = 120364, .before = "\x0b\x00\x00\x00\xe2\xd8\x1f\x8c\x07\x39\x2f\x13", .after = "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" },
