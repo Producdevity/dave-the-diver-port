@@ -30,6 +30,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         unsigned char codec{};
         int protection = PROT_READ | PROT_WRITE;
         uint64_t restored_ns{};
+        uint64_t version{};
         uint64_t tags[8]{};
     };
     inline static Page* pages;
@@ -82,20 +83,25 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
             !(pages[i].protection & PROT_READ) || address - block > 4088)
             return false;
         DecodedPage* decoded = nullptr;
+        DecodedPage* stale = nullptr;
         for (auto& candidate : decoded_pages)
-            if (candidate.address == block && candidate.generation == generation) {
-                decoded = &candidate;
-                break;
+            if (candidate.address == block) {
+                if (candidate.generation == pages[i].version) {
+                    decoded = &candidate;
+                    break;
+                }
+                stale = &candidate;
             }
         if (!decoded) {
-            decoded = &decoded_pages[next_decoded++ % 64];
-            decoded_populated = std::min<size_t>(64, decoded_populated + 1);
+            decoded = stale ? stale : &decoded_pages[next_decoded++ % 64];
+            if (!stale)
+                decoded_populated = std::min<size_t>(64, decoded_populated + 1);
             const auto& page = pages[i];
             if (Codec::decode(payload + page.offset, decoded->bytes, page.length, 4096, page.codec) != 4096)
                 fail();
             apply_tags(page, decoded->bytes);
             decoded->address = block;
-            decoded->generation = generation;
+            decoded->generation = page.version;
             decoded_used = true;
         }
         std::memcpy(&value, decoded->bytes + (address - block), sizeof value);
@@ -116,7 +122,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         char decoded[4096], packed[4160], verified[4096];
         DecodedPage* cached = nullptr;
         for (auto& entry : decoded_pages)
-            if (entry.address == block && entry.generation == generation) {
+            if (entry.address == block && entry.generation == page.version) {
                 cached = &entry;
                 break;
             }
@@ -133,7 +139,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
             const auto word = (address - block) / 8;
             page.tags[word / 64] ^= uint64_t(1) << (word % 64);
             for (auto& entry : decoded_pages)
-                if (entry.address == block && entry.generation == generation)
+                if (entry.address == block && entry.generation == page.version)
                     std::memcpy(entry.bytes + address - block, &value, 8);
             ++tagged_word_writes;
             return true;
@@ -149,7 +155,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         if (length > 3584) {
             restore(page);
             std::memcpy(reinterpret_cast<void*>(address), &value, 8);
-            ++generation;
+            page.version = ++generation;
             ++encoded_word_writes;
             return true;
         }
@@ -166,7 +172,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         page.codec = codec;
         clear_tags(page);
         used += length;
-        ++generation;
+        page.version = ++generation;
         ++encoded_word_writes;
         return true;
     }
@@ -349,6 +355,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
             a.codec = b.codec;
             a.protection = b.protection;
             a.restored_ns = b.restored_ns;
+            a.version = b.version;
             std::memcpy(a.tags, b.tags, sizeof a.tags);
             a.state.store(b.state.load(std::memory_order_relaxed), std::memory_order_relaxed);
         };
@@ -366,6 +373,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
                 page.codec = 0;
                 page.protection = PROT_READ | PROT_WRITE;
                 page.restored_ns = 0;
+                page.version = 0;
                 clear_tags(page);
                 page.state.store(0, std::memory_order_relaxed);
             }
@@ -458,7 +466,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         for (size_t j = used / 4096; j <= (used + n - 1) / 4096; ++j)
             ++references[j];
         used += n;
-        ++generation;
+        page.version = ++generation;
         page.state.store(1, std::memory_order_release);
         void* replaced =
             reinterpret_cast<void*>(syscall(SYS_mmap, reinterpret_cast<void*>(page.address), 4096, PROT_NONE,
@@ -503,7 +511,6 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         page.length = n;
         page.codec = codec;
         used += n;
-        ++generation;
         upgraded_pages.fetch_add(1, std::memory_order_relaxed);
         upgraded_bytes.fetch_add(saved, std::memory_order_relaxed);
         return true;

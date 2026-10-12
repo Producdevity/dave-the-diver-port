@@ -224,6 +224,24 @@ static void write_test() {
             assert(Store::upgrade_cold(index, 1));
     }
     auto faults = Store::fault_restores.load();
+    Store::clear_cached_words();
+    for (size_t i = 1; i <= 32; ++i) {
+        uint64_t value;
+        assert(Store::read_cached_word(uintptr_t(data + i * 512), value) && value == expected(i, 0));
+    }
+    for (unsigned round = 1; round <= 128; ++round) {
+        assert(Store::write_cached_word(uintptr_t(data), expected(0, 0) + round * 2));
+        uint64_t changed;
+        assert(Store::read_cached_word(uintptr_t(data), changed) && changed == expected(0, 0) + round * 2);
+        const auto decodes = CountedCodec::decoded.load();
+        for (size_t i = 1; i <= 32; ++i) {
+            uint64_t value;
+            assert(Store::read_cached_word(uintptr_t(data + i * 512), value) && value == expected(i, 0));
+        }
+        assert(CountedCodec::decoded == decodes);
+    }
+    assert(Store::write_cached_word(uintptr_t(data), expected(0, 0)));
+    puts("PASS unrelated page writes preserve 32 decoded pages across 4096 reads");
     for (unsigned round = 0; round < 4; ++round)
         for (size_t i = 0; i < n; ++i) {
             uint64_t value;
