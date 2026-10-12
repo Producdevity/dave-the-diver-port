@@ -30,6 +30,15 @@ pub fn build(b: *std.Build) void {
     metadata_cache_tests.linkLibC();
     metadata_cache_tests.linkSystemLibrary("pthread");
     codec_test_step.dependOn(&b.addInstallArtifact(metadata_cache_tests, .{}).step);
+    inline for (.{ "managed-cache-test", "metadata-loads-test", "type-queries-test" }, .{ "tests/managed_cache_test.cpp", "tests/metadata_loads_test.cpp", "tests/type_queries_test.cpp" }) |name, file| {
+        const executable = b.addExecutable(.{ .name = name, .target = target, .optimize = .ReleaseSafe });
+        executable.addCSourceFile(.{ .file = b.path(file), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
+        addPageCodecSources(executable, true);
+        executable.linkLibCpp();
+        executable.linkLibC();
+        executable.linkSystemLibrary("pthread");
+        codec_test_step.dependOn(&b.addInstallArtifact(executable, .{}).step);
+    }
     const managed_test_step = b.step("managed-tests", "Build native managed adapter and ARM64 hook regression tests");
     const render_scale_tests = b.addExecutable(.{ .name = "render-scale-test", .target = target, .optimize = .ReleaseSafe });
     render_scale_tests.addCSourceFile(.{ .file = b.path("tests/render_scale_test.c"), .flags = &.{ "-std=c11", "-O2", "-UNDEBUG" } });

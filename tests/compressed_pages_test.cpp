@@ -7,7 +7,8 @@
 #include <vector>
 
 struct RunCodec {
-    static int compress(const char *input, char *output, int size, int capacity) {
+    static int compress(const char *input, char *output, int size, int capacity, bool, unsigned char& codec) {
+        codec = 0;
         if (capacity < size + 1)
             return -1;
         int at = 1;
@@ -27,7 +28,8 @@ struct RunCodec {
         }
         return at;
     }
-    static int decode(const char *input, char *output, int size, int capacity) {
+    static int decode(const char *input, char *output, int size, int capacity, unsigned char codec) {
+        assert(codec == 0);
         if (size < 1)
             return -1;
         if (input[0] == 0) {

@@ -13,7 +13,8 @@
 #include <thread>
 #include <unistd.h>
 #include <vector>
-static_assert(sizeof(MetadataCompressedCache::Page) == 12);
+static_assert(sizeof(MetadataCompressedCache::Page) == 32);
+static_assert(offsetof(MetadataCompressedCache::Page, version) == 16);
 static_assert(offsetof(MetadataCompressedCache::Page, codec) == 1);
 static_assert(offsetof(MetadataCompressedCache::Page, offset) == 4);
 struct Case {

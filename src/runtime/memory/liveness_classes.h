@@ -37,6 +37,21 @@ static uintptr_t base;
 static void (*push)(Array*, void*, State*);
 static void (*original_filter)(State*);
 static bool (*read_compressed_word)(uintptr_t, uint64_t&);
+static bool (*write_compressed_word)(uintptr_t, uint64_t);
+static void (*clear_compressed_words)();
+static uintptr_t word(const void* address) {
+    uint64_t value;
+    if (read_compressed_word && read_compressed_word(uintptr_t(address), value))
+        return value;
+    std::memcpy(&value, address, sizeof value);
+    return value;
+}
+static void write_word(void* address, uintptr_t value) {
+    if (write_compressed_word && write_compressed_word(uintptr_t(address), value))
+        return;
+    std::memcpy(address, &value, sizeof value);
+}
+
 static constexpr size_t capacity = 16384;
 static unsigned compute(void* klass, void* filter) {
     auto data = static_cast<unsigned char*>(klass);
@@ -98,7 +113,7 @@ static void filter(State* state) {
     void* batch[64];
     int count = 0;
     while (auto object = next(state->all)) {
-        auto klass = reinterpret_cast<void*>(*static_cast<uintptr_t*>(object) & ~uintptr_t(1));
+        auto klass = reinterpret_cast<void*>(word(object) & ~uintptr_t(1));
         if (properties(klass, state->filter) & 2)
             batch[count++] = object;
         if (count == 64) {
@@ -112,27 +127,29 @@ static void filter(State* state) {
 static bool add(void* object, State* state) {
     if (!object)
         return false;
-    if (read_compressed_word) {
-        const auto visit = LivenessHeaders::classify(
-            reinterpret_cast<uintptr_t>(object), read_compressed_word,
-            [state](uintptr_t klass) { return properties(reinterpret_cast<void*>(klass), state->filter); });
-        if (visit != LivenessHeaders::Visit::restore) {
-            return false;
-        }
-    }
-    auto& header = *static_cast<uintptr_t*>(object);
+    auto header = word(object);
     if (header & 1)
         return false;
     const auto flags = properties(reinterpret_cast<void*>(header), state->filter);
     if (flags & 3) {
         push(state->all, object, state);
-        header |= 1;
+        write_word(object, header | 1);
     }
     if (flags & 1) {
         push(state->process, object, state);
         return true;
     }
     return false;
+}
+
+static void finalize(State* state) {
+    auto& cursor = *state->all->iterator;
+    cursor.block = state->all->first;
+    cursor.position = reinterpret_cast<void**>(reinterpret_cast<char*>(cursor.block) + 24);
+    while (auto object = next(state->all))
+        write_word(object, word(object) & ~uintptr_t(1));
+    if (clear_compressed_words)
+        clear_compressed_words();
 }
 static void install(Managed::Lookup lookup) {
     base = reinterpret_cast<uintptr_t>(lookup("il2cpp_init")) - 0x5bd45b4;
@@ -151,5 +168,7 @@ static void install(Managed::Lookup lookup) {
     original_filter = reinterpret_cast<void (*)(State*)>(
         MetadataItems::hook(base + 0x5c1831c, filter_code, reinterpret_cast<void*>(filter)));
     MetadataItems::hook(base + 0x5c186fc, add_code, reinterpret_cast<void*>(add));
+    const uint32_t finalize_code[] = {0xf9400009, 0xf9400128, 0xf9400929, 0xaa0803ea};
+    MetadataItems::hook(base + 0x5c181a4, finalize_code, reinterpret_cast<void*>(finalize));
 }
 } // namespace LivenessClassCache

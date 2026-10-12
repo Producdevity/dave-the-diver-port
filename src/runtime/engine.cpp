@@ -118,6 +118,7 @@ extern "C" void dave_jni_render(ManagedLookup lookup, void (*ready)(unsigned)) {
             if (frame % 30 == 0) PhoneViewport::poll();
         }
         void stop_renderer() {
+            MemoryRuntime::shutdown();
             PauseUI::shutdown();
             SceneEffects::shutdown();
             FishAsyncSpawn::shutdown();

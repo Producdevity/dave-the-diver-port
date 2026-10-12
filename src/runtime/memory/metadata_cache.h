@@ -1,5 +1,6 @@
 #pragma once
 #include "page_codec.h"
+#include "metadata_loads.h"
 #include "metadata_lock.h"
 #include <algorithm>
 #include <atomic>
@@ -26,6 +27,8 @@ struct Page {
     unsigned char codec = 0;
     unsigned offset = 0;
     unsigned short length = 0;
+    uint64_t version = 0;
+    unsigned emulated_reads = 0;
 };
 static char* arena;
 static char* encoded;
@@ -62,7 +65,8 @@ static void chain(int signal, siginfo_t* info, void* context) {
     syscall(SYS_tgkill, getpid(), syscall(SYS_gettid), signal);
 }
 static void fault(int signal, siginfo_t* info, void* context) {
-    const uintptr_t address = reinterpret_cast<uintptr_t>(info->si_addr), base = reinterpret_cast<uintptr_t>(arena);
+    const uintptr_t address = reinterpret_cast<uintptr_t>(info->si_addr),
+                    base = reinterpret_cast<uintptr_t>(arena);
     if (!active.load(std::memory_order_acquire) || info->si_code != SEGV_ACCERR || address < base ||
         address - base >= count * 4096) {
         chain(signal, info, context);
@@ -85,11 +89,24 @@ static void fault(int signal, siginfo_t* info, void* context) {
         decoders.fetch_sub(1, std::memory_order_release);
         return;
     }
+    if (page.emulated_reads < 1024 && MetadataLoadEmulator::execute(
+                                          context, address, base + index * 4096, page.version,
+                                          [&](char* bytes) {
+                                              return MetadataPageCodec::decode(encoded + page.offset,
+                                                                               page.length, bytes,
+                                                                               page.codec) == 4096;
+                                          })) {
+        ++page.emulated_reads;
+        page.state.store(1, std::memory_order_release);
+        decoders.fetch_sub(1, std::memory_order_release);
+        return;
+    }
     void* scratch = reinterpret_cast<void*>(
         syscall(SYS_mmap, nullptr, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
     if (scratch == MAP_FAILED)
         failed();
-    if (MetadataPageCodec::decode(encoded + page.offset, page.length, static_cast<char*>(scratch), page.codec) != 4096)
+    if (MetadataPageCodec::decode(encoded + page.offset, page.length, static_cast<char*>(scratch),
+                                  page.codec) != 4096)
         failed();
     {
         void* moved = reinterpret_cast<void*>(
@@ -110,14 +127,14 @@ static void fault(int signal, siginfo_t* info, void* context) {
     page.state.store(0, std::memory_order_release);
     decoders.fetch_sub(1, std::memory_order_release);
 }
-static bool install(const Options& configuration, void* pointer, size_t length, void (*stop)(), void (*start)(),
-                    size_t capacity = 0, size_t (*range)(void**) = nullptr) {
+static bool install(const Options& configuration, void* pointer, size_t length, void (*stop)(),
+                    void (*start)(), size_t capacity = 0, size_t (*range)(void**) = nullptr) {
     if (!capacity)
         capacity = length;
     if (capacity < length || capacity % 4096 || capacity > 128 * 1024 * 1024)
         return false;
-    if (active.load() || !pointer || reinterpret_cast<uintptr_t>(pointer) % 4096 || !length || length % 4096 ||
-        length > 128 * 1024 * 1024 || !stop || !start || sysconf(_SC_PAGESIZE) != 4096 ||
+    if (active.load() || !pointer || reinterpret_cast<uintptr_t>(pointer) % 4096 || !length ||
+        length % 4096 || length > 128 * 1024 * 1024 || !stop || !start || sysconf(_SC_PAGESIZE) != 4096 ||
         (configuration.dictionary && (!configuration.zstd || length < 65536)))
         return false;
     if (!MetadataPageCodec::initialize(configuration.zstd))
@@ -129,12 +146,13 @@ static bool install(const Options& configuration, void* pointer, size_t length, 
     current_range = range;
     encoded = static_cast<char*>(
         mmap(nullptr, capacity, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0));
-    pages = static_cast<Page*>(
-        mmap(nullptr, capacity_pages * sizeof(Page), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
-    references = static_cast<std::atomic<unsigned>*>(mmap(nullptr, capacity_pages * sizeof(*references),
-                                                          PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
-    order = static_cast<unsigned*>(
-        mmap(nullptr, capacity_pages * sizeof(*order), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+    pages = static_cast<Page*>(mmap(nullptr, capacity_pages * sizeof(Page), PROT_READ | PROT_WRITE,
+                                    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+    references =
+        static_cast<std::atomic<unsigned>*>(mmap(nullptr, capacity_pages * sizeof(*references),
+                                                 PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+    order = static_cast<unsigned*>(mmap(nullptr, capacity_pages * sizeof(*order), PROT_READ | PROT_WRITE,
+                                        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
     if (encoded == MAP_FAILED || pages == MAP_FAILED || references == MAP_FAILED || order == MAP_FAILED)
         return false;
     for (size_t i = 0; i < capacity_pages; ++i) {
@@ -171,6 +189,8 @@ static bool install(const Options& configuration, void* pointer, size_t length, 
         page.offset = static_cast<unsigned>(encoded_size);
         page.length = static_cast<unsigned short>(n);
         page.codec = codec;
+        ++page.version;
+        page.emulated_reads = 0;
         std::memcpy(encoded + encoded_size, compressed, n);
         for (size_t j = encoded_size / 4096; j <= (encoded_size + n - 1) / 4096; ++j)
             references[j].fetch_add(1, std::memory_order_relaxed);
@@ -178,7 +198,8 @@ static bool install(const Options& configuration, void* pointer, size_t length, 
         encoded_size += n;
         ++encoded_pages;
         page.state.store(1, std::memory_order_release);
-        void* replaced = mmap(arena + i * 4096, 4096, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+        void* replaced =
+            mmap(arena + i * 4096, 4096, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
         if (replaced != arena + i * 4096) {
             valid = false;
             break;
@@ -187,13 +208,16 @@ static bool install(const Options& configuration, void* pointer, size_t length, 
     packing.store(false, std::memory_order_release);
     return valid;
 }
-static size_t storage_bytes() { return ((encoded_size + 4095) / 4096 - freed_encoded.load()) * 4096; }
+static size_t storage_bytes() {
+    return ((encoded_size + 4095) / 4096 - freed_encoded.load()) * 4096;
+}
 static size_t fragmentation_bytes() {
     const auto payload = live_encoded.load(std::memory_order_relaxed);
     const auto needed = (payload + 4095) / 4096 * 4096, storage = storage_bytes();
     return storage > needed ? storage - needed : 0;
 }
 static ssize_t saving_bytes() {
+    PackerGuard guard;
     const auto decoded = restored.load();
     return ssize_t((encoded_pages - decoded) * 4096) - ssize_t(storage_bytes()) -
            ssize_t(capacity_pages * (sizeof(Page) + sizeof(*references) + sizeof(*order)) +
@@ -270,12 +294,15 @@ static void upgrade_cold_pages_locked() {
             failed();
         if (n >= page.length)
             continue;
-        if (MetadataPageCodec::decode(compressed, n, verified, true) != 4096 || std::memcmp(source, verified, 4096))
+        if (MetadataPageCodec::decode(compressed, n, verified, true) != 4096 ||
+            std::memcmp(source, verified, 4096))
             failed();
         const size_t saved = page.length - size_t(n);
         std::memcpy(encoded + page.offset, compressed, n);
         page.length = static_cast<unsigned short>(n);
         page.codec = 1;
+        ++page.version;
+        page.emulated_reads = 0;
         live_encoded.fetch_sub(saved, std::memory_order_relaxed);
         reclaimed += saved;
         ++converted;
@@ -317,6 +344,8 @@ static bool repack(void (*stop)(), void (*start)()) {
         page.offset = static_cast<unsigned>(encoded_size);
         page.length = static_cast<unsigned short>(n);
         page.codec = codec;
+        ++page.version;
+        page.emulated_reads = 0;
         std::memcpy(encoded + encoded_size, compressed, n);
         for (size_t j = encoded_size / 4096; j <= (encoded_size + n - 1) / 4096; ++j)
             references[j].fetch_add(1, std::memory_order_relaxed);
@@ -325,7 +354,8 @@ static bool repack(void (*stop)(), void (*start)()) {
         ++encoded_pages;
         ++added;
         page.state.store(1, std::memory_order_release);
-        void* replaced = mmap(arena + i * 4096, 4096, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+        void* replaced =
+            mmap(arena + i * 4096, 4096, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
         if (replaced != arena + i * 4096)
             failed();
     }
@@ -341,8 +371,8 @@ static void upgrade_cold_step_locked(uint64_t budget_ns, size_t limit) {
     size_t converted = 0, scanned = 0;
     while (scanned < count && converted < limit) {
         if (scanned &&
-            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started).count() >=
-                budget_ns)
+            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started)
+                    .count() >= budget_ns)
             break;
         const auto index = cold_cursor;
         cold_cursor = (cold_cursor + 1) % count;
@@ -357,13 +387,17 @@ static void upgrade_cold_step_locked(uint64_t budget_ns, size_t limit) {
             failed();
         if (n >= page.length)
             continue;
-        if (MetadataPageCodec::decode(compressed, n, verified, true) != 4096 || std::memcmp(source, verified, 4096))
+        if (MetadataPageCodec::decode(compressed, n, verified, true) != 4096 ||
+            std::memcmp(source, verified, 4096))
             failed();
-        const size_t old_last = (page.offset + page.length - 1) / 4096, new_last = (page.offset + n - 1) / 4096;
+        const size_t old_last = (page.offset + page.length - 1) / 4096,
+                     new_last = (page.offset + n - 1) / 4096;
         const size_t saved = page.length - size_t(n);
         std::memcpy(encoded + page.offset, compressed, n);
         page.length = static_cast<unsigned short>(n);
         page.codec = 1;
+        ++page.version;
+        page.emulated_reads = 0;
         if (live_encoded.fetch_sub(saved, std::memory_order_relaxed) < saved)
             failed();
         for (size_t j = new_last + 1; j <= old_last; ++j)
@@ -410,8 +444,9 @@ static bool repack_step(void (*stop)(), void (*start)(), size_t limit, uint64_t 
         alignas(8) char compressed[4096 + 64], decoded[4096];
         while (result.scanned < count && result.added < limit) {
             if (result.scanned && budget_ns &&
-                std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started).count() >=
-                    budget_ns)
+                std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() -
+                                                                     started)
+                        .count() >= budget_ns)
                 break;
             size_t i = step_cursor;
             step_cursor = (step_cursor + 1) % count;
@@ -441,6 +476,8 @@ static bool repack_step(void (*stop)(), void (*start)(), size_t limit, uint64_t 
             page.offset = static_cast<unsigned>(encoded_size);
             page.length = static_cast<unsigned short>(n);
             page.codec = codec;
+            ++page.version;
+            page.emulated_reads = 0;
             std::memcpy(encoded + encoded_size, compressed, n);
             for (size_t j = encoded_size / 4096; j <= (encoded_size + n - 1) / 4096; ++j)
                 if (references[j].fetch_add(1, std::memory_order_relaxed) == 0 && j < old_pages)
@@ -450,17 +487,143 @@ static bool repack_step(void (*stop)(), void (*start)(), size_t limit, uint64_t 
             ++encoded_pages;
             ++result.added;
             page.state.store(1, std::memory_order_release);
-            void* replaced = mmap(arena + i * 4096, 4096, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+            void* replaced =
+                mmap(arena + i * 4096, 4096, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
             if (replaced != arena + i * 4096)
                 failed();
-            if (budget_ns &&
-                std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started).count() >=
-                    budget_ns)
+            if (budget_ns && std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                 std::chrono::steady_clock::now() - started)
+                                     .count() >= budget_ns)
                 break;
         }
         packing.store(false, std::memory_order_release);
     }
-    result.pause_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+    result.pause_ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     return valid;
 }
-} // namespace MetadataCompressedCache
+static size_t concurrent_cursor;
+static bool repack_concurrent(size_t limit, uint64_t budget_ns, RepackStep& result) {
+    PackerGuard guard;
+    if (!active.load(std::memory_order_acquire) || !limit)
+        return false;
+    const auto started = std::chrono::steady_clock::now();
+    packing.store(true, std::memory_order_release);
+    while (decoders.load(std::memory_order_acquire))
+        syscall(SYS_sched_yield);
+    bool valid = refresh_locked();
+    alignas(8) char compressed[4096 + 64], verified[4096];
+    while (valid && result.scanned < count && result.added < limit) {
+        if (result.scanned && budget_ns &&
+            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started)
+                    .count() >= budget_ns)
+            break;
+        const size_t index = concurrent_cursor;
+        concurrent_cursor = (concurrent_cursor + 1) % count;
+        ++result.scanned;
+        auto& page = pages[index];
+        if (page.state.load(std::memory_order_acquire) == 1)
+            continue;
+        auto source = arena + index * 4096;
+        if (mprotect(source, 4096, PROT_READ)) {
+            valid = false;
+            break;
+        }
+        const int n = MetadataPageCodec::compress(source, compressed, sizeof compressed, true);
+        valid = n > 0 && MetadataPageCodec::decode(compressed, n, verified, false) == 4096 &&
+                !std::memcmp(source, verified, 4096);
+        if (!valid || n >= 4096) {
+            if (mprotect(source, 4096, PROT_READ | PROT_WRITE))
+                failed();
+            continue;
+        }
+        if (encoded_size + size_t(n) > count * 4096 ||
+            (options.compact_fragmentation && fragmentation_bytes() > 4 * 1024 * 1024)) {
+            encoded_pages = compact_locked();
+            restored.store(0, std::memory_order_relaxed);
+            result.compacted = true;
+        }
+        if (encoded_size + size_t(n) > count * 4096) {
+            if (mprotect(source, 4096, PROT_READ | PROT_WRITE))
+                failed();
+            valid = false;
+            break;
+        }
+        const size_t old_pages = (encoded_size + 4095) / 4096;
+        page.offset = static_cast<unsigned>(encoded_size);
+        page.length = static_cast<unsigned short>(n);
+        page.codec = 0;
+        ++page.version;
+        page.emulated_reads = 0;
+        std::memcpy(encoded + encoded_size, compressed, n);
+        for (size_t j = encoded_size / 4096; j <= (encoded_size + n - 1) / 4096; ++j)
+            if (references[j].fetch_add(1, std::memory_order_relaxed) == 0 && j < old_pages)
+                freed_encoded.fetch_sub(1, std::memory_order_relaxed);
+        live_encoded.fetch_add(n, std::memory_order_relaxed);
+        encoded_size += n;
+        ++encoded_pages;
+        ++result.added;
+        page.state.store(1, std::memory_order_release);
+        if (mmap(source, 4096, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) != source)
+            failed();
+    }
+    packing.store(false, std::memory_order_release);
+    result.pause_ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+    return valid;
+}
+}
+
+namespace MetadataCompressedCache {
+struct DecodedWordPage {
+    uintptr_t address = 0;
+    uint64_t version = 0;
+    alignas(8) char bytes[4096]{};
+};
+static DecodedWordPage word_pages[64];
+static unsigned next_word_page;
+static std::atomic<uint64_t> word_reads{0}, word_decodes{0};
+static void clear_cached_words() {
+    PackerGuard lock;
+    std::memset(word_pages, 0, sizeof word_pages);
+    next_word_page = 0;
+}
+static bool read_cached_word(uintptr_t address, uint64_t& value) {
+    if (!active.load(std::memory_order_acquire))
+        return false;
+    const auto begin = uintptr_t(arena);
+    if (address < begin || address - begin >= count.load(std::memory_order_acquire) * 4096 ||
+        (address & 4095) > 4088)
+        return false;
+    PackerGuard lock;
+    packing.store(true, std::memory_order_release);
+    while (decoders.load(std::memory_order_acquire))
+        syscall(SYS_sched_yield);
+    bool read = false;
+    const auto index = (address - begin) / 4096;
+    const auto& page = pages[index];
+    if (page.state.load(std::memory_order_acquire) == 1) {
+        const auto block = address & ~uintptr_t(4095);
+        DecodedWordPage* decoded = nullptr;
+        for (auto& entry : word_pages)
+            if (entry.address == block && entry.version == page.version) {
+                decoded = &entry;
+                break;
+            }
+        if (!decoded) {
+            decoded = &word_pages[next_word_page++ % 64];
+            if (MetadataPageCodec::decode(encoded + page.offset, page.length, decoded->bytes, page.codec) !=
+                4096)
+                failed();
+            decoded->address = block;
+            decoded->version = page.version;
+            ++word_decodes;
+        }
+        std::memcpy(&value, decoded->bytes + (address - block), sizeof value);
+        ++word_reads;
+        read = true;
+    }
+    packing.store(false, std::memory_order_release);
+    return read;
+}
+}

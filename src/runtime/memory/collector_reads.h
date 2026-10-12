@@ -1,0 +1,64 @@
+#pragma once
+#include "collector_loads.h"
+#include "collector_hook.h"
+#include "../managed/api.h"
+
+template <class Store> struct ReadThroughCollector : ManagedHeap::CollectorHook {
+    inline static std::atomic<uint64_t> reads{0};
+    static uint64_t read_word(uintptr_t address) {
+        uint64_t value;
+        if (collecting.load(std::memory_order_acquire) &&
+            (Store::read_cached_word(address, value) ||
+             MetadataCompressedCache::read_cached_word(address, value))) {
+            reads.fetch_add(1, std::memory_order_relaxed);
+            return value;
+        }
+        asm volatile("ldr %0, [%1]" : "=r"(value) : "r"(address) : "memory");
+        return value;
+    }
+    inline static std::atomic<uint64_t> comparison_reads{0};
+    static uint64_t read_comparison(uintptr_t address) {
+        uint64_t value;
+        if (MetadataCompressedCache::read_cached_word(address, value)) {
+            comparison_reads.fetch_add(1, std::memory_order_relaxed);
+            return value;
+        }
+        asm volatile("ldr %0, [%1]" : "=r"(value) : "r"(address) : "memory");
+        return value;
+    }
+    static void event(unsigned value) {
+        if (value == 0) {
+            if (Store::active.load())
+                Store::clear_cached_words();
+            if (MetadataCompressedCache::active.load())
+                MetadataCompressedCache::clear_cached_words();
+        }
+        ManagedHeap::CollectorHook::event(value);
+        if (value == 4) {
+            if (Store::active.load())
+                Store::clear_cached_words();
+            if (MetadataCompressedCache::active.load())
+                MetadataCompressedCache::clear_cached_words();
+        }
+    }
+    static bool install(uintptr_t module, Restore restore_pages) {
+        if (*reinterpret_cast<const uint32_t*>(module + 0x5bf00a8) != 0xf940012b)
+            return false;
+        const uint32_t load[] = {0xf94002ea, 0xb40000aa, 0xcb080148, 0xd1003508, 0xf9400108};
+        const uint32_t scan[] = {0xf94002f8, 0xeb1c031f, 0x54ffff43};
+        if (*reinterpret_cast<const uint32_t*>(module + 0x5c42bc8) != 0xf9400108 ||
+            std::memcmp(reinterpret_cast<void*>(module + 0x5c42bb8), load, sizeof load) ||
+            std::memcmp(reinterpret_cast<void*>(module + 0x5c42c0c), scan, sizeof scan))
+            return false;
+        if (!ManagedHeap::CollectorHook::install(module, restore_pages))
+            return false;
+        auto slot = reinterpret_cast<Callback*>(module + 0xde45780);
+        if (*slot != ManagedHeap::CollectorHook::event)
+            return false;
+        *slot = event;
+        CollectorLoadHooks::install(module + 0x5c42bb8, module + 0x5c42c0c, read_word,
+                                    CollectorLoadHooks::reserved_gap(module), module + 0x5c42bc8,
+                                    module + 0x5bf00a8, read_comparison);
+        return true;
+    }
+};

@@ -27,12 +27,15 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         std::atomic<unsigned> state{0};
         unsigned offset{};
         unsigned short length{};
+        unsigned char codec{};
         int protection = PROT_READ | PROT_WRITE;
+        uint64_t restored_ns{};
+        uint64_t tags[8]{};
     };
-    inline static Page *pages;
-    inline static unsigned *references;
-    inline static unsigned *order;
-    inline static char *payload;
+    inline static Page* pages;
+    inline static unsigned* references;
+    inline static unsigned* order;
+    inline static char* payload;
     static_assert(MaxPages && MaxPages <= UINT32_MAX / 4096);
     static constexpr size_t page_limit = MaxPages;
     inline static size_t count, capacity, used;
@@ -46,12 +49,27 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         uint64_t generation{};
         char bytes[4096]{};
     };
-    inline static DecodedPage decoded_pages[4];
+    inline static DecodedPage decoded_pages[64];
     inline static uint64_t generation{};
     inline static unsigned next_decoded{};
+    inline static size_t decoded_populated{};
     inline static bool decoded_used{};
 
-    static bool read_cached_word(uintptr_t address, uint64_t &value) {
+    static void apply_tags(const Page& page, char* bytes) {
+        for (unsigned i = 0; i < 8; ++i) {
+            auto bits = page.tags[i];
+            while (bits) {
+                const unsigned bit = __builtin_ctzll(bits);
+                bytes[(i * 64 + bit) * 8] ^= 1;
+                bits &= bits - 1;
+            }
+        }
+    }
+    static void clear_tags(Page& page) {
+        std::memset(page.tags, 0, sizeof page.tags);
+    }
+    inline static std::atomic<uint64_t> tagged_word_writes{0};
+    static bool read_cached_word(uintptr_t address, uint64_t& value) {
         if (!active.load(std::memory_order_acquire))
             return false;
         const uintptr_t block = address & ~uintptr_t(4095);
@@ -63,17 +81,19 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         if (i == count || pages[i].address != block || pages[i].state.load() != 1 ||
             !(pages[i].protection & PROT_READ) || address - block > 4088)
             return false;
-        DecodedPage *decoded = nullptr;
-        for (auto &candidate : decoded_pages)
+        DecodedPage* decoded = nullptr;
+        for (auto& candidate : decoded_pages)
             if (candidate.address == block && candidate.generation == generation) {
                 decoded = &candidate;
                 break;
             }
         if (!decoded) {
-            decoded = &decoded_pages[next_decoded++ % 4];
-            const auto &page = pages[i];
-            if (Codec::decode(payload + page.offset, decoded->bytes, page.length, 4096) != 4096)
+            decoded = &decoded_pages[next_decoded++ % 64];
+            decoded_populated = std::min<size_t>(64, decoded_populated + 1);
+            const auto& page = pages[i];
+            if (Codec::decode(payload + page.offset, decoded->bytes, page.length, 4096, page.codec) != 4096)
                 fail();
+            apply_tags(page, decoded->bytes);
             decoded->address = block;
             decoded->generation = generation;
             decoded_used = true;
@@ -81,11 +101,81 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         std::memcpy(&value, decoded->bytes + (address - block), sizeof value);
         return true;
     }
+
+    inline static std::atomic<uint64_t> encoded_word_writes{0};
+    static bool write_cached_word(uintptr_t address, uint64_t value) {
+        if (!active.load(std::memory_order_acquire) || (address & 7))
+            return false;
+        Guard lock;
+        const auto block = address & ~uintptr_t(4095);
+        const auto index = lower(block);
+        if (index == count || pages[index].address != block || pages[index].state.load() != 1 ||
+            pages[index].protection != (PROT_READ | PROT_WRITE) || address - block > 4088)
+            return false;
+        auto& page = pages[index];
+        char decoded[4096], packed[4160], verified[4096];
+        DecodedPage* cached = nullptr;
+        for (auto& entry : decoded_pages)
+            if (entry.address == block && entry.generation == generation) {
+                cached = &entry;
+                break;
+            }
+        if (!cached) {
+            if (Codec::decode(payload + page.offset, decoded, page.length, 4096, page.codec) != 4096)
+                fail();
+            apply_tags(page, decoded);
+        }
+        uint64_t previous;
+        std::memcpy(&previous, (cached ? cached->bytes : decoded) + address - block, 8);
+        if (previous == value)
+            return true;
+        if (!((previous ^ value) & ~uint64_t(1))) {
+            const auto word = (address - block) / 8;
+            page.tags[word / 64] ^= uint64_t(1) << (word % 64);
+            for (auto& entry : decoded_pages)
+                if (entry.address == block && entry.generation == generation)
+                    std::memcpy(entry.bytes + address - block, &value, 8);
+            ++tagged_word_writes;
+            return true;
+        }
+        if (cached)
+            std::memcpy(decoded, cached->bytes, 4096);
+        std::memcpy(decoded + address - block, &value, 8);
+        unsigned char codec = 0;
+        const int length = Codec::compress(decoded, packed, 4096, sizeof packed, false, codec);
+        if (length <= 0 || Codec::decode(packed, verified, length, 4096, codec) != 4096 ||
+            std::memcmp(decoded, verified, 4096))
+            fail();
+        if (length > 3584) {
+            restore(page);
+            std::memcpy(reinterpret_cast<void*>(address), &value, 8);
+            ++generation;
+            ++encoded_word_writes;
+            return true;
+        }
+        if (used + size_t(length) > capacity)
+            compact_locked();
+        if (used + size_t(length) > capacity)
+            fail();
+        std::memcpy(payload + used, packed, length);
+        for (size_t j = used / 4096; j <= (used + length - 1) / 4096; ++j)
+            ++references[j];
+        unreference(page);
+        page.offset = used;
+        page.length = length;
+        page.codec = codec;
+        clear_tags(page);
+        used += length;
+        ++generation;
+        ++encoded_word_writes;
+        return true;
+    }
     // Conservative collectors must not retain decoded pointer words between collections.
     static void clear_cached_words() {
         Guard lock;
-        std::memset(decoded_pages, 0, sizeof decoded_pages);
+        std::memset(decoded_pages, 0, decoded_populated * sizeof decoded_pages[0]);
         next_decoded = 0;
+        decoded_populated = 0;
         decoded_used = true;
     }
     inline static struct sigaction previous;
@@ -93,7 +183,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
     inline static std::atomic<bool> active{false};
     [[noreturn]] static void fail() {
         const char s[] = "Compressed page store failure\n";
-        write(2, s, sizeof(s) - 1);
+        (void)write(2, s, sizeof(s) - 1);
         _exit(95);
     }
     struct Guard {
@@ -123,7 +213,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         }
         return a;
     }
-    static void unreference(Page &page) {
+    static void unreference(Page& page) {
         size_t first = page.offset / 4096, last = (page.offset + page.length - 1) / 4096;
         for (size_t j = first; j <= last; ++j) {
             if (!references[j])
@@ -132,30 +222,33 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
                 fail();
         }
     }
-    static void restore(Page &page, unsigned origin = 2) {
+    static void restore(Page& page, unsigned origin = 2) {
         if (page.state.load(std::memory_order_acquire) != 1)
             return;
         RestoreScope cost(origin);
-        void *scratch = reinterpret_cast<void *>(syscall(
-            SYS_mmap, nullptr, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+        void* scratch = reinterpret_cast<void*>(
+            syscall(SYS_mmap, nullptr, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
         if (scratch == MAP_FAILED)
             fail();
         cost.begin_decode();
-        if (Codec::decode(payload + page.offset, static_cast<char *>(scratch), page.length, 4096) !=
-            4096)
+        if (Codec::decode(payload + page.offset, static_cast<char*>(scratch), page.length, 4096,
+                          page.codec) != 4096)
             fail();
+        apply_tags(page, static_cast<char*>(scratch));
         cost.end_decode();
         if (syscall(SYS_mprotect, scratch, 4096, page.protection))
             fail();
-        void *moved = reinterpret_cast<void *>(syscall(SYS_mremap, scratch, 4096, 4096,
-                                                       MREMAP_FIXED | MREMAP_MAYMOVE,
-                                                       reinterpret_cast<void *>(page.address)));
-        if (moved != reinterpret_cast<void *>(page.address))
+        void* moved =
+            reinterpret_cast<void*>(syscall(SYS_mremap, scratch, 4096, 4096, MREMAP_FIXED | MREMAP_MAYMOVE,
+                                            reinterpret_cast<void*>(page.address)));
+        if (moved != reinterpret_cast<void*>(page.address))
             fail();
         unreference(page);
+        clear_tags(page);
+        page.restored_ns = monotonic_ns();
         page.state.store(0, std::memory_order_release);
     }
-    static void chain(int signal, siginfo_t *info, void *context) {
+    static void chain(int signal, siginfo_t* info, void* context) {
         if (previous.sa_handler != SIG_DFL && previous.sa_handler != SIG_IGN) {
             if (previous.sa_flags & SA_SIGINFO)
                 previous.sa_sigaction(signal, info, context);
@@ -166,14 +259,14 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         sigaction(signal, &previous, nullptr);
         syscall(SYS_tgkill, getpid(), syscall(SYS_gettid), signal);
     }
-    static void fault(int signal, siginfo_t *info, void *context) {
+    static void fault(int signal, siginfo_t* info, void* context) {
         bool owned = false;
         if (active.load(std::memory_order_acquire) && info->si_code == SEGV_ACCERR) {
             Guard lock;
             uintptr_t address = reinterpret_cast<uintptr_t>(info->si_addr) & ~uintptr_t(4095);
             size_t i = lower(address);
             if (i < count && pages[i].address == address) {
-                auto &page = pages[i];
+                auto& page = pages[i];
                 if (page.state.load() == 1) {
                     restore(page, 1);
                     ++fault_restores;
@@ -185,9 +278,8 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         if (!owned)
             chain(signal, info, context);
     }
-    static bool install(const uintptr_t *addresses, size_t n, bool (*valid)(uintptr_t)) {
-        if (active.load() || !addresses || !valid || !n || n > page_limit ||
-            sysconf(_SC_PAGESIZE) != 4096)
+    static bool install(const uintptr_t* addresses, size_t n, bool (*valid)(uintptr_t)) {
+        if (active.load() || !addresses || !valid || !n || n > page_limit || sysconf(_SC_PAGESIZE) != 4096)
             return false;
         for (size_t i = 0; i < n; ++i)
             if (!addresses[i] || addresses[i] % 4096 || (i && addresses[i] <= addresses[i - 1]))
@@ -195,19 +287,15 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         capacity = page_limit * 4096;
         count = n;
         eligible = valid;
-        pages = static_cast<Page *>(mmap(nullptr, page_limit * sizeof(Page), PROT_READ | PROT_WRITE,
-                                         MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
-        references = static_cast<unsigned *>(mmap(nullptr, page_limit * sizeof(unsigned),
-                                                  PROT_READ | PROT_WRITE,
-                                                  MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
-        order = static_cast<unsigned *>(mmap(nullptr, page_limit * sizeof(unsigned),
-                                             PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS,
-                                             -1, 0));
-        payload = static_cast<char *>(
-            mmap(nullptr, capacity, PROT_READ | PROT_WRITE,
-                 MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0));
-        if (pages == MAP_FAILED || references == MAP_FAILED || order == MAP_FAILED ||
-            payload == MAP_FAILED)
+        pages = static_cast<Page*>(mmap(nullptr, page_limit * sizeof(Page), PROT_READ | PROT_WRITE,
+                                        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+        references = static_cast<unsigned*>(mmap(nullptr, page_limit * sizeof(unsigned),
+                                                 PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+        order = static_cast<unsigned*>(mmap(nullptr, page_limit * sizeof(unsigned), PROT_READ | PROT_WRITE,
+                                            MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+        payload = static_cast<char*>(mmap(nullptr, capacity, PROT_READ | PROT_WRITE,
+                                          MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0));
+        if (pages == MAP_FAILED || references == MAP_FAILED || order == MAP_FAILED || payload == MAP_FAILED)
             return false;
         for (size_t i = 0; i < n; ++i) {
             new (pages + i) Page();
@@ -227,7 +315,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         active.store(true, std::memory_order_release);
         return true;
     }
-    static bool extend(const uintptr_t *addresses, size_t n, size_t &added) {
+    static bool extend(const uintptr_t* addresses, size_t n, size_t& added) {
         added = 0;
         if (!addresses || n > page_limit)
             return false;
@@ -253,12 +341,15 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         auto copy = [&](size_t to, size_t from) {
             if (to == from)
                 return;
-            auto &a = pages[to];
-            auto &b = pages[from];
+            auto& a = pages[to];
+            auto& b = pages[from];
             a.address = b.address;
             a.offset = b.offset;
             a.length = b.length;
+            a.codec = b.codec;
             a.protection = b.protection;
+            a.restored_ns = b.restored_ns;
+            std::memcpy(a.tags, b.tags, sizeof a.tags);
             a.state.store(b.state.load(std::memory_order_relaxed), std::memory_order_relaxed);
         };
         while (old || incoming) {
@@ -268,11 +359,14 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
                 copy(--destination, --old);
                 --incoming;
             } else {
-                auto &page = pages[--destination];
+                auto& page = pages[--destination];
                 page.address = addresses[--incoming];
                 page.offset = 0;
                 page.length = 0;
+                page.codec = 0;
                 page.protection = PROT_READ | PROT_WRITE;
+                page.restored_ns = 0;
+                clear_tags(page);
                 page.state.store(0, std::memory_order_relaxed);
             }
         }
@@ -289,12 +383,11 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         for (size_t i = 0; i < count; ++i)
             if (pages[i].state.load() == 1)
                 order[n++] = i;
-        std::sort(order, order + n,
-                  [](unsigned a, unsigned b) { return pages[a].offset < pages[b].offset; });
+        std::sort(order, order + n, [](unsigned a, unsigned b) { return pages[a].offset < pages[b].offset; });
         std::memset(references, 0, page_limit * sizeof(unsigned));
         size_t destination = 0, old = (used + 4095) / 4096 * 4096;
         for (size_t i = 0; i < n; ++i) {
-            auto &p = pages[order[i]];
+            auto& p = pages[order[i]];
             if (destination > p.offset)
                 fail();
             std::memmove(payload + destination, payload + p.offset, p.length);
@@ -308,38 +401,49 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         if (end < old && syscall(SYS_madvise, payload + end, old - end, MADV_DONTNEED))
             fail();
     }
-    static bool compress(size_t i) {
+    static bool compress(size_t i, uint64_t cold_ns = 0) {
         if (!active.load())
             return false;
         Guard lock;
+        return compress_locked(i, cold_ns);
+    }
+    static bool compress_address(uintptr_t address, uint64_t cold_ns = 0) {
+        if (!active.load())
+            return false;
+        Guard lock;
+        const auto index = lower(address);
+        if (index == count || pages[index].address != address)
+            return false;
+        return compress_locked(index, cold_ns);
+    }
+    static bool compress_locked(size_t i, uint64_t cold_ns) {
         if (i >= count)
             return false;
-        auto &page = pages[i];
-        if (page.state.load() != 0 || page.protection != (PROT_READ | PROT_WRITE) ||
-            !eligible(page.address))
+        auto& page = pages[i];
+        if (page.state.load() != 0 || page.protection != (PROT_READ | PROT_WRITE) || !eligible(page.address))
+            return false;
+        if (cold_ns && page.restored_ns && monotonic_ns() - page.restored_ns < cold_ns)
             return false;
         unsigned char resident = 0;
-        if (syscall(SYS_mincore, reinterpret_cast<void *>(page.address), 4096, &resident) ||
-            !(resident & 1))
+        if (syscall(SYS_mincore, reinterpret_cast<void*>(page.address), 4096, &resident) || !(resident & 1))
             return false;
         char original[4096], packed[4160], decoded[4096];
-        if (syscall(SYS_mprotect, reinterpret_cast<void *>(page.address), 4096, PROT_NONE))
+        if (syscall(SYS_mprotect, reinterpret_cast<void*>(page.address), 4096, PROT_NONE))
             fail();
         if (syscall(SYS_pread64, memory_fd, original, 4096, page.address) != 4096)
             fail();
         if (!eligible(page.address)) {
-            if (syscall(SYS_mprotect, reinterpret_cast<void *>(page.address), 4096,
-                        page.protection))
+            if (syscall(SYS_mprotect, reinterpret_cast<void*>(page.address), 4096, page.protection))
                 fail();
             return false;
         }
-        int n = Codec::compress(original, packed, 4096, sizeof packed);
-        if (n <= 0 || Codec::decode(packed, decoded, n, 4096) != 4096 ||
+        unsigned char codec = 0;
+        int n = Codec::compress(original, packed, 4096, sizeof packed, cold_ns != 0, codec);
+        if (n <= 0 || Codec::decode(packed, decoded, n, 4096, codec) != 4096 ||
             std::memcmp(original, decoded, 4096))
             fail();
         if (n > 3584) {
-            if (syscall(SYS_mprotect, reinterpret_cast<void *>(page.address), 4096,
-                        page.protection))
+            if (syscall(SYS_mprotect, reinterpret_cast<void*>(page.address), 4096, page.protection))
                 fail();
             return false;
         }
@@ -349,19 +453,62 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
             fail();
         page.offset = used;
         page.length = n;
+        page.codec = codec;
         std::memcpy(payload + used, packed, n);
         for (size_t j = used / 4096; j <= (used + n - 1) / 4096; ++j)
             ++references[j];
         used += n;
         ++generation;
         page.state.store(1, std::memory_order_release);
-        void *replaced = reinterpret_cast<void *>(
-            syscall(SYS_mmap, reinterpret_cast<void *>(page.address), 4096, PROT_NONE,
-                    MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0));
-        if (replaced != reinterpret_cast<void *>(page.address))
+        void* replaced =
+            reinterpret_cast<void*>(syscall(SYS_mmap, reinterpret_cast<void*>(page.address), 4096, PROT_NONE,
+                                            MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0));
+        if (replaced != reinterpret_cast<void*>(page.address))
             fail();
         return true;
     }
+
+    inline static std::atomic<uint64_t> upgraded_pages{0}, upgraded_bytes{0};
+    static bool upgrade_cold(size_t i, uint64_t cold_ns) {
+        if (!active.load() || !cold_ns)
+            return false;
+        Guard lock;
+        if (i >= count)
+            return false;
+        auto& page = pages[i];
+        if (page.state.load() != 1 || page.codec || !eligible(page.address) ||
+            (page.restored_ns && monotonic_ns() - page.restored_ns < cold_ns))
+            return false;
+        char original[4096], packed[4160], verified[4096];
+        if (Codec::decode(payload + page.offset, original, page.length, 4096, page.codec) != 4096)
+            fail();
+        unsigned char codec = 0;
+        int n = Codec::compress(original, packed, 4096, sizeof packed, true, codec);
+        if (n <= 0 || Codec::decode(packed, verified, n, 4096, codec) != 4096 ||
+            std::memcmp(original, verified, 4096))
+            fail();
+        if (!codec || n + 64 > page.length)
+            return false;
+        if (used + size_t(n) > capacity)
+            compact_locked();
+        if (used + size_t(n) > capacity)
+            fail();
+        const unsigned next = used;
+        const auto saved = page.length - n;
+        std::memcpy(payload + next, packed, n);
+        for (size_t j = next / 4096; j <= (next + n - 1) / 4096; ++j)
+            ++references[j];
+        unreference(page);
+        page.offset = next;
+        page.length = n;
+        page.codec = codec;
+        used += n;
+        ++generation;
+        upgraded_pages.fetch_add(1, std::memory_order_relaxed);
+        upgraded_bytes.fetch_add(saved, std::memory_order_relaxed);
+        return true;
+    }
+
     struct RepackStep {
         size_t scanned{}, added{};
         bool completed{};
@@ -373,7 +520,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
             fail();
         return uint64_t(t.tv_sec) * 1000000000ULL + t.tv_nsec;
     }
-    static RepackStep repack_step(size_t &cursor, size_t limit, uint64_t budget_ns) {
+    static RepackStep repack_step(size_t& cursor, size_t limit, uint64_t budget_ns) {
         RepackStep result;
         const auto started = monotonic_ns();
         if (!active.load() || cursor > count || !limit || !budget_ns)
@@ -388,9 +535,8 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         result.pause_ms = double(monotonic_ns() - started) / 1000000.0;
         return result;
     }
-    static intptr_t memory_operation(int operation, void *address, size_t length,
-                                     int protection = 0, int flags = 0, int fd = -1,
-                                     off_t offset = 0) {
+    static intptr_t memory_operation(int operation, void* address, size_t length, int protection = 0,
+                                     int flags = 0, int fd = -1, off_t offset = 0) {
         Guard lock;
         uintptr_t begin = reinterpret_cast<uintptr_t>(address), end = begin + length;
         if (end < begin) {
@@ -413,8 +559,8 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
             }
             cached_advice = cached_advice && cursor == rounded;
         }
-        const bool destroys = operation == SYS_munmap || cached_advice ||
-                              (operation == SYS_mmap && (flags & MAP_FIXED));
+        const bool destroys =
+            operation == SYS_munmap || cached_advice || (operation == SYS_mmap && (flags & MAP_FIXED));
         if (destroys && aligned) {
             intptr_t result;
             if (operation == SYS_munmap)
@@ -426,13 +572,13 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
             if (result == -1)
                 return result;
             for (size_t i = first; i < count && pages[i].address < rounded; ++i) {
-                auto &page = pages[i];
+                auto& page = pages[i];
                 if (page.state.load() == 1) {
                     if (operation == SYS_madvise &&
-                        syscall(SYS_mprotect, reinterpret_cast<void *>(page.address), 4096,
-                                page.protection))
+                        syscall(SYS_mprotect, reinterpret_cast<void*>(page.address), 4096, page.protection))
                         fail();
                     unreference(page);
+                    clear_tags(page);
                     page.state.store(0, std::memory_order_release);
                 }
                 if (operation == SYS_munmap)
@@ -448,12 +594,12 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
             for (uintptr_t cursor = begin; cursor < rounded; cursor += 4096) {
                 while (index < count && pages[index].address < cursor)
                     ++index;
-                Page *page = index < count && pages[index].address == cursor ? &pages[index] : nullptr;
+                Page* page = index < count && pages[index].address == cursor ? &pages[index] : nullptr;
                 if (page && page->state.load() == 1) {
                     unsigned char resident;
-                    if (syscall(SYS_mincore, reinterpret_cast<void *>(cursor), 4096, &resident))
+                    if (syscall(SYS_mincore, reinterpret_cast<void*>(cursor), 4096, &resident))
                         return -1;
-                } else if (syscall(SYS_mprotect, reinterpret_cast<void *>(cursor), 4096, protection))
+                } else if (syscall(SYS_mprotect, reinterpret_cast<void*>(cursor), 4096, protection))
                     return -1;
                 // Cached pages retain PROT_NONE until the original bytes are needed.
                 if (page)
@@ -487,8 +633,10 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
                     pages[i].protection = protection;
                 else if (operation == SYS_munmap)
                     pages[i].protection = 0;
-                else if (operation == SYS_mmap)
+                else if (operation == SYS_mmap) {
                     pages[i].protection = protection;
+                    clear_tags(pages[i]);
+                }
             }
         return result;
     }
