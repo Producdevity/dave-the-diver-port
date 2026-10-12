@@ -150,8 +150,8 @@ test "dependency recipe rejects truncation, invalid dimensions and references" {
     std.mem.writeInt(u32, invalid_size[20..24], 0, .little);
     try std.testing.expectError(error.InvalidDependencyRecipe, Recipe.parse(&invalid_size));
     const production = try Recipe.parse(@embedFile("catalogue-dependencies.bin"));
-    try std.testing.expectEqual(@as(usize, 66772), production.records);
-    try std.testing.expectEqual(@as(usize, 8610), production.sets);
+    try std.testing.expectEqual(@as(usize, 66751), production.records);
+    try std.testing.expectEqual(@as(usize, 8602), production.sets);
 }
 
 test "dependency preparation preserves input and all unrelated bytes" {
