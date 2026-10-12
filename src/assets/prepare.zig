@@ -19,7 +19,10 @@ pub fn prepare(directory: std.fs.Dir) !void {
     try mobile_ui.prepare(directory);
     const max_changes = comptime count: {
         var largest: usize = 0;
-        for (audio.banks) |bank| largest = @max(largest, bank.offsets.len);
+        for (audio.banks) |bank| {
+            const icons = if (std.mem.eql(u8, bank.name, layout.controller_name)) layout.controller_changes.len else 0;
+            largest = @max(largest, bank.offsets.len + icons);
+        }
         break :count largest;
     };
     var changes: [max_changes]bundle.Change = undefined;
@@ -31,7 +34,15 @@ pub fn prepare(directory: std.fs.Dir) !void {
         _ = try std.fmt.hexToBytes(&hash, bank.hash);
         for (bank.offsets, changes[0..bank.offsets.len]) |offset, *change|
             change.* = .{ .offset = offset, .before = "\x00", .after = "\x01" };
-        try patch(directory, path, hash, changes[0..bank.offsets.len], false);
+        const icons: []const bundle.Change = if (std.mem.eql(u8, bank.name, layout.controller_name)) &layout.controller_changes else &.{};
+        @memcpy(changes[bank.offsets.len..][0..icons.len], icons);
+        const combined = changes[0 .. bank.offsets.len + icons.len];
+        std.mem.sort(bundle.Change, combined, {}, struct {
+            fn lessThan(_: void, left: bundle.Change, right: bundle.Change) bool {
+                return left.offset < right.offset;
+            }
+        }.lessThan);
+        try patch(directory, path, hash, combined, false);
     }
     for (type_trees.bundles) |entry| {
         if (std.mem.eql(u8, entry.name, phone.bundle_name) or fish.contains(entry.name) or shaders.contains(entry.name) or std.mem.eql(u8, entry.name, mobile_ui.name)) continue;
