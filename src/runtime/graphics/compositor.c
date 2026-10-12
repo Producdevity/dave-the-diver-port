@@ -75,9 +75,9 @@ static void install_composite_render_hook(void) {
         _exit(91);
     const uint32_t render_words[] = {0xd10583ff, 0xa9107bfd, 0xa9116ffc, 0xa91267fa};
     original_render = dave_graphics_hook_checked(*(uintptr_t*)entry, render_words, render);
-    uintptr_t base = *(uintptr_t*)entry - 0xb88ebc4;
-    const uint32_t assign_words[] = {0xf81d0ffe, 0xa90157f6, 0xa9024ff4, 0x90008b53};
-    original_camera_assign = dave_graphics_hook_checked(base + 0xbdbcaa4, assign_words, camera_assign);
+    uintptr_t base = *(uintptr_t*)entry - 0xc45a880;
+    const uint32_t assign_words[] = {0xf81d0ffe, 0xa90157f6, 0xa9024ff4, 0xd00094d3};
+    original_camera_assign = dave_graphics_hook_checked(base + 0xc995df8, assign_words, camera_assign);
     install_deferred_overlay(base);
 }
 static void detach(void) {

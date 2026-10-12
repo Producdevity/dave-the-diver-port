@@ -275,8 +275,8 @@ static void install(Managed::Lookup resolve, const char *asset_root) {
     Managed::lookup = resolve;
     native_base = reinterpret_cast<uintptr_t>(resolve("il2cpp_init")) - 0x5bd45b4;
     bundle_path = std::string(asset_root) + "/phone-apps.bundle";
-    const uint32_t show_code[] = {0xd10183ff, 0xa90457fe, 0xa9054ff4, 0xb0031d35};
-    const uint32_t execute_code[] = {0xa9be57fe, 0xa9014ff4, 0x90031d35, 0x2a0103f4};
+    const uint32_t show_code[] = {0xd10183ff, 0xa90457fe, 0xa9054ff4, 0x900351f5};
+    const uint32_t execute_code[] = {0xa9be57fe, 0xa9014ff4, 0xf00351d5, 0x2a0103f4};
     original_show = reinterpret_cast<decltype(original_show)>(
         Arm64Hook::install(native_base + 0x71d1d80, show_code, reinterpret_cast<void *>(show)));
     original_execute = reinterpret_cast<decltype(original_execute)>(
