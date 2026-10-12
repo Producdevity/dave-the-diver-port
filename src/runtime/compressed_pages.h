@@ -36,6 +36,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
     static_assert(MaxPages && MaxPages <= UINT32_MAX / 4096);
     static constexpr size_t page_limit = MaxPages;
     inline static size_t count, capacity, used;
+    inline static std::atomic<uintptr_t> first_address{0}, last_address{0};
     inline static int memory_fd = -1;
     inline static bool (*eligible)(uintptr_t);
     inline static bool deferred_protection = false;
@@ -53,8 +54,11 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
     static bool read_cached_word(uintptr_t address, uint64_t &value) {
         if (!active.load(std::memory_order_acquire))
             return false;
-        Guard lock;
         const uintptr_t block = address & ~uintptr_t(4095);
+        if (block < first_address.load(std::memory_order_acquire) ||
+            block > last_address.load(std::memory_order_acquire))
+            return false;
+        Guard lock;
         const size_t i = lower(block);
         if (i == count || pages[i].address != block || pages[i].state.load() != 1 ||
             !(pages[i].protection & PROT_READ) || address - block > 4088)
@@ -218,6 +222,8 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         sigfillset(&action.sa_mask);
         if (sigaction(SIGSEGV, &action, &previous))
             return false;
+        first_address.store(addresses[0], std::memory_order_release);
+        last_address.store(addresses[n - 1], std::memory_order_release);
         active.store(true, std::memory_order_release);
         return true;
     }
@@ -273,6 +279,8 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         if (destination)
             fail();
         count = final_count;
+        first_address.store(pages[0].address, std::memory_order_release);
+        last_address.store(pages[count - 1].address, std::memory_order_release);
         added = missing;
         return true;
     }

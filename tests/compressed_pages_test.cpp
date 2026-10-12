@@ -272,6 +272,15 @@ static void growth() {
     running = false;
     for (auto &reader : readers)
         reader.join();
+    for (size_t i : {size_t(0), count - 1}) {
+        if (Store::pages[i].state == 0)
+            assert(Store::compress(i));
+        uint64_t value = 0;
+        const auto faults = Store::fault_restores.load();
+        assert(Store::read_cached_word(all[i], value));
+        assert(value == uint64_t(uint8_t(i % 91 + 33)) * 0x0101010101010101ULL);
+        assert(Store::fault_restores == faults);
+    }
     assert(Store::extend(all.data(), all.size(), added) && added == 0);
     for (size_t i = 0; i < count; ++i) {
         assert(Store::pages[i].address == all[i]);
@@ -305,6 +314,9 @@ static void expanded_growth() {
     for (size_t i : {initial, count - 1}) {
         std::memset(data + i * 4096, 73, 4096);
         assert(Expanded::compress(i));
+        uint64_t value = 0;
+        assert(Expanded::read_cached_word(addresses[i], value));
+        assert(value == 0x4949494949494949ULL);
     }
     assert(data[137] == 41);
     for (size_t i : {initial, count - 1}) {
@@ -328,6 +340,10 @@ static void cached_liveness() {
     uintptr_t addresses[] = {uintptr_t(data), uintptr_t(data + 4096)};
     assert(Store::install(addresses, 2, eligible));
     assert(Store::compress(0));
+    uint64_t untouched = 0xabcdef;
+    for (uintptr_t address : {uintptr_t(0), addresses[0] - 4096, addresses[1] + 4096,
+                              UINTPTR_MAX - 4095})
+        assert(!Store::read_cached_word(address, untouched) && untouched == 0xabcdef);
     auto read = [](uintptr_t address, uint64_t &value) {
         if (!Store::read_cached_word(address, value))
             return false;
