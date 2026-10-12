@@ -48,10 +48,16 @@ static void check_payload() {
 }
 static bool stopped;
 static void stop() {
+    assert(!MetadataCompressedCache::packing.load());
+    assert(!MetadataCompressedCache::packer.test_and_set());
+    MetadataCompressedCache::packer.clear();
     assert(!stopped);
     stopped = true;
 }
 static void start() {
+    assert(!MetadataCompressedCache::packing.load());
+    assert(!MetadataCompressedCache::packer.test_and_set());
+    MetadataCompressedCache::packer.clear();
     assert(stopped);
     stopped = false;
 }
@@ -333,7 +339,32 @@ extern "C" void* page_codec_test_malloc(size_t) { std::abort(); }
 extern "C" void* page_codec_test_calloc(size_t, size_t) { std::abort(); }
 extern "C" void* page_codec_test_realloc(void*, size_t) { std::abort(); }
 
+static volatile sig_atomic_t signal_reads;
+static void deferred_read(int) {
+    assert(!MetadataCompressedCache::packer.test_and_set());
+    MetadataCompressedCache::packer.clear();
+    ++signal_reads;
+}
+static void test_signal_lock() {
+    struct sigaction action{}, original{};
+    action.sa_handler = deferred_read;
+    sigemptyset(&action.sa_mask);
+    assert(!sigaction(SIGUSR1, &action, &original));
+    sigset_t before, after;
+    assert(!pthread_sigmask(SIG_SETMASK, nullptr, &before));
+    {
+        MetadataCompressedCache::PackerGuard guard;
+        assert(!raise(SIGUSR1) && signal_reads == 0);
+    }
+    assert(signal_reads == 1);
+    assert(!pthread_sigmask(SIG_SETMASK, nullptr, &after));
+    for (int n = 1; n < NSIG; ++n)
+        assert(sigismember(&before, n) == sigismember(&after, n));
+    assert(!sigaction(SIGUSR1, &original, nullptr));
+}
+
 int main() {
+    test_signal_lock();
     const Case cases[] = {
         {},
         {true, true, false, false, true, true, true, true, true},

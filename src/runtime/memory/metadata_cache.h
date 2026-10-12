@@ -1,5 +1,6 @@
 #pragma once
 #include "page_codec.h"
+#include "metadata_lock.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -38,6 +39,11 @@ static size_t (*current_range)(void**);
 static std::atomic<size_t> restored{0}, freed_encoded{0}, live_encoded{0};
 static std::atomic<bool> active{false}, packing{false};
 static std::atomic<unsigned> decoders{0};
+static std::atomic_flag packer = ATOMIC_FLAG_INIT;
+using WorldGuard = MetadataCacheLock::WorldGuard;
+struct PackerGuard : MetadataCacheLock::PackerGuard {
+    PackerGuard() : MetadataCacheLock::PackerGuard(packer) {}
+};
 static struct sigaction previous;
 [[noreturn]] static void failed() {
     const char text[] = "Metadata cache fault failure\n";
@@ -143,11 +149,11 @@ static bool install(const Options& configuration, void* pointer, size_t length, 
         return false;
     alignas(8) char compressed[4096 + 64], decoded[4096];
     bool valid = true;
-    stop();
+    WorldGuard world(stop, start);
+    PackerGuard guard;
     packing.store(true, std::memory_order_release);
     if (!MetadataPageCodec::prepare_dictionary(arena, length, options.dictionary)) {
         packing.store(false, std::memory_order_release);
-        start();
         return false;
     }
     active.store(true, std::memory_order_release);
@@ -179,7 +185,6 @@ static bool install(const Options& configuration, void* pointer, size_t length, 
         }
     }
     packing.store(false, std::memory_order_release);
-    start();
     return valid;
 }
 static size_t storage_bytes() { return ((encoded_size + 4095) / 4096 - freed_encoded.load()) * 4096; }
@@ -236,18 +241,17 @@ static bool refresh_locked() {
 static bool compact(void (*stop)(), void (*start)()) {
     if (!active.load(std::memory_order_acquire))
         return false;
-    stop();
+    WorldGuard world(stop, start);
+    PackerGuard guard;
     packing.store(true, std::memory_order_release);
     while (decoders.load(std::memory_order_acquire))
         syscall(SYS_sched_yield);
     if (!refresh_locked()) {
         packing.store(false, std::memory_order_release);
-        start();
         return false;
     }
     compact_locked();
     packing.store(false, std::memory_order_release);
-    start();
     return true;
 }
 static void upgrade_cold_pages_locked() {
@@ -280,13 +284,13 @@ static void upgrade_cold_pages_locked() {
 static bool repack(void (*stop)(), void (*start)()) {
     if (!active.load(std::memory_order_acquire))
         return false;
-    stop();
+    WorldGuard world(stop, start);
+    PackerGuard guard;
     packing.store(true, std::memory_order_release);
     while (decoders.load(std::memory_order_acquire))
         syscall(SYS_sched_yield);
     if (!refresh_locked()) {
         packing.store(false, std::memory_order_release);
-        start();
         return false;
     }
     upgrade_cold_pages_locked();
@@ -326,7 +330,6 @@ static bool repack(void (*stop)(), void (*start)()) {
             failed();
     }
     packing.store(false, std::memory_order_release);
-    start();
     return valid;
 }
 static size_t cold_cursor;
@@ -386,76 +389,77 @@ static bool repack_step(void (*stop)(), void (*start)(), size_t limit, uint64_t 
     if (!active.load(std::memory_order_acquire) || !limit)
         return false;
     auto started = std::chrono::steady_clock::now();
-    stop();
-    packing.store(true, std::memory_order_release);
-    while (decoders.load(std::memory_order_acquire))
-        syscall(SYS_sched_yield);
-    if (!refresh_locked()) {
-        packing.store(false, std::memory_order_release);
-        start();
-        return false;
-    }
-    if (options.cold_upgrade)
-        upgrade_cold_step_locked(budget_ns ? std::min<uint64_t>(budget_ns / 3, 1000000) : 1000000, 32);
-    if (options.compact_fragmentation && fragmentation_bytes() > 4 * 1024 * 1024) {
-        encoded_pages = compact_locked();
-        restored.store(0, std::memory_order_relaxed);
-        result.compacted = true;
-    }
-    alignas(8) char compressed[4096 + 64], decoded[4096];
     bool valid = true;
-    while (result.scanned < count && result.added < limit) {
-        if (result.scanned && budget_ns &&
-            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started).count() >=
-                budget_ns)
-            break;
-        size_t i = step_cursor;
-        step_cursor = (step_cursor + 1) % count;
-        ++result.scanned;
-        auto& page = pages[i];
-        if (page.state.load(std::memory_order_acquire) == 1)
-            continue;
-        const unsigned char codec = 0;
-        int n = MetadataPageCodec::compress(arena + i * 4096, compressed, sizeof compressed, true);
-        if (n <= 0 || MetadataPageCodec::decode(compressed, n, decoded, codec) != 4096 ||
-            std::memcmp(arena + i * 4096, decoded, 4096)) {
-            valid = false;
-            break;
+    {
+        WorldGuard world(stop, start);
+        PackerGuard guard;
+        packing.store(true, std::memory_order_release);
+        while (decoders.load(std::memory_order_acquire))
+            syscall(SYS_sched_yield);
+        if (!refresh_locked()) {
+            packing.store(false, std::memory_order_release);
+            return false;
         }
-        if (n >= 4096)
-            continue;
-        if (encoded_size + size_t(n) > count * 4096) {
+        if (options.cold_upgrade)
+            upgrade_cold_step_locked(budget_ns ? std::min<uint64_t>(budget_ns / 3, 1000000) : 1000000, 32);
+        if (options.compact_fragmentation && fragmentation_bytes() > 4 * 1024 * 1024) {
             encoded_pages = compact_locked();
             restored.store(0, std::memory_order_relaxed);
             result.compacted = true;
-            if (encoded_size + size_t(n) > count * 4096) {
+        }
+        alignas(8) char compressed[4096 + 64], decoded[4096];
+        while (result.scanned < count && result.added < limit) {
+            if (result.scanned && budget_ns &&
+                std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started).count() >=
+                    budget_ns)
+                break;
+            size_t i = step_cursor;
+            step_cursor = (step_cursor + 1) % count;
+            ++result.scanned;
+            auto& page = pages[i];
+            if (page.state.load(std::memory_order_acquire) == 1)
+                continue;
+            const unsigned char codec = 0;
+            int n = MetadataPageCodec::compress(arena + i * 4096, compressed, sizeof compressed, true);
+            if (n <= 0 || MetadataPageCodec::decode(compressed, n, decoded, codec) != 4096 ||
+                std::memcmp(arena + i * 4096, decoded, 4096)) {
                 valid = false;
                 break;
             }
+            if (n >= 4096)
+                continue;
+            if (encoded_size + size_t(n) > count * 4096) {
+                encoded_pages = compact_locked();
+                restored.store(0, std::memory_order_relaxed);
+                result.compacted = true;
+                if (encoded_size + size_t(n) > count * 4096) {
+                    valid = false;
+                    break;
+                }
+            }
+            const size_t old_pages = (encoded_size + 4095) / 4096;
+            page.offset = static_cast<unsigned>(encoded_size);
+            page.length = static_cast<unsigned short>(n);
+            page.codec = codec;
+            std::memcpy(encoded + encoded_size, compressed, n);
+            for (size_t j = encoded_size / 4096; j <= (encoded_size + n - 1) / 4096; ++j)
+                if (references[j].fetch_add(1, std::memory_order_relaxed) == 0 && j < old_pages)
+                    freed_encoded.fetch_sub(1, std::memory_order_relaxed);
+            live_encoded.fetch_add(n, std::memory_order_relaxed);
+            encoded_size += n;
+            ++encoded_pages;
+            ++result.added;
+            page.state.store(1, std::memory_order_release);
+            void* replaced = mmap(arena + i * 4096, 4096, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+            if (replaced != arena + i * 4096)
+                failed();
+            if (budget_ns &&
+                std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started).count() >=
+                    budget_ns)
+                break;
         }
-        const size_t old_pages = (encoded_size + 4095) / 4096;
-        page.offset = static_cast<unsigned>(encoded_size);
-        page.length = static_cast<unsigned short>(n);
-        page.codec = codec;
-        std::memcpy(encoded + encoded_size, compressed, n);
-        for (size_t j = encoded_size / 4096; j <= (encoded_size + n - 1) / 4096; ++j)
-            if (references[j].fetch_add(1, std::memory_order_relaxed) == 0 && j < old_pages)
-                freed_encoded.fetch_sub(1, std::memory_order_relaxed);
-        live_encoded.fetch_add(n, std::memory_order_relaxed);
-        encoded_size += n;
-        ++encoded_pages;
-        ++result.added;
-        page.state.store(1, std::memory_order_release);
-        void* replaced = mmap(arena + i * 4096, 4096, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
-        if (replaced != arena + i * 4096)
-            failed();
-        if (budget_ns &&
-            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started).count() >=
-                budget_ns)
-            break;
+        packing.store(false, std::memory_order_release);
     }
-    packing.store(false, std::memory_order_release);
-    start();
     result.pause_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     return valid;
 }
