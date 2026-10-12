@@ -11,6 +11,7 @@ const app_cab = "CAB-" ++ digest: {
     break :digest std.fmt.bytesToHex(bytes, .lower);
 };
 const external_id = 85;
+const ScriptReferences = std.AutoHashMap([12]u8, void);
 pub const bundle_name = "289af80ca492027a13e12090206a1679.bundle";
 pub const expected = hash: {
     var bytes: [32]u8 = undefined;
@@ -42,6 +43,14 @@ pub fn split(allocator: std.mem.Allocator, input: std.fs.File, shell: std.fs.Fil
     for (recipe.panels, &roots) |panel, *root| root.* = try file.find(panel.transform);
     const owners = try hierarchy.ownership(allocator, &file, &roots);
     defer allocator.free(owners);
+    var scripts = ScriptReferences.init(allocator);
+    defer scripts.deinit();
+    for (file.objects, owners) |entry, owner| {
+        if (entry.class != 114 or owner != 255) continue;
+        var pointer: [12]u8 = undefined;
+        try file.read(entry, 16, &pointer);
+        try scripts.put(pointer, {});
+    }
     const object = try file.find(1);
     if (object.class != 142) return error.InvalidPhoneBundle;
     const original = try allocator.alloc(u8, object.size);
@@ -73,7 +82,7 @@ pub fn split(allocator: std.mem.Allocator, input: std.fs.File, shell: std.fs.Fil
             retained.* = entry.id == 1 or ((owner != 255) == app);
             if (!retained.*) @memset(data[@intCast(entry.offset)..][0..entry.size], 0);
         }
-        const asset = try parsed.encode(payload, &file, owners, app);
+        const asset = try parsed.encode(payload, &file, owners, &scripts, app);
         var replacements: [2]types.Replacement = undefined;
         var count: usize = 1;
         const append_offset = std.mem.alignForward(u64, file.node.length, 8);
@@ -174,7 +183,7 @@ const AssetBundle = struct {
         return .{ .name = name, .preloads = preloads, .containers = containers, .main = main, .asset_name = asset_name, .dependency_count = dependency_count, .dependencies = bytes[start..input.position], .tail = bytes[input.position..] };
     }
 
-    fn include(self: AssetBundle, file: *hierarchy.File, owners: []const u8, index: usize, app: ?u8) !bool {
+    fn include(self: AssetBundle, file: *hierarchy.File, owners: []const u8, scripts: *const ScriptReferences, index: usize, app: ?u8) !bool {
         const pointer = self.preloads[index * 12 ..][0..12];
         const id = std.mem.readInt(i64, pointer[4..12], .little);
         const local = std.mem.readInt(u32, pointer[0..4], .little) == 0 and id != 0;
@@ -182,11 +191,12 @@ const AssetBundle = struct {
         if (app) |panel| return owner == 255 or owner == panel;
         if (index < 46) return true;
         if (owner != 255) return false;
+        if (scripts.contains(pointer.*)) return true;
         for (recipe.excluded_preloads) |range| if (index >= range[0] and index < range[1]) return false;
         return true;
     }
 
-    fn encode(self: AssetBundle, buffer: []u8, file: *hierarchy.File, owners: []const u8, app: bool) ![]const u8 {
+    fn encode(self: AssetBundle, buffer: []u8, file: *hierarchy.File, owners: []const u8, scripts: *const ScriptReferences, app: bool) ![]const u8 {
         var stream = std.io.fixedBufferStream(buffer);
         const writer = stream.writer();
         try writeString(writer, &stream, if (app) "portmaster-phone-apps.bundle" else self.name);
@@ -199,7 +209,7 @@ const AssetBundle = struct {
             const begin: usize = if (app) 0 else self.containers[entry].index;
             const end = if (app) self.preloads.len / 12 else begin + self.containers[entry].count;
             for (begin..end) |index| {
-                if (!try self.include(file, owners, index, if (app) @intCast(entry) else null)) continue;
+                if (!try self.include(file, owners, scripts, index, if (app) @intCast(entry) else null)) continue;
                 var pointer: [12]u8 = undefined;
                 @memcpy(&pointer, self.preloads[index * 12 ..][0..12]);
                 const id = std.mem.readInt(i64, pointer[4..12], .little);
@@ -229,7 +239,7 @@ const AssetBundle = struct {
         try writer.writeAll(self.dependencies);
         if (app) try writeString(writer, &stream, "cab-d0a7e923a6b6c99a6838bb2d87446996");
         try writer.writeAll(self.tail);
-        if (!app and (counts[0] != 46 or counts[1] != 4749)) return error.InvalidPhoneBundle;
+        if (!app and (counts[0] != 46 or counts[1] != 4754)) return error.InvalidPhoneBundle;
         return buffer[0..stream.pos];
     }
 };
