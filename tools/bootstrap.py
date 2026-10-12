@@ -81,6 +81,23 @@ def macos_sdk():
             for relative in ("usr/include", "System"):
                 (stage / relative).symlink_to(sdk / relative, target_is_directory=True)
             stage.rename(destination)
+    # Recent SDKs request math constants from a float.h protocol absent in Zig 0.14.1.
+    include = destination / "usr/include"
+    if include.is_symlink():
+        original = include.resolve()
+        include.unlink()
+        include.mkdir()
+        for header in original.iterdir():
+            if header.name != "math.h":
+                (include / header.name).symlink_to(header, target_is_directory=header.is_dir())
+    math_header = include / "math.h"
+    if math_header.is_symlink():
+        math_header.unlink()
+    math_header.write_text(
+        '#include "' + str(sdk / "usr/include/math.h") + '"\n'
+        '#ifndef INFINITY\n#define INFINITY __builtin_huge_valf()\n#endif\n'
+        '#ifndef NAN\n#define NAN __builtin_nanf("0x7fc00000")\n#endif\n'
+    )
     shim = TOOLS / "bin/xcrun"
     shim.parent.mkdir(exist_ok=True)
     shim.write_text('#!/bin/sh\ncase " $* " in *" --show-sdk-path "*)\n'
