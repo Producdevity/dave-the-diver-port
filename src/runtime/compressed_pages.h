@@ -50,13 +50,50 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
     struct DecodedPage {
         uintptr_t address{};
         uint64_t generation{};
+        size_t index{};
         char bytes[4096]{};
     };
     inline static DecodedPage decoded_pages[64];
+    inline static unsigned char decoded_index[128]{};
     inline static uint64_t generation{};
     inline static unsigned next_decoded{};
     inline static size_t decoded_populated{};
     inline static bool decoded_used{};
+    static unsigned decoded_hash(uintptr_t address) {
+        const auto page = address >> 12;
+        return (page ^ (page >> 7) ^ (page >> 14)) & 127;
+    }
+    static DecodedPage* find_decoded(uintptr_t address) {
+        auto slot = decoded_hash(address);
+        while (decoded_index[slot]) {
+            auto* entry = decoded_pages + decoded_index[slot] - 1;
+            if (entry->address == address)
+                return entry;
+            slot = (slot + 1) & 127;
+        }
+        return nullptr;
+    }
+    static void forget_decoded(uintptr_t address) {
+        auto hole = decoded_hash(address);
+        while (decoded_index[hole] && decoded_pages[decoded_index[hole] - 1].address != address)
+            hole = (hole + 1) & 127;
+        if (!decoded_index[hole])
+            return;
+        for (auto slot = (hole + 1) & 127; decoded_index[slot]; slot = (slot + 1) & 127) {
+            const auto home = decoded_hash(decoded_pages[decoded_index[slot] - 1].address);
+            if (((slot - home) & 127) >= ((slot - hole) & 127)) {
+                decoded_index[hole] = decoded_index[slot];
+                hole = slot;
+            }
+        }
+        decoded_index[hole] = 0;
+    }
+    static void remember_decoded(DecodedPage* entry) {
+        auto slot = decoded_hash(entry->address);
+        while (decoded_index[slot])
+            slot = (slot + 1) & 127;
+        decoded_index[slot] = static_cast<unsigned char>(entry - decoded_pages + 1);
+    }
 
     static void apply_tags(const Page& page, char* bytes) {
         for (unsigned i = 0; i < 8; ++i) {
@@ -80,32 +117,31 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
             block > last_address.load(std::memory_order_acquire))
             return false;
         Guard lock;
-        const size_t i = lower(block);
+        auto* decoded = find_decoded(block);
+        const size_t i = decoded && decoded->index < count && pages[decoded->index].address == block
+                             ? decoded->index
+                             : lower(block);
         if (i == count || pages[i].address != block || pages[i].state.load() != 1 ||
             !(pages[i].protection & PROT_READ) || address - block > 4088)
             return false;
-        DecodedPage* decoded = nullptr;
-        DecodedPage* stale = nullptr;
-        for (auto& candidate : decoded_pages)
-            if (candidate.address == block) {
-                if (candidate.generation == pages[i].version) {
-                    decoded = &candidate;
-                    break;
-                }
-                stale = &candidate;
-            }
-        if (!decoded) {
-            decoded = stale ? stale : &decoded_pages[next_decoded++ % 64];
-            if (!stale)
+        if (!decoded || decoded->generation != pages[i].version) {
+            if (!decoded) {
+                decoded = &decoded_pages[next_decoded++ % 64];
+                forget_decoded(decoded->address);
                 decoded_populated = std::min<size_t>(64, decoded_populated + 1);
+            } else
+                forget_decoded(block);
             const auto& page = pages[i];
             if (Codec::decode(payload + page.offset, decoded->bytes, page.length, 4096, page.codec) != 4096)
                 fail();
             apply_tags(page, decoded->bytes);
             decoded->address = block;
             decoded->generation = page.version;
+            decoded->index = i;
+            remember_decoded(decoded);
             decoded_used = true;
         }
+        decoded->index = i;
         std::memcpy(&value, decoded->bytes + (address - block), sizeof value);
         return true;
     }
@@ -122,12 +158,9 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
             return false;
         auto& page = pages[index];
         char decoded[4096], packed[4160], verified[4096];
-        DecodedPage* cached = nullptr;
-        for (auto& entry : decoded_pages)
-            if (entry.address == block && entry.generation == page.version) {
-                cached = &entry;
-                break;
-            }
+        auto* cached = find_decoded(block);
+        if (cached && cached->generation != page.version)
+            cached = nullptr;
         if (!cached) {
             if (Codec::decode(payload + page.offset, decoded, page.length, 4096, page.codec) != 4096)
                 fail();
@@ -140,9 +173,8 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         if (!((previous ^ value) & ~uint64_t(1))) {
             const auto word = (address - block) / 8;
             page.tags[word / 64] ^= uint64_t(1) << (word % 64);
-            for (auto& entry : decoded_pages)
-                if (entry.address == block && entry.generation == page.version)
-                    std::memcpy(entry.bytes + address - block, &value, 8);
+            if (cached)
+                std::memcpy(cached->bytes + address - block, &value, 8);
             ++tagged_word_writes;
             return true;
         }
@@ -182,6 +214,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
     static void clear_cached_words() {
         Guard lock;
         std::memset(decoded_pages, 0, decoded_populated * sizeof decoded_pages[0]);
+        std::memset(decoded_index, 0, sizeof decoded_index);
         next_decoded = 0;
         decoded_populated = 0;
         decoded_used = true;

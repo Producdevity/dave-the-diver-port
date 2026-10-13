@@ -420,6 +420,43 @@ static void cached_words() {
     }
 }
 
+static void indexed_words() {
+    constexpr size_t total = 256;
+    auto* data = allocate(total);
+    uintptr_t all[total], initial[total / 2];
+    for (size_t i = 0; i < total; ++i) {
+        std::memset(data + i * 4096, int(i % 251 + 1), 4096);
+        all[i] = uintptr_t(data + i * 4096);
+        if (i % 2)
+            initial[i / 2] = all[i];
+    }
+    assert(Store::install(initial, total / 2, eligible));
+    for (size_t i = 0; i < Store::count; ++i)
+        assert(Store::compress(i));
+    uint64_t value;
+    for (size_t i = 0; i < total / 2; ++i)
+        assert(Store::read_cached_word(initial[i] + 128, value));
+    size_t added;
+    assert(Store::extend(all, total, added) && added == total / 2);
+    for (size_t i = 0; i < total; i += 2)
+        assert(Store::compress(i));
+    for (size_t round = 0; round < 16; ++round) {
+        for (size_t step = 0; step < total; ++step) {
+            const auto i = (step * 197 + round * 43) % total;
+            assert(Store::read_cached_word(all[i] + 128, value));
+            assert(value == uint64_t(i % 251 + 1) * 0x0101010101010101ULL);
+        }
+    }
+    for (size_t i = 0; i < total; ++i) {
+        assert(Store::write_cached_word(all[i] + 128, i + 0xabcdef));
+        assert(Store::read_cached_word(all[i] + 128, value) && value == i + 0xabcdef);
+    }
+    Store::clear_cached_words();
+    for (size_t i = 0; i < total; ++i)
+        assert(Store::read_cached_word(all[i] + 128, value) && value == i + 0xabcdef);
+    assert(Store::fault_restores == 0);
+}
+
 int main() {
     setvbuf(stdout, nullptr, _IONBF, 0);
     const struct {
@@ -432,6 +469,7 @@ int main() {
         {"growth beyond 128 MiB and configured capacity", expanded_growth},
         {"deferred protection and original write barriers", deferred_barrier},
         {"cached words, invalidation, permissions and root clearing", cached_words},
+        {"indexed words, eviction, reordered ownership and writes", indexed_words},
         {"cold liveness headers and original mark writes", cached_liveness},
     };
     for (bool deferred : {false, true}) {
