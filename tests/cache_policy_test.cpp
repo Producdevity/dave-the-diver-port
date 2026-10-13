@@ -3,7 +3,7 @@
 #include <cstdio>
 
 struct Backend {
-    bool metadata = false, managed = false;
+    bool metadata = false, managed = false, progress = true;
     size_t saving = 0;
     unsigned installs = 0, growth = 0, repacks = 0, collector = 0, full = 0, batches = 0;
     bool metadata_active() const { return metadata; }
@@ -18,9 +18,10 @@ struct Backend {
     void repack_managed() { ++repacks; }
     void repack_collector() { ++collector; }
     void repack_metadata() { ++full; }
-    void step_metadata(size_t pages, uint64_t nanoseconds) {
+    bool step_metadata(size_t pages, uint64_t nanoseconds) {
         assert(pages == 128 && nanoseconds == 3000000);
         ++batches;
+        return progress;
     }
 };
 using Clock = std::chrono::steady_clock;
@@ -108,6 +109,30 @@ static void pressure_preserves_headroom_and_bounds_work() {
     assert(MemoryCache::metadata_target(128 * 1024, true) == 56 * 1024 * 1024);
 }
 
+static void exhausted_recovery_backoff() {
+    Backend backend;
+    backend.metadata = backend.managed = true;
+    backend.progress = false;
+    MemoryCache::Coordinator<Backend> policy(backend);
+    MemoryCache::Scene scene{true, false, false, false, 0};
+    policy.poll(600, scene, 64 * 1024, time(20000));
+    assert(backend.batches == 1);
+    for (unsigned frame = 601; frame < 630; ++frame)
+        policy.poll(frame, scene, 64 * 1024, time(20000 + frame - 600));
+    assert(backend.batches == 1);
+    policy.poll(630, scene, 64 * 1024, time(20250));
+    assert(backend.batches == 2);
+    scene.changing = true;
+    policy.poll(636, scene, 64 * 1024, time(20260));
+    assert(backend.full == 1);
+    scene.changing = false;
+    backend.progress = true;
+    policy.poll(666, scene, 64 * 1024, time(20300));
+    assert(backend.batches == 3);
+    policy.poll(667, scene, 64 * 1024, time(20301));
+    assert(backend.batches == 4);
+}
+
 static void reset_window() {
     MemoryCache::LoadingWindow window;
     window.observe(true, 1, 1000);
@@ -123,5 +148,6 @@ int main() {
     loading_tail_and_growth_cadence();
     pressure_preserves_headroom_and_bounds_work();
     reset_window();
+    exhausted_recovery_backoff();
     std::puts("PASS cache startup, collector ordering, loading growth and bounded pressure recovery");
 }

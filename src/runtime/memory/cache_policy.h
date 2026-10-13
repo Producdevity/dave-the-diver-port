@@ -42,7 +42,7 @@ template <class Backend> class Coordinator {
     LoadingWindow window;
     bool initialized = false, packing_allowed = false, recovering = false;
     unsigned observed_generation = 0, completed_generation = 0, stable_since = 0;
-    std::chrono::steady_clock::time_point last_growth{}, last_metadata{};
+    std::chrono::steady_clock::time_point last_growth{}, last_metadata{}, next_metadata{};
 
   public:
     explicit Coordinator(Backend& value) : backend(value) {}
@@ -104,10 +104,14 @@ template <class Backend> class Coordinator {
             if (available >= 96UL * 1024 && now - last_metadata < std::chrono::seconds(2))
                 return;
             last_metadata = now;
+            next_metadata = {};
             backend.repack_metadata();
         } else {
             recovering = true;
-            backend.step_metadata(128, 3000000);
+            if (now < next_metadata)
+                return;
+            if (!backend.step_metadata(128, 3000000))
+                next_metadata = now + std::chrono::milliseconds(250);
         }
     }
 };

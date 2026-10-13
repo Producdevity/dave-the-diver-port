@@ -127,12 +127,13 @@ struct Backend {
                                              Managed::api<void (*)()>("il2cpp_start_gc_world")))
             Managed::fail("metadata cache reclamation");
     }
-    void step_metadata(size_t limit, uint64_t budget) {
+    bool step_metadata(size_t limit, uint64_t budget) {
         MetadataCompressedCache::RepackStep result;
         if (!MetadataCompressedCache::repack_step(Managed::api<void (*)()>("il2cpp_stop_gc_world"),
                                                   Managed::api<void (*)()>("il2cpp_start_gc_world"), limit,
                                                   budget, result))
             Managed::fail("metadata cache batch");
+        return result.added || result.compacted || result.scanned < MetadataCompressedCache::count.load();
     }
 };
 
