@@ -19,6 +19,7 @@ struct Options {
     bool dictionary = false;
     bool cold_upgrade = false;
     bool compact_fragmentation = false;
+    size_t recent_pages = 0;
 };
 static Options options;
 static_assert(std::atomic<unsigned char>::is_always_lock_free && std::atomic<unsigned>::is_always_lock_free,
@@ -26,6 +27,7 @@ static_assert(std::atomic<unsigned char>::is_always_lock_free && std::atomic<uns
 struct Page {
     std::atomic<unsigned char> state{0};
     unsigned char codec = 0;
+    bool retained = false;
     unsigned offset = 0;
     unsigned short length = 0;
     uint64_t version = 0;
@@ -39,6 +41,9 @@ static std::atomic<unsigned>* references;
 static std::atomic<size_t> count{0};
 static size_t capacity_pages, encoded_size, encoded_pages;
 static size_t retained_pages;
+static unsigned* recent;
+static size_t recent_cursor;
+static std::atomic_flag recent_lock = ATOMIC_FLAG_INIT;
 static size_t (*current_range)(void**);
 static std::atomic<size_t> restored{0}, freed_encoded{0}, live_encoded{0};
 static std::atomic<bool> active{false}, packing{false};
@@ -50,6 +55,22 @@ struct PackerGuard : MetadataCacheLock::PackerGuard {
     PackerGuard() : MetadataCacheLock::PackerGuard(packer) {}
 };
 static struct sigaction previous;
+static void retain(size_t index) {
+    if (!options.recent_pages)
+        return;
+    while (recent_lock.test_and_set(std::memory_order_acquire))
+        syscall(SYS_sched_yield);
+    if (!pages[index].retained) {
+        if (retained_pages == options.recent_pages)
+            pages[recent[recent_cursor]].retained = false;
+        else
+            ++retained_pages;
+        recent[recent_cursor] = static_cast<unsigned>(index);
+        recent_cursor = (recent_cursor + 1) % options.recent_pages;
+        pages[index].retained = true;
+    }
+    recent_lock.clear(std::memory_order_release);
+}
 [[noreturn]] static void failed() {
     const char text[] = "Metadata cache fault failure\n";
     syscall(SYS_write, 2, text, sizeof(text) - 1);
@@ -91,7 +112,7 @@ static void fault(int signal, siginfo_t* info, void* context) {
         decoders.fetch_sub(1, std::memory_order_release);
         return;
     }
-    if (page.emulated_reads < 1024 && MetadataLoadEmulator::execute(
+    if (page.emulated_reads < (options.recent_pages ? 16u : 1024u) && MetadataLoadEmulator::execute(
                                           context, address, base + index * 4096, page.version,
                                           [&](char* bytes) {
                                               return MetadataPageCodec::decode(encoded + page.offset,
@@ -125,6 +146,7 @@ static void fault(int signal, siginfo_t* info, void* context) {
     if (live_encoded.fetch_sub(page.length, std::memory_order_relaxed) < page.length)
         failed();
     restored.fetch_add(1, std::memory_order_relaxed);
+    retain(index);
     page.state.store(0, std::memory_order_release);
     decoders.fetch_sub(1, std::memory_order_release);
 }
@@ -132,7 +154,8 @@ static bool install(const Options& configuration, void* pointer, size_t length, 
                     void (*start)(), size_t capacity = 0, size_t (*range)(void**) = nullptr) {
     if (!capacity)
         capacity = length;
-    if (capacity < length || capacity % 4096 || capacity > 128 * 1024 * 1024)
+    if (capacity < length || capacity % 4096 || capacity > 128 * 1024 * 1024 ||
+        configuration.recent_pages > length / 4096)
         return false;
     if (active.load() || !pointer || reinterpret_cast<uintptr_t>(pointer) % 4096 || !length ||
         length % 4096 || length > 128 * 1024 * 1024 || !stop || !start || sysconf(_SC_PAGESIZE) != 4096 ||
@@ -141,6 +164,12 @@ static bool install(const Options& configuration, void* pointer, size_t length, 
     if (!MetadataPageCodec::initialize(configuration.zstd))
         return false;
     options = configuration;
+    if (options.recent_pages) {
+        recent = static_cast<unsigned*>(mmap(nullptr, options.recent_pages * sizeof(unsigned),
+                                             PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+        if (recent == MAP_FAILED)
+            return false;
+    }
     arena = static_cast<char*>(pointer);
     count = length / 4096;
     capacity_pages = capacity / 4096;
@@ -329,7 +358,7 @@ static bool repack(void (*stop)(), void (*start)()) {
     bool valid = true;
     for (size_t i = 0; i < count; ++i) {
         auto& page = pages[i];
-        if (page.state.load(std::memory_order_acquire) == 1)
+        if (page.state.load(std::memory_order_acquire) == 1 || page.retained)
             continue;
         const unsigned char codec = MetadataPageCodec::zstd;
         const int n = MetadataPageCodec::compress(arena + i * 4096, compressed, sizeof compressed);
@@ -453,7 +482,7 @@ static bool repack_step(void (*stop)(), void (*start)(), size_t limit, uint64_t 
             step_cursor = (step_cursor + 1) % count;
             ++result.scanned;
             auto& page = pages[i];
-            if (page.state.load(std::memory_order_acquire) == 1)
+            if (page.state.load(std::memory_order_acquire) == 1 || page.retained)
                 continue;
             const unsigned char codec = 0;
             int n = MetadataPageCodec::compress(arena + i * 4096, compressed, sizeof compressed, true);
@@ -523,7 +552,7 @@ static bool repack_concurrent(size_t limit, uint64_t budget_ns, RepackStep& resu
         concurrent_cursor = (concurrent_cursor + 1) % count;
         ++result.scanned;
         auto& page = pages[index];
-        if (page.state.load(std::memory_order_acquire) == 1)
+        if (page.state.load(std::memory_order_acquire) == 1 || page.retained)
             continue;
         auto source = arena + index * 4096;
         if (mprotect(source, 4096, PROT_READ)) {

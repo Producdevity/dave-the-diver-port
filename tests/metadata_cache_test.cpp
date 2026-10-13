@@ -364,8 +364,81 @@ static void test_signal_lock() {
     assert(!sigaction(SIGUSR1, &original, nullptr));
 }
 
+__attribute__((noinline)) static unsigned char metadata_read(volatile unsigned char* memory) {
+    return memory[65];
+}
+
+static void test_recent_pages() {
+    using namespace MetadataCompressedCache;
+    constexpr size_t total = 64, budget = 8;
+    auto* memory = static_cast<char*>(mmap(nullptr, total * 4096, PROT_READ | PROT_WRITE,
+                                          MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+    assert(memory != MAP_FAILED);
+    for (size_t i = 0; i < total * 4096; ++i)
+        memory[i] = expected_byte(i / 4096, i % 4096);
+    assert(install({false, false, false, true, budget}, memory, total * 4096, stop, start));
+    const auto reader = reinterpret_cast<uintptr_t>(metadata_read);
+    assert(MetadataLoadEmulator::initialize(reader, reader + 64));
+    MetadataLoadEmulator::enabled.store(true);
+    for (size_t i = 0; i < 64; ++i)
+        assert(metadata_read(reinterpret_cast<volatile unsigned char*>(memory)) ==
+               static_cast<unsigned char>(expected_byte(0, 65)));
+    MetadataLoadEmulator::enabled.store(false);
+    assert(MetadataLoadEmulator::reads.load() == 16 && restored.load() == 1);
+    for (size_t i = 0; i < budget; ++i)
+        assert(memory[i * 4096 + 65] == expected_byte(i, 65));
+    const auto restores = restored.load();
+    for (size_t round = 0; round < 32; ++round) {
+        RepackStep result;
+        assert(repack_concurrent(total, 0, result));
+        assert(result.added == 0);
+        for (size_t i = 0; i < budget; ++i) {
+            memory[i * 4096 + 63] = char(round);
+            assert(memory[i * 4096 + 63] == char(round));
+            assert(pages[i].retained && pages[i].state.load() == 0);
+        }
+    }
+    assert(restored.load() == restores && retained_pages == budget);
+    assert(memory[budget * 4096 + 65] == expected_byte(budget, 65));
+    assert(!pages[0].retained && pages[budget].retained);
+    RepackStep displaced;
+    assert(repack_concurrent(total, 0, displaced));
+    assert(displaced.added == 1 && pages[0].state.load() == 1);
+    assert(memory[63] == 31);
+    std::thread readers[4];
+    for (size_t thread = 0; thread < 4; ++thread)
+        readers[thread] = std::thread([&, thread] {
+            for (size_t round = 0; round < 8; ++round)
+                for (size_t i = thread; i < total; i += 4)
+                    assert(memory[i * 4096 + 65] == expected_byte(i, 65));
+        });
+    for (auto& thread : readers)
+        thread.join();
+    size_t kept = 0;
+    for (size_t i = 0; i < total; ++i)
+        kept += pages[i].retained;
+    assert(kept == budget && retained_pages == budget);
+    assert(repack(stop, start));
+    check_payload();
+    for (size_t i = 0; i < total; ++i) {
+        assert(memory[i * 4096 + 65] == expected_byte(i, 65));
+        if (i < budget)
+            assert(memory[i * 4096 + 63] == 31);
+    }
+    std::puts("PASS bounded recent metadata residency, repeated reclamation, eviction, writes and concurrent faults");
+}
+
 int main() {
     test_signal_lock();
+    const auto hot_child = fork();
+    assert(hot_child >= 0);
+    if (!hot_child) {
+        test_recent_pages();
+        std::fflush(stdout);
+        _exit(0);
+    }
+    int hot_status = 0;
+    assert(waitpid(hot_child, &hot_status, 0) == hot_child && WIFEXITED(hot_status) && WEXITSTATUS(hot_status) == 0);
     const Case cases[] = {
         {},
         {true, true, false, false, true, true, true, true, true},

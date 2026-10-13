@@ -99,7 +99,7 @@ struct Backend {
         const auto length = metadata_anonymous_range(&arena);
         if (!MetadataLoadEmulator::initialize(base + 88729552, base + 212490080))
             Managed::fail("metadata executable range");
-        const MetadataCompressedCache::Options options{true, true, true, true};
+        const MetadataCompressedCache::Options options{true, true, true, true, 1024};
         if (!MetadataCompressedCache::install(options, arena, length,
                                               Managed::api<void (*)()>("il2cpp_stop_gc_world"),
                                               Managed::api<void (*)()>("il2cpp_start_gc_world"),
