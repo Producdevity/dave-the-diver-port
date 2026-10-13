@@ -161,7 +161,7 @@ static void* cache_worker(void*) {
         if (Store::active.load(std::memory_order_acquire) && ManagedHeap::CollectorHook::allowed() &&
             available < 224 * 1024 && !Growth::idle())
             Growth::poll(128, 3000000);
-        if (active && Store::active.load(std::memory_order_acquire) &&
+        if (available < 192 * 1024 && Store::active.load(std::memory_order_acquire) &&
             ManagedHeap::CollectorHook::allowed()) {
             const auto started = Store::monotonic_ns();
             for (size_t n = 0; n < 128; ++n) {
