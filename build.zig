@@ -196,6 +196,8 @@ pub fn build(b: *std.Build) void {
     addPortraitSources(b, setup);
     const install_setup = b.addInstallArtifact(setup, .{});
     b.getInstallStep().dependOn(&install_setup.step);
+    const setup_step = b.step("setup", "Build the APK and asset preparation tool");
+    setup_step.dependOn(&install_setup.step);
     const runtime_step = b.step("runtime", "Build the Unity player (requires FFmpeg 4.4 headers)");
     if (headerPath(b, "ffmpeg-include", "Directory containing FFmpeg 4.4 development headers", ".tools/deps/ffmpeg")) |include| {
         const player = b.addExecutable(.{

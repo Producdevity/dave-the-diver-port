@@ -55,6 +55,7 @@ Set `ZIG` to use another Zig 0.14.1 executable. Header paths can be overridden
 with `-Dffmpeg-include`, `-Dsdl-include` and `-Dgraphics-include`.
 The default target is Linux ARM64,
 kernel 4.9 or newer. Use `-Dtarget=native` for host-side asset preparation.
+`tools/zig.sh build setup -Dtarget=native` builds the setup tool for the host.
 `dave-setup <input-directory> <new-output-directory>` accepts APKs or extracted
 `assets/` and `lib/arm64-v8a/` directories. PortMaster uses `--install` for atomic
 installation and recovery after interruption; `--check <directory>` rejects
