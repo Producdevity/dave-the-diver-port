@@ -100,6 +100,12 @@ pub fn build(b: *std.Build) void {
     phone_node_tests.linkLibC();
     managed_test_step.dependOn(&b.addInstallArtifact(phone_node_tests, .{}).step);
     if (target.result.cpu.arch == .aarch64 and target.result.os.tag == .linux) {
+        const host_heap_tests = b.addExecutable(.{ .name = "host-heap-test", .target = target, .optimize = .ReleaseSafe });
+        host_heap_tests.addCSourceFile(.{ .file = b.path("tests/host_heap_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
+        host_heap_tests.linkLibCpp();
+        host_heap_tests.linkLibC();
+        host_heap_tests.linkSystemLibrary("pthread");
+        managed_test_step.dependOn(&b.addInstallArtifact(host_heap_tests, .{}).step);
         const spawn_gate_tests = b.addExecutable(.{ .name = "fish-spawn-gate-test", .target = target, .optimize = .ReleaseSafe });
         spawn_gate_tests.addCSourceFiles(.{ .files = &.{ "tests/fish_spawn_gate_test.cpp", "src/runtime/managed/fish_spawn_gate.cpp" }, .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
         spawn_gate_tests.linkLibCpp();

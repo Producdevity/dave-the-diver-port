@@ -16,6 +16,7 @@
 #include <atomic>
 
 #include "heap_growth.h"
+#include "host_heap.h"
 namespace MemoryRuntime {
 struct Allocators {
     void* (*allocate)(size_t);
@@ -143,9 +144,12 @@ static void* cache_worker(void*) {
     unsigned tick = 0;
     unsigned long available = 0;
     size_t managed_cursor = 0;
+    HostHeap::Allocator host_allocator;
+    HostHeap::Reclaimer host_heap(host_allocator);
     while (!worker_stop.load(std::memory_order_acquire)) {
         if (tick % 12 == 0)
             available = available_memory();
+        host_heap.poll(available, std::chrono::steady_clock::now());
         const bool active = worker_loading.load(std::memory_order_acquire) && available < 192 * 1024;
         MetadataLoadEmulator::enabled.store(active, std::memory_order_release);
         if (active && MetadataCompressedCache::active.load(std::memory_order_acquire)) {
