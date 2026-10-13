@@ -10,6 +10,7 @@ const allocator = std.heap.page_allocator;
 const ManagedLookup = *const fn ([*:0]const u8) callconv(.c) ?*anyopaque;
 var render_libraries: *dl.libraries.Set = undefined;
 var render_il2cpp: *dl.libraries.Entry = undefined;
+var managed_symbols: @import("symbol_cache.zig").Cache(128, 64) = .{};
 var graphics_lookup: ?*const fn ([*:0]const u8) callconv(.c) ?*anyopaque = null;
 var managed_memory_operation: ?*const fn (c_int, ?*anyopaque, usize, c_int, c_int, c_int, i64, *isize) callconv(.c) bool = null;
 extern fn guest_mmap(?*anyopaque, usize, c_int, c_int, c_int, i64) ?*anyopaque;
@@ -25,8 +26,11 @@ pub export fn dave_heap_memory_operation(operation: c_int, address: ?*anyopaque,
 }
 
 fn managedSymbol(name: [*:0]const u8) callconv(.c) ?*anyopaque {
-    const address = render_libraries.symbol(render_il2cpp, std.mem.span(name)) catch return null;
+    const address = managed_symbols.resolve(std.mem.span(name), {}, resolveManagedSymbol);
     return if (address) |value| @ptrFromInt(value) else null;
+}
+fn resolveManagedSymbol(_: void, name: [:0]const u8) ?usize {
+    return render_libraries.symbol(render_il2cpp, name) catch null;
 }
 fn managedReady(_: u32) callconv(.c) void {}
 
@@ -122,6 +126,7 @@ pub fn run(data_directory: []const u8) !void {
     const render = bridge.lookup(*const fn (ManagedLookup, *const fn (u32) callconv(.c) void) callconv(.c) void, "dave_jni_render") orelse return error.MissingRender;
     render_libraries = set;
     render_il2cpp = try set.openLoaded("libil2cpp.so");
+    managed_symbols.reset();
     render(managedSymbol, managedReady);
     const finish = bridge.lookup(*const fn () callconv(.c) void, "dave_graphics_shutdown") orelse return error.MissingGraphics;
     finish();

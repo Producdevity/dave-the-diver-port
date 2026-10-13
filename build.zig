@@ -360,6 +360,10 @@ pub fn build(b: *std.Build) void {
     const install_audio_worker = b.addInstallArtifact(audio_worker_tests, .{});
     device_tests.dependOn(&install_audio_worker.step);
     const player_tests = b.step("player-tests", "Build native player memory and sensor tests");
+    const symbol_tests = b.addTest(.{ .name = "symbol-cache-test", .root_source_file = b.path("src/runtime/symbol_cache.zig"), .target = target, .optimize = .ReleaseSafe });
+    const install_symbols = b.addInstallArtifact(symbol_tests, .{});
+    player_tests.dependOn(&install_symbols.step);
+    device_tests.dependOn(&install_symbols.step);
     const cache_step = b.step("memory-cache-tests", "Build native compressed-page tests");
     const restore_tests = b.addExecutable(.{ .name = "restore-pages-test", .target = target, .optimize = .ReleaseSafe });
     restore_tests.addCSourceFile(.{ .file = b.path("tests/restore_pages_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
