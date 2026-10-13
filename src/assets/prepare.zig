@@ -56,7 +56,14 @@ pub fn prepare(directory: std.fs.Dir) !void {
     try @import("title.zig").prepare(directory);
     try @import("effects.zig").prepare(directory);
     try patch(directory, "assets/aa/Android/" ++ layout.results_name, layout.results_hash, &layout.results_changes, false);
-    try patch(directory, "assets/aa/Android/" ++ layout.hud_name, layout.hud_hash, &layout.hud_changes, false);
+    const particles = @import("particles.zig");
+    var hud_changes = layout.hud_changes ++ particles.changes;
+    std.mem.sort(bundle.Change, &hud_changes, {}, struct {
+        fn lessThan(_: void, left: bundle.Change, right: bundle.Change) bool {
+            return left.offset < right.offset;
+        }
+    }.lessThan);
+    try patch(directory, "assets/aa/Android/" ++ layout.hud_name, layout.hud_hash, &hud_changes, false);
     try patch(directory, "assets/aa/Android/" ++ layout.inventory_name, layout.inventory_hash, &layout.inventory_changes, false);
     try @import("pause.zig").prepare(directory);
     try patch(directory, "assets/aa/Android/" ++ layout.restaurant_menu_name, layout.restaurant_menu_hash, &layout.restaurant_menu_changes, false);
