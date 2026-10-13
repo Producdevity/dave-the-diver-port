@@ -26,7 +26,7 @@ fn prepare() !void {
     try prepareDirectory(args[1], args[2]);
 }
 
-const prepared_marker = "DAVE THE DIVER Android 1.0.41; asset recipe 2\n";
+const prepared_marker = "DAVE THE DIVER Android 1.0.41; asset recipe 3\n";
 const stage_marker = "DAVE THE DIVER PortMaster setup\n";
 
 fn writeStageMarker(directory: std.fs.Dir) !void {

@@ -8,7 +8,7 @@
     "porter": ["Producdevity"],
     "desc": "Explore the Blue Hole by day and run a sushi restaurant by night.",
     "desc_md": null,
-    "inst": "Copy the complete Android 1.0.35 ARM64 APK set into davethediver/apk and keep it after setup. Needs about 4 GB of additional storage. This port is under development.",
+    "inst": "Copy the complete Android 1.0.41 ARM64 APK set into davethediver/apk and keep it after setup. Needs about 4 GB of additional storage. This port is under development.",
     "inst_md": null,
     "genres": ["adventure", "simulation"],
     "image": null,
