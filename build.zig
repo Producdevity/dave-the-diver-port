@@ -356,6 +356,15 @@ pub fn build(b: *std.Build) void {
     device_tests.dependOn(&install_audio_worker.step);
     const player_tests = b.step("player-tests", "Build native player memory and sensor tests");
     const cache_step = b.step("memory-cache-tests", "Build native compressed-page tests");
+    const restore_tests = b.addExecutable(.{ .name = "restore-pages-test", .target = target, .optimize = .ReleaseSafe });
+    restore_tests.addCSourceFile(.{ .file = b.path("tests/restore_pages_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
+    restore_tests.addIncludePath(b.path("src/runtime"));
+    restore_tests.linkLibCpp();
+    restore_tests.linkLibC();
+    restore_tests.linkSystemLibrary("pthread");
+    const install_restore = b.addInstallArtifact(restore_tests, .{});
+    cache_step.dependOn(&install_restore.step);
+    device_tests.dependOn(&install_restore.step);
     const cache_tests = b.addExecutable(.{ .name = "compressed-pages-test", .target = target, .optimize = .ReleaseSafe });
     cache_tests.addCSourceFile(.{ .file = b.path("tests/compressed_pages_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
     cache_tests.addIncludePath(b.path("src/runtime"));

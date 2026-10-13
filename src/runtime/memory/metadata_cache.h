@@ -2,6 +2,7 @@
 #include "page_codec.h"
 #include "metadata_loads.h"
 #include "metadata_lock.h"
+#include "../restore_pages.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -43,6 +44,7 @@ static std::atomic<size_t> restored{0}, freed_encoded{0}, live_encoded{0};
 static std::atomic<bool> active{false}, packing{false};
 static std::atomic<unsigned> decoders{0};
 static std::atomic_flag packer = ATOMIC_FLAG_INIT;
+static RestorePages::Pool restore_pages;
 using WorldGuard = MetadataCacheLock::WorldGuard;
 struct PackerGuard : MetadataCacheLock::PackerGuard {
     PackerGuard() : MetadataCacheLock::PackerGuard(packer) {}
@@ -101,8 +103,7 @@ static void fault(int signal, siginfo_t* info, void* context) {
         decoders.fetch_sub(1, std::memory_order_release);
         return;
     }
-    void* scratch = reinterpret_cast<void*>(
-        syscall(SYS_mmap, nullptr, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+    void* scratch = restore_pages.take();
     if (scratch == MAP_FAILED)
         failed();
     if (MetadataPageCodec::decode(encoded + page.offset, page.length, static_cast<char*>(scratch),

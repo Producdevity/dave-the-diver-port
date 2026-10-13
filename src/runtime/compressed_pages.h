@@ -1,4 +1,5 @@
 #pragma once
+#include "restore_pages.h"
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
@@ -44,6 +45,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
     inline static int memory_fd = -1;
     inline static bool (*eligible)(uintptr_t);
     inline static bool deferred_protection = false;
+    inline static RestorePages::Pool restore_pages;
     inline static std::atomic<uint64_t> fault_restores{0};
     struct DecodedPage {
         uintptr_t address{};
@@ -232,8 +234,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         if (page.state.load(std::memory_order_acquire) != 1)
             return;
         RestoreScope cost(origin);
-        void* scratch = reinterpret_cast<void*>(
-            syscall(SYS_mmap, nullptr, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+        void* scratch = restore_pages.take();
         if (scratch == MAP_FAILED)
             fail();
         cost.begin_decode();
