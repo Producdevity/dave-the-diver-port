@@ -1,6 +1,10 @@
 #include "runtime.h"
 #include "../managed/arm64_hook.h"
 #include "../managed/scene_window.h"
+#include "texture_formats.h"
+extern "C" void dave_graphics_native_install(uintptr_t base) {
+    TextureFormats::install(base);
+}
 extern "C" void* dave_graphics_hook_checked(uintptr_t address, const uint32_t* expected, void* target) {
     auto original = Arm64Hook::install(address, expected, target);
     if (!original)

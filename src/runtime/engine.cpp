@@ -138,4 +138,7 @@ extern "C" void dave_jni_render(ManagedLookup lookup, void (*ready)(unsigned)) {
     Engine::run(backend);
 }
 
-extern "C" void dave_unity_memory_base(uintptr_t base) { UnityMemory::install(base); }
+extern "C" void dave_unity_memory_base(uintptr_t base) {
+    UnityMemory::install(base);
+    dave_graphics_native_install(base);
+}

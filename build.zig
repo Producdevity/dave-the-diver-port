@@ -122,6 +122,11 @@ pub fn build(b: *std.Build) void {
     const graphics_step = b.step("graphics", "Build the firmware SDL/EGL backend");
     const bridge_step = b.step("jni-library", "Build the Unity JNI bridge from maintained source");
     const graphics_test_step = b.step("graphics-tests", "Build native surface and controller regression tests");
+    const texture_formats_tests = b.addExecutable(.{ .name = "texture-formats-test", .target = target, .optimize = .ReleaseSafe });
+    texture_formats_tests.addCSourceFile(.{ .file = b.path("tests/texture_formats_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
+    texture_formats_tests.linkLibCpp();
+    texture_formats_tests.linkLibC();
+    graphics_test_step.dependOn(&b.addInstallArtifact(texture_formats_tests, .{}).step);
     if (headerPath(b, "sdl-include", "Directory containing firmware-compatible SDL2 headers", ".tools/deps/sdl2/include")) |sdl_include| {
         const graphics_tests = b.addExecutable(.{ .name = "graphics-test", .target = target, .optimize = .ReleaseSafe });
         graphics_tests.addIncludePath(.{ .cwd_relative = sdl_include });

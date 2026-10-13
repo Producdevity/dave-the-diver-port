@@ -62,6 +62,16 @@ template<class T> static T function(void* library, const char* name) {
     return result;
 }
 template<class T> static T native(const char* name) { return function<T>(egl, name); }
+extern "C" bool dave_graphics_texture_swizzle_supported() {
+    if (!egl || display == EGL_NO_DISPLAY)
+        return false;
+    const auto context = native<decltype(&eglGetCurrentContext)>("eglGetCurrentContext")();
+    if (context == EGL_NO_CONTEXT)
+        return false;
+    EGLint version = 0;
+    return native<decltype(&eglQueryContext)>("eglQueryContext")(
+               display, context, EGL_CONTEXT_CLIENT_VERSION, &version) && version >= 3;
+}
 [[noreturn]] static void fail(const char* operation) {
     std::fprintf(stderr, "Graphics failure: %s: %s\n", operation, host_SDL_GetError());
     _exit(90);
