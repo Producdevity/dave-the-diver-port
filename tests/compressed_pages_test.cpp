@@ -7,7 +7,9 @@
 #include <vector>
 
 struct RunCodec {
-    static int compress(const char *input, char *output, int size, int capacity, bool, unsigned char& codec) {
+    inline static unsigned cold_attempts;
+    static int compress(const char *input, char *output, int size, int capacity, bool cold, unsigned char& codec) {
+        cold_attempts += cold;
         codec = 0;
         if (capacity < size + 1)
             return -1;
@@ -66,6 +68,37 @@ static char *allocate(size_t pages) {
         mmap(nullptr, pages * 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
     assert(p != MAP_FAILED);
     return p;
+}
+static void cold_retry() {
+    char* allocation = allocate(2);
+    char* data = allocation + 4096;
+    std::memset(data, 0, 4096);
+    uintptr_t address = uintptr_t(data);
+    assert(Store::install(&address, 1, eligible));
+    assert(Store::compress(0));
+    assert(!Store::upgrade_cold(0, 1));
+    assert(RunCodec::cold_attempts == 1);
+    uintptr_t addresses[] = {uintptr_t(allocation), address};
+    size_t added = 0;
+    assert(Store::extend(addresses, 2, added) && added == 1);
+    const auto index = Store::lower(address);
+    assert(index == 1);
+    for (unsigned i = 0; i < 1000; ++i)
+        assert(!Store::upgrade_cold(index, 1));
+    assert(RunCodec::cold_attempts == 1);
+    assert(Store::write_cached_word(address, 2));
+    assert(!Store::upgrade_cold(index, 1));
+    assert(RunCodec::cold_attempts == 2);
+    assert(Store::write_cached_word(address, 3));
+    assert(!Store::upgrade_cold(index, 1));
+    assert(RunCodec::cold_attempts == 3);
+    assert(*reinterpret_cast<uint64_t*>(data) == 3);
+    Store::pages[index].restored_ns = 0;
+    assert(Store::compress(index, 1));
+    assert(RunCodec::cold_attempts == 4);
+    assert(!Store::upgrade_cold(index, 1));
+    assert(RunCodec::cold_attempts == 4);
+    assert(*reinterpret_cast<uint64_t*>(data) == 3);
 }
 static void storage() {
     constexpr size_t count = 4;
@@ -463,6 +496,7 @@ int main() {
         const char *name;
         void (*test)();
     } tests[] = {
+        {"unchanged cold pages are checked once and writes permit retries", cold_retry},
         {"payload accounting and compaction", storage},
         {"discard, mapping failures, reuse and protection", mappings},
         {"growth, concurrent faults, writes and ownership", growth},

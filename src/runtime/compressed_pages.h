@@ -29,6 +29,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         unsigned offset{};
         unsigned short length{};
         unsigned char codec{};
+        bool cold_checked{};
         int protection = PROT_READ | PROT_WRITE;
         uint64_t restored_ns{};
         uint64_t version{};
@@ -173,6 +174,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         if (!((previous ^ value) & ~uint64_t(1))) {
             const auto word = (address - block) / 8;
             page.tags[word / 64] ^= uint64_t(1) << (word % 64);
+            page.cold_checked = false;
             if (cached)
                 std::memcpy(cached->bytes + address - block, &value, 8);
             ++tagged_word_writes;
@@ -205,6 +207,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         page.length = length;
         page.codec = codec;
         clear_tags(page);
+        page.cold_checked = false;
         used += length;
         page.version = ++generation;
         ++encoded_word_writes;
@@ -387,6 +390,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
             a.offset = b.offset;
             a.length = b.length;
             a.codec = b.codec;
+            a.cold_checked = b.cold_checked;
             a.protection = b.protection;
             a.restored_ns = b.restored_ns;
             a.version = b.version;
@@ -405,6 +409,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
                 page.offset = 0;
                 page.length = 0;
                 page.codec = 0;
+                page.cold_checked = false;
                 page.protection = PROT_READ | PROT_WRITE;
                 page.restored_ns = 0;
                 page.version = 0;
@@ -497,6 +502,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         page.length = n;
         page.codec = codec;
         std::memcpy(payload + used, packed, n);
+        page.cold_checked = cold_ns != 0;
         for (size_t j = used / 4096; j <= (used + n - 1) / 4096; ++j)
             ++references[j];
         used += n;
@@ -518,7 +524,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         if (i >= count)
             return false;
         auto& page = pages[i];
-        if (page.state.load() != 1 || page.codec || !eligible(page.address) ||
+        if (page.state.load() != 1 || page.codec || page.cold_checked || !eligible(page.address) ||
             (page.restored_ns && monotonic_ns() - page.restored_ns < cold_ns))
             return false;
         char original[4096], packed[4160], verified[4096];
@@ -529,6 +535,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         if (n <= 0 || Codec::decode(packed, verified, n, 4096, codec) != 4096 ||
             std::memcmp(original, verified, 4096))
             fail();
+        page.cold_checked = true;
         if (!codec || n + 64 > page.length)
             return false;
         if (used + size_t(n) > capacity)
