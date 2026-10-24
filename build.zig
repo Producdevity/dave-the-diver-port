@@ -16,6 +16,11 @@ pub fn build(b: *std.Build) void {
     codecs.linkLibC();
     codec_step.dependOn(&b.addInstallArtifact(codecs, .{}).step);
     const codec_test_step = b.step("page-codec-tests", "Build page codec regression tests");
+    const refault_tests = b.addExecutable(.{ .name = "refault-policy-test", .target = target, .optimize = .ReleaseSafe });
+    refault_tests.addCSourceFile(.{ .file = b.path("tests/refault_policy_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG" } });
+    refault_tests.linkLibCpp();
+    refault_tests.linkLibC();
+    codec_test_step.dependOn(&b.addInstallArtifact(refault_tests, .{}).step);
     const codec_tests = b.addExecutable(.{ .name = "page-codec-test", .target = target, .optimize = .ReleaseSafe });
     codec_tests.addCSourceFile(.{ .file = b.path("tests/page_codec_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
     addPageCodecSources(codec_tests, true);

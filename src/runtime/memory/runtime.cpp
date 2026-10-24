@@ -150,6 +150,7 @@ static void* cache_worker(void*) {
     while (!worker_stop.load(std::memory_order_acquire)) {
         if (tick % 12 == 0)
             available = available_memory();
+        Store::set_refault_pressure(worker_loading.load(std::memory_order_acquire) || available < 96 * 1024);
         host_heap.poll(available, std::chrono::steady_clock::now());
         const bool active = worker_loading.load(std::memory_order_acquire) && available < 192 * 1024;
         MetadataLoadEmulator::enabled.store(active, std::memory_order_release);
@@ -215,6 +216,8 @@ static unsigned current_frame;
 
 void install(Managed::Lookup lookup) {
     Managed::lookup = lookup;
+    Store::configure_refault_policy(true, ManagedHeap::CollectorHook::allowed);
+    Store::set_refault_pressure(true);
     base = reinterpret_cast<uintptr_t>(Managed::api<void* (*)()>("il2cpp_init")) - 0x5bd45b4;
     Heap::collector_visible = true;
     Heap::collector_fault_restore = true;
@@ -279,6 +282,12 @@ void poll(unsigned frame) {
 
 void shutdown() {
     stop_cache_worker();
+    const auto stats = Store::refault_stats();
+    std::fprintf(stderr, "Managed refault policy tracked=%zu rapid=%llu deferred=%llu evicted=%llu pressure_bypasses=%llu\n",
+                 stats.tracked, static_cast<unsigned long long>(stats.rapid_faults),
+                 static_cast<unsigned long long>(stats.deferred_attempts),
+                 static_cast<unsigned long long>(stats.evicted_history),
+                 static_cast<unsigned long long>(stats.pressure_bypasses));
 }
 
 bool loading() {
@@ -287,6 +296,7 @@ bool loading() {
 
 bool reclaim_loading() {
     worker_loading.store(true, std::memory_order_release);
+    Store::set_refault_pressure(true);
     if (!backend.metadata_active() || !backend.managed_active())
         return true;
     if (Managed::api<bool (*)()>("il2cpp_gc_is_disabled")() || !ManagedHeap::CollectorHook::allowed())

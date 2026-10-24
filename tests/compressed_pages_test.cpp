@@ -62,12 +62,71 @@ struct DecodeCounter {
 using Store = CompressedPages::Store<RunCodec, DecodeCounter>;
 static bool owned = true;
 static bool eligible(uintptr_t) { return owned; }
+static bool observing_demand = true;
+static bool demand_allowed() { return observing_demand; }
 
 static char *allocate(size_t pages) {
     auto p = static_cast<char *>(
         mmap(nullptr, pages * 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
     assert(p != MAP_FAILED);
     return p;
+}
+static void refault_admission() {
+    char* allocation = allocate(3);
+    char* data = allocation + 4096;
+    std::memset(data, 0x5a, 8192);
+    uintptr_t address = uintptr_t(data), addresses[]{address, address + 4096};
+    assert(Store::install(addresses, 2, eligible));
+    Store::configure_refault_policy(true, demand_allowed);
+    assert(Store::compress(0) && Store::pages[0].compressed_ns);
+    volatile unsigned char* demand = reinterpret_cast<unsigned char*>(data);
+    assert(demand[0] == 0x5a);
+    assert(Store::refault_stats().rapid_faults == 1);
+    assert(!Store::compress(0) && !Store::compress_address(address));
+
+    uintptr_t extended[]{uintptr_t(allocation), address, address + 4096};
+    size_t added = 0;
+    assert(Store::extend(extended, 3, added) && added == 1);
+    auto index = Store::lower(address);
+    assert(index == 1 && Store::pages[index].compressed_ns);
+    assert(!Store::compress(index));
+    Store::set_refault_pressure(true);
+    assert(Store::compress_address(address));
+    assert(demand[0] == 0x5a && Store::refault_stats().rapid_faults == 2);
+    assert(!Store::compress(index, 5000000000ULL));
+    Store::set_refault_pressure(false);
+    assert(!Store::compress_address(address));
+    assert(Store::refault_stats().pressure_bypasses >= 1);
+
+    assert(Store::memory_operation(SYS_madvise, data, 4096, MADV_DONTNEED) == 0);
+    assert(!Store::refault_stats().tracked && !Store::pages[index].compressed_ns);
+    assert(demand[0] == 0);
+    assert(Store::compress_address(address));
+    assert(demand[0] == 0);
+    assert(Store::memory_operation(SYS_mprotect, data, 4096, PROT_READ | PROT_WRITE) == 0);
+    assert(!Store::compress_address(address));
+    assert(Store::memory_operation(SYS_mmap, data, 4097, PROT_READ | PROT_WRITE,
+                                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == intptr_t(data));
+    assert(!Store::refault_stats().tracked && !Store::pages[index].compressed_ns);
+
+    Store::configure_refault_policy(true);
+    assert(demand[4096] == 0);
+    assert(Store::compress_address(address + 4096));
+    {
+        Store::Guard lock;
+        Store::restore(Store::pages[Store::lower(address + 4096)]);
+    }
+    assert(!Store::refault_stats().rapid_faults && !Store::refault_stats().tracked);
+    assert(Store::compress_address(address + 4096));
+    assert(demand[4096] == 0 && Store::refault_stats().rapid_faults == 1);
+    Store::configure_refault_policy(true, demand_allowed);
+    assert(Store::compress_address(address + 4096));
+    observing_demand = false;
+    assert(demand[4096] == 0 && !Store::refault_stats().rapid_faults);
+    observing_demand = true;
+    assert(Store::compress_address(address + 4096));
+    assert(demand[4096] == 0 && Store::refault_stats().rapid_faults == 1);
+    assert(sizeof(Store::Page) == 112);
 }
 static void cold_retry() {
     char* allocation = allocate(2);
@@ -496,6 +555,7 @@ int main() {
         const char *name;
         void (*test)();
     } tests[] = {
+        {"demand refault admission, all callers, pressure and mapping reuse", refault_admission},
         {"unchanged cold pages are checked once and writes permit retries", cold_retry},
         {"payload accounting and compaction", storage},
         {"discard, mapping failures, reuse and protection", mappings},

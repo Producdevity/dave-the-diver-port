@@ -1,5 +1,6 @@
 #pragma once
 #include "restore_pages.h"
+#include "memory/refault_policy.h"
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
@@ -32,6 +33,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         bool cold_checked{};
         int protection = PROT_READ | PROT_WRITE;
         uint64_t restored_ns{};
+        uint64_t compressed_ns{};
         uint64_t version{};
         uint64_t tags[8]{};
     };
@@ -48,6 +50,8 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
     inline static bool deferred_protection = false;
     inline static RestorePages::Pool restore_pages;
     inline static std::atomic<uint64_t> fault_restores{0};
+    inline static RefaultPolicy refault_policy;
+    inline static bool (*demand_restore_allowed)();
     struct DecodedPage {
         uintptr_t address{};
         uint64_t generation{};
@@ -289,6 +293,8 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         unreference(page);
         clear_tags(page);
         page.restored_ns = monotonic_ns();
+        if (origin == 1 && (!demand_restore_allowed || demand_restore_allowed()))
+            refault_policy.demand_fault(page.address, page.compressed_ns, page.restored_ns);
         page.state.store(0, std::memory_order_release);
     }
     static void chain(int signal, siginfo_t* info, void* context) {
@@ -393,6 +399,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
             a.cold_checked = b.cold_checked;
             a.protection = b.protection;
             a.restored_ns = b.restored_ns;
+            a.compressed_ns = b.compressed_ns;
             a.version = b.version;
             std::memcpy(a.tags, b.tags, sizeof a.tags);
             a.state.store(b.state.load(std::memory_order_relaxed), std::memory_order_relaxed);
@@ -412,6 +419,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
                 page.cold_checked = false;
                 page.protection = PROT_READ | PROT_WRITE;
                 page.restored_ns = 0;
+                page.compressed_ns = 0;
                 page.version = 0;
                 clear_tags(page);
                 page.state.store(0, std::memory_order_relaxed);
@@ -448,6 +456,19 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         if (end < old && syscall(SYS_madvise, payload + end, old - end, MADV_DONTNEED))
             fail();
     }
+    static void configure_refault_policy(bool enabled, bool (*demand_allowed)() = nullptr) {
+        Guard lock;
+        refault_policy.configure(enabled);
+        demand_restore_allowed = demand_allowed;
+    }
+    static void set_refault_pressure(bool pressure) {
+        Guard lock;
+        refault_policy.set_pressure(pressure);
+    }
+    static RefaultPolicy::Stats refault_stats() {
+        Guard lock;
+        return refault_policy.stats();
+    }
     static bool compress(size_t i, uint64_t cold_ns = 0) {
         if (!active.load())
             return false;
@@ -468,6 +489,8 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
             return false;
         auto& page = pages[i];
         if (page.state.load() != 0 || page.protection != (PROT_READ | PROT_WRITE) || !eligible(page.address))
+            return false;
+        if (!refault_policy.allow(page.address, monotonic_ns()))
             return false;
         if (cold_ns && page.restored_ns && monotonic_ns() - page.restored_ns < cold_ns)
             return false;
@@ -507,6 +530,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
             ++references[j];
         used += n;
         page.version = ++generation;
+        page.compressed_ns = monotonic_ns();
         page.state.store(1, std::memory_order_release);
         void* replaced =
             reinterpret_cast<void*>(syscall(SYS_mmap, reinterpret_cast<void*>(page.address), 4096, PROT_NONE,
@@ -621,6 +645,8 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
                 return result;
             for (size_t i = first; i < count && pages[i].address < rounded; ++i) {
                 auto& page = pages[i];
+                refault_policy.forget(page.address);
+                page.compressed_ns = 0;
                 if (page.state.load() == 1) {
                     if (operation == SYS_madvise &&
                         syscall(SYS_mprotect, reinterpret_cast<void*>(page.address), 4096, page.protection))
@@ -677,6 +703,11 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         }
         if (result != -1)
             for (size_t i = first; i < count && pages[i].address < end; ++i) {
+                if (operation == SYS_mmap || operation == SYS_munmap ||
+                    (operation == SYS_madvise && protection == MADV_DONTNEED)) {
+                    refault_policy.forget(pages[i].address);
+                    pages[i].compressed_ns = 0;
+                }
                 if (operation == SYS_mprotect)
                     pages[i].protection = protection;
                 else if (operation == SYS_munmap)
@@ -698,7 +729,8 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
             storage += references[i] != 0;
         const size_t decoded_bytes = decoded_used ? (sizeof decoded_pages + 4095) & ~size_t(4095) : 0;
         return ssize_t(cold * 4096) -
-               ssize_t(storage * 4096 + count * (sizeof(Page) + 2 * sizeof(unsigned)) + decoded_bytes);
+               ssize_t(storage * 4096 + count * (sizeof(Page) + 2 * sizeof(unsigned)) + decoded_bytes +
+                       refault_policy.storage_bytes());
     }
 };
 } // namespace CompressedPages
