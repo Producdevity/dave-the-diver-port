@@ -45,6 +45,10 @@ pub fn build(b: *std.Build) void {
     render_scale_tests.linkLibC();
     const render_scale_step = b.step("render-scale-tests", "Build render-scale regression tests");
     render_scale_step.dependOn(&b.addInstallArtifact(render_scale_tests, .{}).step);
+    const overlay_tests = b.addExecutable(.{ .name = "overlay-activation-test", .target = target, .optimize = .ReleaseSafe });
+    overlay_tests.addCSourceFile(.{ .file = b.path("tests/overlay_activation_test.c"), .flags = &.{ "-std=c11", "-O2", "-UNDEBUG" } });
+    overlay_tests.linkLibC();
+    render_scale_step.dependOn(&b.addInstallArtifact(overlay_tests, .{}).step);
     managed_test_step.dependOn(render_scale_step);
     const engine_tests = b.addExecutable(.{ .name = "engine-loop-test", .target = target, .optimize = .ReleaseSafe });
     engine_tests.addCSourceFile(.{ .file = b.path("tests/engine_loop_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });

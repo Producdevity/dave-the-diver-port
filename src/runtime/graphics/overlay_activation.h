@@ -1,23 +1,47 @@
 #pragma once
 static void (*overlay_original_will_render)(void*);
 static int overlay_activation_guard;
-static void deferred_overlay_camera_assigned(void* canvas, void* camera) {
-    overlay_dirty = 1;
-    if (!overlay_count || !camera)
+static int overlay_controls_camera(void* camera) {
+    if (!camera)
+        return 0;
+    for (int i = 0; i < stack_count; i++)
+        if (stack[i] == camera)
+            return 1;
+    return 0;
+}
+static void* overlay_previous_camera(void* canvas) {
+    if (!canvas || overlay_mutating || !overlay_count)
+        return NULL;
+    for (unsigned i = 0; i < overlay_count; i++)
+        if (overlay_canvases[i].canvas == canvas)
+            return overlay_canvases[i].camera;
+    return call(canvas, NULL, "get_worldCamera", 0, NULL);
+}
+static void deferred_overlay_camera_assigned(void* canvas, void* previous, void* camera) {
+    if (overlay_mutating || !overlay_count || !canvas)
         return;
     for (unsigned i = 0; i < overlay_count; i++)
-        if (overlay_canvases[i].canvas == canvas && overlay_canvases[i].root) {
-            retain_composite(camera);
+        if (overlay_canvases[i].canvas == canvas) {
+            if (overlay_canvases[i].camera == camera)
+                return;
+            if (overlay_canvases[i].root) {
+                if (camera)
+                    retain_composite(camera);
+                overlay_revision++;
+            } else if (overlay_controls_camera(previous) || overlay_controls_camera(camera))
+                overlay_revision++;
             overlay_canvases[i].camera = camera;
-            break;
+            return;
         }
+    if (overlay_controls_camera(previous) || overlay_controls_camera(camera))
+        overlay_revision++;
 }
 static void deferred_overlay_will_render(void* method) {
     overlay_original_will_render(method);
     if (overlay_activation_guard || overlay_mutating || !overlay_count || !alive(world) || !alive(composite))
         return;
     overlay_activation_guard = 1;
-    int changed = overlay_dirty;
+    int changed = overlay_revision != overlay_applied_revision;
     for (unsigned i = 0; !changed && i < overlay_count; i++)
         if (overlay_canvases[i].root && overlay_canvases[i].deferred) {
             double active = 0;

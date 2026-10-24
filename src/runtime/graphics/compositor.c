@@ -28,9 +28,11 @@ static void* graphics_symbol(void* module, const char* name) {
         atomic_store_explicit(&cached_##name, (void*)name, memory_order_release);                                      \
     }
 static int native_scaled_world_active;
-static int overlay_dirty, overlay_mutating;
+static uint64_t overlay_revision, overlay_applied_revision;
+static int overlay_mutating;
 static void install_deferred_overlay(uintptr_t);
-static void deferred_overlay_camera_assigned(void*, void*);
+static void* overlay_previous_camera(void*);
+static void deferred_overlay_camera_assigned(void*, void*, void*);
 #include "objects.h"
 #include "ui_target.h"
 #include "overlay.h"
@@ -39,9 +41,11 @@ static void deferred_overlay_camera_assigned(void*, void*);
 #include "overlay_activation.h"
 static void (*original_camera_assign)(void*, void*, void*);
 static void camera_assign(void* canvas, void* camera, void* info) {
-    if (!overlay_mutating)
-        deferred_overlay_camera_assigned(canvas, camera);
+    int observe = !overlay_mutating && overlay_count;
+    void* previous = observe ? overlay_previous_camera(canvas) : NULL;
     original_camera_assign(canvas, camera, info);
+    if (observe && !overlay_mutating)
+        deferred_overlay_camera_assigned(canvas, previous, camera);
 }
 static void (*original_render)(void*, void*, void*);
 static void render(void* context, void* camera, void* method) {

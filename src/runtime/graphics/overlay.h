@@ -106,7 +106,6 @@ static void restore_ui_overlay(void) {
     memset(overlay_slots, 0, sizeof overlay_slots);
     call(NULL, find_class("Canvas"), "ForceUpdateCanvases", 0, NULL);
     overlay_mutating = 0;
-    overlay_dirty = 0;
     fprintf(stderr, "UI OVERLAY restored failures=%d\n", failures);
 }
 static int overlay_pixels(void* canvas, void* corners, float points[8]) {
@@ -198,6 +197,7 @@ static int overlay_renderers_owned(void) {
 static void overlay_ui_cameras(void) {
     if (!world || !composite_list || overlay_count)
         return;
+    uint64_t revision = overlay_revision;
     void* module = graphics_module("libil2cpp.so");
     API(void*, class_get_type, (void*));
     API(void*, type_get_object, (void*));
@@ -330,7 +330,7 @@ static void overlay_ui_cameras(void) {
     fprintf(stderr, "UI OVERLAY cameras_removed=%d canvases=%u world_prefix_excluded=%d failures=%d\n", removed,
             overlay_count, world_prefix, failures);
     overlay_mutating = 0;
-    overlay_dirty = 0;
+    overlay_applied_revision = revision;
     gchandle_free(ch);
     gchandle_free(held);
 }
