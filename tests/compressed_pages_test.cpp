@@ -711,12 +711,71 @@ template <bool Reject> static void negative_read_race() {
     assert(!Cache::compressed_hints.possible(address));
 }
 
+static volatile sig_atomic_t initial_faults;
+static uintptr_t initial_protected_begin, initial_protected_end;
+static void initial_protection_fault(int, siginfo_t* info, void*) {
+    const auto address = reinterpret_cast<uintptr_t>(info->si_addr) & ~uintptr_t(4095);
+    if (address < initial_protected_begin || address >= initial_protected_end ||
+        syscall(SYS_mprotect, reinterpret_cast<void*>(address), 4096, PROT_READ | PROT_WRITE))
+        _exit(92);
+    ++initial_faults;
+}
+
+static void initial_free_pages() {
+    auto data = allocate(4);
+    data[0] = 0x29;
+    data[8192] = 0x34;
+    assert(!madvise(data + 4096, 4096, MADV_DONTNEED));
+    assert(!mprotect(data + 8192, 4096, PROT_READ));
+    assert(!mprotect(data + 12288, 4096, PROT_NONE));
+    initial_protected_begin = uintptr_t(data + 8192);
+    initial_protected_end = uintptr_t(data + 16384);
+    struct sigaction action{};
+    action.sa_sigaction = initial_protection_fault;
+    action.sa_flags = SA_SIGINFO;
+    sigemptyset(&action.sa_mask);
+    assert(!sigaction(SIGSEGV, &action, nullptr));
+    uintptr_t addresses[]{uintptr_t(data), uintptr_t(data + 4096), uintptr_t(data + 8192),
+                          uintptr_t(data + 12288)};
+    owned = false;
+    assert(Store::install(addresses, 4, eligible));
+    assert(Store::pages[0].protection == (PROT_READ | PROT_WRITE));
+    assert(Store::pages[1].protection == (PROT_READ | PROT_WRITE));
+    assert(Store::pages[2].protection == PROT_READ && Store::pages[3].protection == PROT_NONE);
+    for (size_t i = 0; i < 4; ++i)
+        assert(!Store::compress(i));
+    unsigned char resident = 1;
+    assert(!mincore(data + 4096, 4096, &resident) && !(resident & 1));
+    owned = true;
+    assert(!Store::compress(1) && !Store::compress(2) && !Store::compress(3));
+    assert(!mincore(data + 4096, 4096, &resident) && !(resident & 1));
+    assert(Store::compress_address(addresses[0]) && *reinterpret_cast<volatile char*>(data) == 0x29);
+    auto bytes = reinterpret_cast<volatile unsigned char*>(data);
+    bytes[8192] = 0x6c;
+    assert(initial_faults == 1 && bytes[8192] == 0x6c);
+    assert(bytes[12288] == 0 && initial_faults == 2);
+    for (size_t i = 1; i < 4; ++i) {
+        assert(Store::memory_operation(SYS_mprotect, data + i * 4096, 4096,
+                                       PROT_READ | PROT_WRITE) == 0);
+        std::memset(data + i * 4096, int(0x40 + i), 4096);
+        assert(Store::compress_address(addresses[i]));
+        assert(bytes[i * 4096] == 0x40 + i);
+    }
+    assert(initial_faults == 2);
+    assert(Store::memory_operation(SYS_munmap, data + 8192, 4096) == 0);
+    assert(Store::memory_operation(SYS_mmap, data + 8192, 4096, PROT_READ | PROT_WRITE,
+                                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == intptr_t(data + 8192));
+    std::memset(data + 8192, 0x57, 4096);
+    assert(Store::compress_address(addresses[2]) && bytes[8192] == 0x57);
+}
+
 int main() {
     setvbuf(stdout, nullptr, _IONBF, 0);
     const struct {
         const char *name;
         void (*test)();
     } tests[] = {
+        {"initial free pages, residency, original protections and mapping reuse", initial_free_pages},
         {"demand refault admission, all callers, pressure and mapping reuse", refault_admission},
         {"unchanged cold pages are checked once and writes permit retries", cold_retry},
         {"payload accounting and compaction", storage},

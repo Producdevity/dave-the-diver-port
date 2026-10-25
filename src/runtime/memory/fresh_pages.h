@@ -25,14 +25,7 @@ template <class Store> struct FreshPages {
         const auto started = std::chrono::steady_clock::now();
         while (cursor < count && result.scanned < 32) {
             auto address = addresses[cursor++];
-            size_t index;
-            {
-                typename Store::Guard lock;
-                index = Store::lower(address);
-                if (index >= Store::count || Store::pages[index].address != address)
-                    Store::fail();
-            }
-            result.compressed += Store::compress(index);
+            result.compressed += Store::compress_address(address);
             ++result.scanned;
             if (std::chrono::steady_clock::now() - started >= std::chrono::milliseconds(2))
                 break;

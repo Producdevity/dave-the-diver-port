@@ -56,7 +56,9 @@ static void heap_add(uintptr_t address, size_t bytes) {
         Managed::fail("native heap growth count");
     const auto range = growth_base + 0xdc32dd0 + 0x864e0 + before * 16;
     const auto start = Heap::word(range), length = Heap::word(range + 8);
-    Growth::observe(start, length);
+    if (!Growth::observe(start, length))
+        std::fprintf(stderr, "Managed heap growth not queued bytes=%zu pages=%zu capacity=%zu\n",
+                     size_t(length), Store::count, Store::page_limit);
 }
 
 static uintptr_t base;

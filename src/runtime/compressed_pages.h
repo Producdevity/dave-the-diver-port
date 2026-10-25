@@ -8,6 +8,7 @@
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <fcntl.h>
 #include <new>
@@ -384,7 +385,26 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         for (size_t i = 0; i < n; ++i) {
             new (pages + i) Page();
             pages[i].address = addresses[i];
+            pages[i].protection = PROT_NONE;
         }
+        auto maps = std::fopen("/proc/self/maps", "r");
+        if (!maps)
+            return false;
+        char line[512], permissions[5];
+        unsigned long first, last;
+        size_t cursor = 0;
+        while (cursor < n && std::fgets(line, sizeof line, maps)) {
+            if (std::sscanf(line, "%lx-%lx %4s", &first, &last, permissions) != 3 || first >= last)
+                continue;
+            while (cursor < n && pages[cursor].address < first)
+                ++cursor;
+            const int protection = (permissions[0] == 'r' ? PROT_READ : 0) |
+                                   (permissions[1] == 'w' ? PROT_WRITE : 0) |
+                                   (permissions[2] == 'x' ? PROT_EXEC : 0);
+            while (cursor < n && pages[cursor].address < last)
+                pages[cursor++].protection = protection;
+        }
+        std::fclose(maps);
         memory_fd = open("/proc/self/mem", O_RDONLY | O_CLOEXEC);
         if (memory_fd < 0)
             return false;

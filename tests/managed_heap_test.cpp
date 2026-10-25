@@ -10,7 +10,21 @@ struct Store {
         std::atomic<unsigned> state;
         Page() : address(0), state(0) {}
     };
-    struct Guard {};
+    inline static bool insert_on_unlock;
+    struct Guard {
+        ~Guard() {
+            if (!insert_on_unlock)
+                return;
+            insert_on_unlock = false;
+            for (size_t i = count; i; --i) {
+                pages[i].address = pages[i - 1].address;
+                pages[i].state = pages[i - 1].state.load();
+            }
+            pages[0].address -= 4096;
+            pages[0].state = 0;
+            ++count;
+        }
+    };
     inline static Page pages[128];
     inline static size_t count = 0, compressed = 0, restored = 0, extensions = 0;
     inline static std::atomic<bool> active{false};
@@ -38,6 +52,12 @@ struct Store {
         pages[i].state = 1;
         ++compressed;
         return true;
+    }
+    static bool compress_address(uintptr_t address) {
+        Guard lock;
+        const auto index = lower(address);
+        assert(index < count && pages[index].address == address);
+        return compress(index);
     }
     static void restore(Page& page) {
         assert(page.state.exchange(0) == 1);
@@ -91,7 +111,10 @@ static uintptr_t map(size_t bytes) {
     return reinterpret_cast<uintptr_t>(p);
 }
 static void put(uintptr_t address, uint64_t value) { std::memcpy(reinterpret_cast<void*>(address), &value, 8); }
-int main() {
+int main(int argc, char** argv) {
+    const bool excess = argc == 2 && !std::strcmp(argv[1], "excess");
+    const bool exact = argc == 2 && !std::strcmp(argv[1], "exact");
+    assert(argc == 1 || excess || exact);
     constexpr size_t image_bytes = 0xde46000;
     module = map(image_bytes);
     Heap::base = module;
@@ -107,13 +130,14 @@ int main() {
     assert(Collector::code_matches(module) && !Collector::install(module, nullptr));
     auto slot = reinterpret_cast<Collector::Callback*>(module + 0xde45780);
     *slot = original_event;
-    auto heap = map(64 * 4096), headers = map(4096);
+    const size_t heap_pages = excess ? 129 : exact ? 128 : 96;
+    auto heap = map(heap_pages * 4096), headers = map(8192);
     auto arrays = module + 0xdc32dd0;
     put(module + 0xde456e0, 1);
     put(arrays + 0x864e0, heap);
-    put(arrays + 0x864e8, 32 * 4096);
+    put(arrays + 0x864e8, (excess || exact ? heap_pages : 64) * 4096);
     uintptr_t previous_key = ~uintptr_t(0), node = 0;
-    for (size_t i = 0; i < 64; ++i) {
+    for (size_t i = 0; i < heap_pages; ++i) {
         auto address = heap + i * 4096, key = address >> 22;
         if (key != previous_key) {
             node = map(0x3000);
@@ -124,6 +148,11 @@ int main() {
         auto h = headers + i * 48;
         put(h + 16, address);
         put(h + 32, 4096);
+        *reinterpret_cast<unsigned char*>(h + 25) = i < 32 ? 0 : 4;
+        if (i == 33) {
+            *reinterpret_cast<unsigned char*>(h + 24) = 1;
+            *reinterpret_cast<unsigned char*>(h + 25) = 0;
+        }
         put(node + ((address >> 12) & 1023) * 8, h);
         assert(Heap::header(address) == h);
         assert(Heap::eligible(address) == (i < 32));
@@ -146,7 +175,12 @@ int main() {
     Collector::collecting = false;
     Heap::bridge_ready = true;
     Heap::install(lookup);
-    assert(stops == starts && !stopped && Store::count == 32 && Store::compressed == 32);
+    assert(stops == starts && !stopped && Store::count == (excess ? 32 : exact ? 128 : 64) &&
+           Store::compressed == 32);
+    if (excess || exact) {
+        std::puts("PASS initial heap registry capacity and eligible-only fallback");
+        return 0;
+    }
     assert(!Collector::install(module, Heap::restore_visible));
     (*slot)(6);
     assert(Store::restored == 1 && Store::pages[0].state == 0 && !Collector::allowed());
@@ -154,15 +188,24 @@ int main() {
     assert(Collector::allowed() && original_events == 2);
     Heap::collector_repack(120);
     assert(Store::pages[0].state == 1);
-    put(arrays + 0x864e8, 64 * 4096);
+    const auto before_reuse = stops;
+    for (size_t i = 32; i < 64; ++i) {
+        *reinterpret_cast<unsigned char*>(headers + i * 48 + 24) = 0;
+        *reinterpret_cast<unsigned char*>(headers + i * 48 + 25) = 0;
+        assert(Store::compress_address(heap + i * 4096));
+    }
+    assert(Store::count == 64 && stops == before_reuse);
+    put(arrays + 0x864e8, 96 * 4096);
+    for (size_t i = 64; i < 96; ++i)
+        *reinterpret_cast<unsigned char*>(headers + i * 48 + 25) = 0;
     Heap::grow(lookup, true);
-    assert(Store::count == 64 && Heap::Fresh::count == 32 && !Heap::Fresh::idle());
+    assert(Store::count == 96 && Heap::Fresh::count == 32 && !Heap::Fresh::idle());
     assert(!Heap::Fresh::schedule(nullptr, 1));
     while (!Heap::Fresh::idle()) {
         auto batch = Heap::Fresh::poll();
         assert(batch.scanned && batch.scanned <= 32 && batch.compressed <= batch.scanned);
     }
-    assert(Store::compressed == 65 && Store::restored == 2 && stops == starts);
+    assert(Store::compressed == 97 && Store::restored == 2 && stops == starts);
     assert(Heap::Fresh::schedule(nullptr, 0));
     assert(!Heap::Fresh::schedule(nullptr, 1));
     assert(!Heap::Fresh::schedule(&heap, Store::page_limit + 1));
@@ -194,5 +237,11 @@ int main() {
     assert(Heap::header(first, false) == header);
     put(index + ((first >> 12) & 1023) * 8, 0);
     assert(!Heap::header(first) && !Heap::header(first, false));
+    Store::restore(Store::pages[3]);
+    const auto selected = Store::pages[3].address;
+    assert(Heap::Fresh::schedule(&selected, 1));
+    Store::insert_on_unlock = true;
+    assert(Heap::Fresh::poll().compressed == 1);
+    assert(Store::count == 97 && Store::pages[4].address == selected && Store::pages[4].state == 1);
     std::puts("PASS guarded heap ABI, typed collector visibility, original callbacks, growth and bounded fresh pages");
 }

@@ -124,12 +124,14 @@ template <class Store, class Collector = CollectorHook> struct Layout {
         auto n = word(base + 0xde456e0);
         if (!n || n > 4096)
             Managed::fail("managed heap sections");
+        const auto total_pages = heap_bytes() / 4096;
+        const bool whole_heap = total_pages <= Store::page_limit;
         for (size_t i = 0; i < n; ++i) {
             auto s = word(base + 0xdc32dd0 + 0x864e0 + i * 16), bytes = word(base + 0xdc32dd0 + 0x864e8 + i * 16);
             if (s % 4096 || bytes % 4096 || bytes > 128 * 1024 * 1024)
                 Managed::fail("managed heap section bounds");
             for (size_t off = 0; off < bytes; off += 4096)
-                if (eligible(s + off)) {
+                if (whole_heap || eligible(s + off)) {
                     if (addresses.size() == Store::page_limit)
                         Managed::fail("managed page capacity");
                     addresses.push_back(s + off);
@@ -139,6 +141,8 @@ template <class Store, class Collector = CollectorHook> struct Layout {
         std::sort(addresses.begin(), addresses.end());
         if (!Store::install(addresses.data(), addresses.size(), eligible))
             Managed::fail("managed page store initialization");
+        std::fprintf(stderr, "Managed heap registry pages=%zu heap_pages=%llu whole_heap=%d\n",
+                     addresses.size(), static_cast<unsigned long long>(total_pages), whole_heap);
         if (!deferred)
             for (size_t i = 0; i < addresses.size(); ++i)
                 Store::compress(i);
