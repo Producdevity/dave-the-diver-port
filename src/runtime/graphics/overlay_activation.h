@@ -1,6 +1,10 @@
 #pragma once
 static void (*overlay_original_will_render)(void*);
 static int overlay_activation_guard;
+void dave_graphics_ui_created(void) {
+    if (overlay_count && !overlay_mutating)
+        overlay_revision++;
+}
 static int overlay_controls_camera(void* camera) {
     if (!camera)
         return 0;

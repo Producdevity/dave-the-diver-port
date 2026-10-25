@@ -90,6 +90,20 @@ static void change_during_capture(void) {
 }
 int main(void) {
     reset();
+    dave_graphics_ui_created();
+    assert(overlay_revision == 1);
+    deferred_overlay_will_render(NULL);
+    assert(captures == 1 && restores == 1 && overlay_applied_revision == overlay_revision);
+    deferred_overlay_will_render(NULL);
+    assert(captures == 1);
+    reset(); overlay_mutating = 1;
+    dave_graphics_ui_created();
+    assert(!overlay_revision);
+    overlay_mutating = 0; overlay_count = 0;
+    dave_graphics_ui_created();
+    assert(!overlay_revision);
+
+    reset();
     for (unsigned i = 0; i < 10000; i++) {
         assign(&root, &first_camera);
         assign(&other, &unrelated_camera);

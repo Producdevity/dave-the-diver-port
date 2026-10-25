@@ -1,6 +1,7 @@
 #pragma once
 #include "pause_layout.h"
 #include "phone_apps.h"
+#include "../graphics/runtime.h"
 #include <map>
 #include <utility>
 namespace PauseUI {
@@ -185,6 +186,7 @@ static void load_settings(void *self) {
     float hidden = 0;
     void *alpha_args[] = {&hidden};
     call(method(klass(group), "set_alpha", 1), group, alpha_args);
+    dave_graphics_ui_created();
     active(go, true);
     void *destroy_args[] = {placeholder};
     call(signature(object_type, "Destroy", {"Object"}), nullptr, destroy_args);

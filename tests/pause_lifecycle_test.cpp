@@ -1,6 +1,7 @@
 #include "../src/runtime/ui/pause.h"
 #include <cassert>
 
+extern "C" void dave_graphics_ui_created(void) {}
 
 struct Object { bool alive = true, active = true; };
 static Object owner, resource_type;
