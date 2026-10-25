@@ -9,7 +9,6 @@ static bool installed, layout_checked;
 struct Backend {
     using Spec = FishResidency::Spec;
     static bool changing_scene() { return FishResidency::changing_scene(); }
-    static unsigned long available_memory() { return FishResidency::available_memory(); }
     static bool valid(void *owner) {
         return FishResidency::alive(owner) &&
                FishResidency::states.find(owner) != FishResidency::states.end();
@@ -118,17 +117,16 @@ static void configure(bool active) {
     }
     const auto &s = queue.stats;
     std::fprintf(stderr,
-                 "Fish coroutine async enabled=%d max_pending=1 min_available_kib=98304 starts=%u "
-                 "completed=%u yields=%u cancelled=%u fallbacks=%u\n",
-                 queue.active(), s.starts, s.completed, s.yields, s.cancelled, s.fallbacks);
+                 "Fish coroutine async enabled=%d max_pending=1 starts=%u "
+                 "completed=%u yields=%u cancelled=%u\n",
+                 queue.active(), s.starts, s.completed, s.yields, s.cancelled);
 }
 static void report() {
     const auto &s = queue.stats;
     std::fprintf(stderr,
                  "Fish coroutine async state enabled=%d pending=%d choices=%u starts=%u completed=%u "
-                 "yields=%u cancelled=%u fallbacks=%u\n",
-                 queue.active(), queue.busy(), choices(), s.starts, s.completed, s.yields, s.cancelled,
-                 s.fallbacks);
+                 "yields=%u cancelled=%u\n",
+                 queue.active(), queue.busy(), choices(), s.starts, s.completed, s.yields, s.cancelled);
 }
 static void install(Managed::Lookup lookup) {
     if (!FishResidency::enabled)

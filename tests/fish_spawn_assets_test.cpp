@@ -14,13 +14,11 @@ struct Backend {
     inline static Spec spec;
     inline static bool changing, done, consume = true;
     inline static unsigned selections, starts, releases, completions, owner_releases;
-    inline static unsigned long available = 128 * 1024;
     inline static uintptr_t next = 1;
     inline static std::map<uintptr_t, Allocator*> owners;
     inline static std::map<uintptr_t, bool> leases;
 
     static bool changing_scene() { return changing; }
-    static unsigned long available_memory() { return available; }
     static bool valid(void* object) { return static_cast<Allocator*>(object)->alive; }
     static const Spec* select(void* object, void*) {
         ++selections;
@@ -91,14 +89,13 @@ int main() {
     assert(Backend::leases.size() == 1 && Backend::owners.size() == 1);
     Backend::done = true;
     queue.poll(61);
-    assert(queue.busy() && !first.resident);
-    queue.poll(66);
     assert(!queue.busy() && first.resident && first.choices == 1);
     assert(queue.stats.starts == 1 && queue.stats.completed == 1 && queue.stats.yields == 61);
     assert(queue.ready(&first, nullptr) == 1);
     empty();
 
     Backend::done = false;
+    queue.poll(62);
     assert(queue.ready(&second, nullptr) == 0);
     assert(second.choices == 1);
     Backend::changing = true;
@@ -126,19 +123,26 @@ int main() {
     assert(!queue.busy() && queue.stats.cancelled == 4);
     empty();
 
-    Backend::available = 96 * 1024 - 1;
     auto starts = Backend::starts;
-    assert(queue.ready(&second, nullptr) == 1);
-    assert(!queue.busy() && Backend::starts == starts && queue.stats.fallbacks == 1);
-    Backend::available = 96 * 1024;
     assert(queue.ready(&second, nullptr) == 0 && Backend::starts == starts + 1);
     Backend::done = true;
     assert(queue.ready(&second, nullptr) == 1);
     assert(!queue.busy() && second.resident && second.choices == 1);
     empty();
 
+    Allocator third;
+    for (unsigned i = 0; i < 10; ++i)
+        assert(queue.ready(&third, nullptr) == 0);
+    assert(Backend::starts == starts + 1 && third.choices == 1 && !queue.busy());
+    queue.poll(91);
+    assert(queue.ready(&third, nullptr) == 0 && Backend::starts == starts + 2);
+    assert(queue.ready(&third, nullptr) == 1 && third.resident && !queue.busy());
+    queue.poll(91);
+
     Allocator unused;
     Backend::consume = false;
+    assert(queue.ready(&unused, nullptr) == 0 && !queue.busy());
+    queue.poll(92);
     assert(queue.ready(&unused, nullptr) == 0);
     queue.poll(96);
     assert(!queue.busy() && unused.resident);
@@ -147,6 +151,7 @@ int main() {
 
     Allocator stopping;
     Backend::done = false;
+    queue.poll(97);
     assert(queue.ready(&stopping, nullptr) == 0);
     queue.cancel();
     queue.cancel();
@@ -160,5 +165,5 @@ int main() {
     assert(queue.ready(&stopping, nullptr) == 1 && !queue.busy());
     assert(Backend::starts == queue.stats.completed + queue.stats.cancelled);
     empty();
-    std::puts("Fish asset queue PASS: bounded loads, selection, ownership, cancellation, memory fallback");
+    std::puts("Fish asset queue PASS: paced asynchronous loads, selection, ownership and cancellation");
 }

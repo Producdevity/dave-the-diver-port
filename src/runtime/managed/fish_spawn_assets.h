@@ -10,6 +10,8 @@ template <class Backend> class Queue {
         const Spec* spec{};
     } pending;
     bool enabled = true;
+    bool admission_used{};
+    unsigned admission_frame = ~0u;
 
     void clear() {
         if (pending.lease)
@@ -30,13 +32,14 @@ template <class Backend> class Queue {
         if (!Backend::asset_ready(pending.lease))
             return;
         Backend::complete(owner, *pending.spec, pending.lease);
+        admission_used = true;
         ++stats.completed;
         clear();
     }
 
 public:
     struct Statistics {
-        unsigned starts{}, yields{}, completed{}, cancelled{}, fallbacks{};
+        unsigned starts{}, yields{}, completed{}, cancelled{};
     } stats;
 
     Queue() = default;
@@ -74,9 +77,9 @@ public:
         auto spec = Backend::select(allocator, iterator);
         if (!spec)
             return 1;
-        if (Backend::available_memory() < 96UL * 1024) {
-            ++stats.fallbacks;
-            return 1;
+        if (admission_used) {
+            ++stats.yields;
+            return 0;
         }
         pending.identity = allocator;
         pending.spec = spec;
@@ -86,13 +89,18 @@ public:
         pending.lease = Backend::begin_asset(*spec);
         if (!pending.lease)
             Backend::fail("fish asset operation");
+        admission_used = true;
         ++stats.starts;
         ++stats.yields;
         return 0;
     }
 
     void poll(unsigned frame) {
-        if (!busy() || frame % 6)
+        if (frame != admission_frame) {
+            admission_frame = frame;
+            admission_used = false;
+        }
+        if (!busy())
             return;
         if (Backend::changing_scene())
             cancel();
