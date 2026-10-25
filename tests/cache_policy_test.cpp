@@ -3,7 +3,8 @@
 #include <cstdio>
 
 struct Backend {
-    bool metadata = false, managed = false, progress = true;
+    bool metadata = false, managed = false, progress = true, track_scan = false;
+    MemoryCache::RecoveryScan scan;
     size_t saving = 0;
     unsigned installs = 0, growth = 0, repacks = 0, collector = 0, full = 0, batches = 0;
     bool metadata_active() const { return metadata; }
@@ -21,7 +22,7 @@ struct Backend {
     bool step_metadata(size_t pages, uint64_t nanoseconds) {
         assert(pages == 128 && nanoseconds == 3000000);
         ++batches;
-        return progress;
+        return track_scan ? scan.poll(1000, 100, false) : progress;
     }
 };
 using Clock = std::chrono::steady_clock;
@@ -152,6 +153,40 @@ static void early_startup_and_immediate_continue() {
     assert(backend.installs == 1);
 }
 
+static void partial_empty_sweeps() {
+    MemoryCache::RecoveryScan scan;
+    for (unsigned i = 0; i < 9; ++i)
+        assert(scan.poll(1000, 100, false));
+    assert(!scan.poll(1000, 100, false));
+    assert(scan.poll(1000, 900, false));
+    assert(scan.poll(1000, 100, true));
+    assert(scan.poll(1000, 900, false));
+    assert(!scan.poll(1000, 100, false));
+    assert(scan.poll(1000, 900, false));
+    assert(scan.poll(1200, 300, false));
+    assert(scan.poll(1200, 800, false));
+    assert(!scan.poll(1200, 100, false));
+    assert(!scan.poll(1200, 1200, false));
+    assert(!scan.poll(0, 0, false));
+    assert(scan.poll(SIZE_MAX, SIZE_MAX - 1, false));
+    assert(!scan.poll(SIZE_MAX, 2, false));
+}
+
+static void partial_sweep_backoff() {
+    Backend backend;
+    backend.metadata = backend.managed = backend.track_scan = true;
+    MemoryCache::Coordinator<Backend> policy(backend);
+    MemoryCache::Scene scene{true, false, false, false, 0};
+    for (unsigned frame = 600; frame <= 609; ++frame)
+        policy.poll(frame, scene, 64 * 1024, time(20000 + frame - 600));
+    assert(backend.batches == 10);
+    for (unsigned frame = 610; frame < 640; ++frame)
+        policy.poll(frame, scene, 64 * 1024, time(20000 + frame - 600));
+    assert(backend.batches == 10);
+    policy.poll(640, scene, 64 * 1024, time(20259));
+    assert(backend.batches == 11);
+}
+
 static void reset_window() {
     MemoryCache::LoadingWindow window;
     window.observe(true, 1, 1000);
@@ -168,6 +203,8 @@ int main() {
     loading_tail_and_growth_cadence();
     pressure_preserves_headroom_and_bounds_work();
     reset_window();
+    partial_empty_sweeps();
+    partial_sweep_backoff();
     exhausted_recovery_backoff();
     std::puts("PASS cache startup, collector ordering, loading growth and bounded pressure recovery");
 }

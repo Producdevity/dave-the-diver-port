@@ -95,6 +95,7 @@ static unsigned long available_memory() {
 }
 
 struct Backend {
+    MemoryCache::RecoveryScan metadata_recovery;
     bool metadata_active() const {
         return MetadataCompressedCache::active.load(std::memory_order_acquire);
     }
@@ -133,6 +134,7 @@ struct Backend {
         Heap::collector_repack(0);
     }
     void repack_metadata() {
+        metadata_recovery = {};
         if (!MetadataCompressedCache::repack(Managed::api<void (*)()>("il2cpp_stop_gc_world"),
                                              Managed::api<void (*)()>("il2cpp_start_gc_world")))
             Managed::fail("metadata cache reclamation");
@@ -143,7 +145,8 @@ struct Backend {
                                                   Managed::api<void (*)()>("il2cpp_start_gc_world"), limit,
                                                   budget, result))
             Managed::fail("metadata cache batch");
-        return result.added || result.compacted || result.scanned < MetadataCompressedCache::count.load();
+        return metadata_recovery.poll(MetadataCompressedCache::count.load(), result.scanned,
+                                      result.added || result.compacted);
     }
 };
 

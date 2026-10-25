@@ -29,6 +29,26 @@ struct LoadingWindow {
     bool active(unsigned frame) const { return changed && frame >= last_change && frame - last_change < 30; }
 };
 
+class RecoveryScan {
+    size_t pages = 0, empty_scanned = 0;
+
+  public:
+    bool poll(size_t total, size_t scanned, bool reclaimed) {
+        if (pages != total || reclaimed) {
+            pages = total;
+            empty_scanned = 0;
+        }
+        if (reclaimed)
+            return true;
+        if (scanned >= pages - empty_scanned) {
+            empty_scanned = 0;
+            return false;
+        }
+        empty_scanned += scanned;
+        return true;
+    }
+};
+
 inline size_t metadata_target(unsigned long available, bool recovering) {
     if (available < 96UL * 1024)
         return 72UL * 1024 * 1024;
