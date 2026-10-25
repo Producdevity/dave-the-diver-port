@@ -5,6 +5,7 @@
 #include "../src/runtime/compressed_pages.h"
 #include "../src/runtime/memory/metadata_cache.h"
 #include "../src/runtime/memory/collector_reads.h"
+#include "../src/runtime/memory/discard_free.h"
 #include <cassert>
 #include <cstdio>
 #include <thread>
@@ -387,9 +388,50 @@ static void range_miss_test() {
            (unsigned long long)original, (unsigned long long)current, n);
 }
 
+static void discard_free_extent() {
+    using FreeStore = CompressedPages::Store<CountedCodec, CompressedPages::NoRestoreScope, 64>;
+    using Discard = ManagedHeap::DiscardFree<FreeStore>;
+    auto* data = static_cast<char*>(mmap(nullptr, 5 * 4096, PROT_READ | PROT_WRITE,
+                                        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+    assert(data != MAP_FAILED);
+    for (unsigned i = 0; i < 5; ++i)
+        std::memset(data + i * 4096, 0x20 + i, 4096);
+    const uintptr_t addresses[] = {uintptr_t(data + 4096), uintptr_t(data + 8192)};
+    assert(FreeStore::install(addresses, 2, eligible));
+    assert(FreeStore::compress(0));
+    assert(FreeStore::write_cached_word(addresses[0] + 24, 0x2121212121212120ULL));
+    const auto decoded = CountedCodec::decoded.load();
+    assert(Discard::prepare(uintptr_t(data + 4097), 4094));
+    assert(FreeStore::pages[0].state.load() == 1 && CountedCodec::decoded.load() == decoded);
+    assert(Discard::prepare(uintptr_t(data + 4096), 3 * 4096));
+    assert(FreeStore::pages[0].state.load() == 0 && CountedCodec::decoded.load() == decoded);
+    assert(!FreeStore::memory_operation(SYS_madvise, data + 4096, 3 * 4096, MADV_DONTNEED));
+    assert(CountedCodec::decoded.load() == decoded && !FreeStore::fault_restores.load());
+    for (size_t i = 4096; i < 4 * 4096; ++i)
+        assert(!data[i]);
+    for (size_t i = 0; i < 4096; ++i)
+        assert(data[i] == 0x20 && data[4 * 4096 + i] == 0x24);
+    assert(!FreeStore::compressed_hints.possible(addresses[0]));
+    uint64_t value = 0xabcdef;
+    assert(!FreeStore::read_cached_word(addresses[0] + 24, value) && value == 0xabcdef);
+    for (unsigned i = 0; i < 8; ++i) {
+        std::memset(data + 4096, 0x55, 4096);
+        assert(FreeStore::compress(0));
+        assert(FreeStore::read_cached_word(addresses[0] + 24, value) && value == 0x5555555555555555ULL);
+        const auto before = CountedCodec::decoded.load();
+        assert(Discard::prepare(addresses[0], 3 * 4096));
+        assert(!FreeStore::memory_operation(SYS_madvise, data + 4096, 3 * 4096, MADV_DONTNEED));
+        assert(CountedCodec::decoded.load() == before && !data[4096]);
+    }
+    assert(!Discard::prepare(UINTPTR_MAX - 1, 4096));
+    assert(!FreeStore::memory_operation(SYS_munmap, data, 5 * 4096));
+    std::puts("PASS free extent discard: mixed cached/resident/untracked pages, zero decompressions, live boundaries and reuse");
+}
+
 int main() {
     managed_fixture();
     write_test();
     growth_test();
     range_miss_test();
+    discard_free_extent();
 }

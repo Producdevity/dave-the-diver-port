@@ -2,6 +2,7 @@
 #include "runtime.h"
 #include "cache_policy.h"
 #include "code_residency_profile.h"
+#include "discard_free.h"
 #include "managed_heap.h"
 #include "metadata_cache.h"
 #include "type_query_hooks.h"
@@ -58,6 +59,13 @@ static void heap_add(uintptr_t address, size_t bytes) {
 }
 
 static uintptr_t base;
+static void (*original_unmap)(void*, size_t);
+static void unmap_free(void* address, size_t length) {
+    // The native collector owns this free range and preserves its accounting after the discard.
+    if (Store::active.load(std::memory_order_acquire) && Heap::word(base + 0xde452f8) == 4096)
+        ManagedHeap::DiscardFree<Store>::prepare(reinterpret_cast<uintptr_t>(address), length);
+    original_unmap(address, length);
+}
 static bool configured;
 static void (*register_original)(const Allocators*);
 static void register_allocators(const Allocators* callbacks) {
@@ -222,6 +230,13 @@ void install(Managed::Lookup lookup) {
     Store::configure_refault_policy(true, ManagedHeap::CollectorHook::allowed);
     Store::set_refault_pressure(true);
     base = reinterpret_cast<uintptr_t>(Managed::api<void* (*)()>("il2cpp_init")) - 0x5bd45b4;
+    const uint32_t unmap_code[] = {0xf81e0ffe, 0xa9014ff4, 0x90041048, 0xf9417d09};
+    original_unmap = reinterpret_cast<decltype(original_unmap)>(
+        Arm64Hook::install(base + 0x5c3dcc0, unmap_code, reinterpret_cast<void*>(unmap_free)));
+    if (!original_unmap)
+        Managed::fail("collector unmap ABI");
+    Heap::collector_visible = true;
+    Heap::collector_fault_restore = true;
     const uint32_t callsite[] = {0xaa1303e0, 0xf9000aa8, 0xd63f0120};
     if (std::memcmp(reinterpret_cast<void*>(base + 0x5c02f58), callsite, sizeof(callsite)))
         Managed::fail("metadata pool ABI");
