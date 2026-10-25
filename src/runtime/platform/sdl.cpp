@@ -35,10 +35,8 @@ static EGLSurface surface;
 static EGLConfig config;
 static EGLint config_id;
 static EGLint framebuffer_encoding;
-static bool direct_presentation = false;
-static bool linear_backbuffer = false;
-static std::string surface_extensions;
 static int direct_interval = -999;
+static size_t direct_frames;
 static std::atomic<int> window_refs{1};
 static thread_local EGLint error = EGL_SUCCESS;
 static std::mutex display_mutex;
@@ -152,15 +150,18 @@ extern "C" void dave_graphics_init() {
                      std::make_pair(SDL_GL_DOUBLEBUFFER, 1)}) {
         if (host_SDL_GL_SetAttribute(item.first, item.second)) fail("SDL_GL_SetAttribute");
     }
-    direct_presentation = std::getenv("DAVE_DIRECT_PRESENTATION") != nullptr;
-    linear_backbuffer = direct_presentation && std::getenv("DAVE_LINEAR_BACKBUFFER");
-    if (direct_presentation && !linear_backbuffer && host_SDL_GL_SetAttribute(SDL_GL_FRAMEBUFFER_SRGB_CAPABLE, 1)) fail("request native sRGB window");
-    window = host_SDL_CreateWindow("DAVE THE DIVER", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
-                                  640, 480, SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN_DESKTOP);
-    if (!window) fail("SDL_CreateWindow");
-    updateDisplay();
-    bootstrap_context = host_SDL_GL_CreateContext(window);
+    for (int srgb : {1, 0}) {
+        if (host_SDL_GL_SetAttribute(SDL_GL_FRAMEBUFFER_SRGB_CAPABLE, srgb)) continue;
+        window = host_SDL_CreateWindow("DAVE THE DIVER", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
+                                      640, 480, SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN_DESKTOP);
+        if (!window) continue;
+        bootstrap_context = host_SDL_GL_CreateContext(window);
+        if (bootstrap_context) break;
+        host_SDL_DestroyWindow(window);
+        window = nullptr;
+    }
     if (!bootstrap_context) fail("SDL_GL_CreateContext");
+    updateDisplay();
     display = native<decltype(&eglGetCurrentDisplay)>("eglGetCurrentDisplay")();
     surface = native<decltype(&eglGetCurrentSurface)>("eglGetCurrentSurface")(EGL_DRAW);
     auto context = native<decltype(&eglGetCurrentContext)>("eglGetCurrentContext")();
@@ -188,23 +189,6 @@ extern "C" void dave_graphics_init() {
         encoding, gpu.glGetError(),
         native<decltype(&eglQueryString)>("eglQueryString")(display, EGL_EXTENSIONS));
     framebuffer_encoding = encoding;
-    if (direct_presentation && encoding != (linear_backbuffer ? GL_LINEAR : GL_SRGB)) fail("native window encoding");
-    if (linear_backbuffer) {
-        const char* extensions = native<decltype(&eglQueryString)>("eglQueryString")(display, EGL_EXTENSIONS);
-        if (!extensions) fail("query display extensions");
-        const std::string source = extensions;
-        for (size_t start = 0; start < source.size();) {
-            const auto stop = source.find(' ', start);
-            const auto token = source.substr(start, stop == std::string::npos ? stop : stop - start);
-            if (!token.empty() && token != "EGL_KHR_gl_colorspace") {
-                if (!surface_extensions.empty()) surface_extensions += ' ';
-                surface_extensions += token;
-            }
-            if (stop == std::string::npos) break;
-            start = stop + 1;
-        }
-        std::fprintf(stderr, "Linear display surface: EGL_KHR_gl_colorspace unavailable; native GL encoding=%x\n", encoding);
-    }
     if (host_SDL_GL_MakeCurrent(nullptr, nullptr)) fail("release bootstrap context");
 }
 
@@ -214,7 +198,6 @@ static EGLDisplay getDisplay(EGLNativeDisplayType requested) {
     return EGL_NO_DISPLAY;
 }
 static const char* queryString(EGLDisplay d, EGLint name) {
-    if (linear_backbuffer && d == display && name == EGL_EXTENSIONS) return surface_extensions.c_str();
     return native<decltype(&eglQueryString)>("eglQueryString")(d, name);
 }
 static EGLContext createContext(EGLDisplay d, EGLConfig c, EGLContext shared, const EGLint* attributes) {
@@ -275,10 +258,11 @@ static EGLSurface createWindowSurface(EGLDisplay d, EGLConfig c, EGLNativeWindow
         translated.push_back(item[1]);
     }
     translated.push_back(EGL_NONE);
-    if (linear_backbuffer && colorspace != EGL_GL_COLORSPACE_LINEAR_KHR) { error = EGL_BAD_MATCH; return EGL_NO_SURFACE; }
-    const bool direct = direct_presentation && direct_attributes &&
+    const bool direct = direct_attributes &&
         ((colorspace == EGL_GL_COLORSPACE_SRGB_KHR && framebuffer_encoding == GL_SRGB) ||
          (colorspace == EGL_GL_COLORSPACE_LINEAR_KHR && framebuffer_encoding == GL_LINEAR));
+    if (direct)
+        while (!presenters.empty()) destroyPresenter(presenters.begin()->first);
     auto created = direct ? directSurfaceToken() : native<decltype(&eglCreatePbufferSurface)>("eglCreatePbufferSurface")(d, c, translated.data());
     if (!created) return EGL_NO_SURFACE;
     if (!window_surface_lease.acquire()) fail("guest surface acquisition race");
@@ -288,7 +272,7 @@ static EGLSurface createWindowSurface(EGLDisplay d, EGLConfig c, EGLNativeWindow
     guest_colorspace = colorspace;
     guest_interval = 1;
     direct_interval = -999;
-    std::fprintf(stderr, "Created guest window surface=%p size=%dx%d colorspace=%x SDL=%p\n", created, width, height, colorspace, surface);
+    std::fprintf(stderr, "Created guest window surface=%p size=%dx%d colorspace=%x mode=%s SDL=%p\n", created, width, height, colorspace, direct ? "direct" : "copy", surface);
     return created;
 }
 static void surfaceBinding(bool current) {
@@ -314,7 +298,7 @@ static EGLBoolean makeCurrent(EGLDisplay d, EGLSurface draw, EGLSurface read, EG
     }
     const auto result = native<decltype(&eglMakeCurrent)>("eglMakeCurrent")(d, nativeSurface(draw), nativeSurface(read), context);
     if (result) surfaceBinding(binds_window);
-    else if (direct_presentation) {
+    else if (draw == directSurfaceToken() || read == directSurfaceToken()) {
         error = native<decltype(&eglGetError)>("eglGetError")();
         std::fprintf(stderr, "Direct makeCurrent failed tid=%ld draw=%p read=%p context=%p guest=%p SDL=%p error=%x lease=%d bindings=%zu\n", syscall(SYS_gettid), draw, read, context, guest_window_surface, surface, error, window_surface_lease.canBind(), window_surface_lease.bindingCount());
         _exit(90);
@@ -350,7 +334,8 @@ static EGLBoolean swapBuffers(EGLDisplay d, EGLSurface s) {
             std::fprintf(stderr, "SDL replaced display surface old=%p new=%p guest=%p\n", surface, current_surface, s);
             surface = current_surface;
         }
-        if (++presented_frames <= 3) std::fprintf(stderr, "Presented direct guest swap=%zu encoding=%x SDL=%p current=%p context=%p\n", presented_frames, framebuffer_encoding, surface, native<decltype(&eglGetCurrentSurface)>("eglGetCurrentSurface")(EGL_DRAW), native<decltype(&eglGetCurrentContext)>("eglGetCurrentContext")());
+        ++presented_frames;
+        if (++direct_frames <= 3) std::fprintf(stderr, "Presented direct guest swap=%zu encoding=%x SDL=%p current=%p context=%p\n", direct_frames, framebuffer_encoding, surface, native<decltype(&eglGetCurrentSurface)>("eglGetCurrentSurface")(EGL_DRAW), native<decltype(&eglGetCurrentContext)>("eglGetCurrentContext")());
         return EGL_TRUE;
     }
     return presentSurface(s, guest_width, guest_height, guest_colorspace == EGL_GL_COLORSPACE_SRGB_KHR, guest_interval, true) ? EGL_TRUE : EGL_FALSE;
