@@ -26,6 +26,7 @@
 #include "memory/unity.h"
 #include "graphics/runtime.h"
 #include "catalogue/runtime.h"
+#include "platform/unity_log.h"
 
 static void updateMemoryPressure() {
     static auto next = std::chrono::steady_clock::time_point{};
@@ -143,4 +144,5 @@ extern "C" void dave_jni_render(ManagedLookup lookup, void (*ready)(unsigned)) {
 extern "C" void dave_unity_memory_base(uintptr_t base) {
     UnityMemory::install(base);
     dave_graphics_native_install(base);
+    UnityLog::install(base);
 }

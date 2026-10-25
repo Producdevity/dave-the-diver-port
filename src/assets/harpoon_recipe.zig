@@ -1,5 +1,6 @@
 const std = @import("std");
 const bundle = @import("object_recipe.zig");
+// Input is the HUD bundle after layout and particle preparation.
 pub const Edit = struct { id: i64, class: i32, size: u32, parts: []const bundle.Part };
 pub const name = "2d89176e3c1ff855b792cf7922800ac1.bundle";
 pub const original_objects: usize = 17789;

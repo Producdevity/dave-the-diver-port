@@ -77,6 +77,13 @@ pub fn build(b: *std.Build) void {
     unity_memory_tests.linkLibC();
     unity_memory_tests.linkSystemLibrary("pthread");
     managed_test_step.dependOn(&b.addInstallArtifact(unity_memory_tests, .{}).step);
+    const unity_log_tests = b.addExecutable(.{ .name = "unity-log-test", .target = target, .optimize = .ReleaseSafe });
+    unity_log_tests.addCSourceFile(.{ .file = b.path("tests/unity_log_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
+    unity_log_tests.linkLibCpp();
+    unity_log_tests.linkLibC();
+    const unity_log_step = b.step("unity-log-tests", "Build native log binding tests");
+    unity_log_step.dependOn(&b.addInstallArtifact(unity_log_tests, .{}).step);
+    managed_test_step.dependOn(unity_log_step);
     const dependency_tests = b.addExecutable(.{ .name = "dependency-lifecycle-test", .target = target, .optimize = .ReleaseSafe });
     dependency_tests.addCSourceFile(.{ .file = b.path("tests/dependency_lifecycle_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
     dependency_tests.linkLibCpp();
