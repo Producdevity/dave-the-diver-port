@@ -1,10 +1,11 @@
 #include "../src/runtime/ui/pause.h"
 #include <cassert>
 
+
 struct Object { bool alive = true, active = true; };
 static Object owner, resource_type;
 static bool checkpoint_ready, settings_initialized;
-static unsigned checkpoints, popups, settings_calls;
+static unsigned checkpoints, popups, settings_calls, settings_starts;
 static void *popup_info;
 static std::map<uintptr_t, void *> roots;
 static uintptr_t next_handle;
@@ -80,6 +81,7 @@ static void settings(void *self, void *info) {
     ++settings_calls;
     popup_info = info;
 }
+static void settings_start(void *, void *) { ++settings_starts; }
 static void prepare() {
     owner.alive = true;
     PauseUI::State state{retain(&owner, false)};
@@ -93,6 +95,7 @@ int main() {
     PauseUI::memory_checkpoint = checkpoint;
     PauseUI::original_popup = popup;
     PauseUI::original_settings = settings;
+    PauseUI::original_settings_start = settings_start;
     prepare();
     PauseUI::poll(1);
     assert(checkpoints == 1 && !popups && roots.size() == 1);
@@ -133,6 +136,16 @@ int main() {
     settings_initialized = true;
     PauseUI::poll(63);
     assert(settings_calls == 3);
+    PauseUI::states.at(&owner).settings_weak = retain(&resource_type, false);
+    PauseUI::settings_start(&resource_type, nullptr);
+    assert(!settings_starts);
+    Object unrelated;
+    PauseUI::settings_start(&unrelated, nullptr);
+    assert(settings_starts == 1);
+    owner.alive = false;
+    PauseUI::settings_start(&resource_type, nullptr);
+    assert(settings_starts == 2);
+    owner.alive = true;
     PauseUI::shutdown();
     assert(roots.empty());
     prepare();

@@ -8,7 +8,7 @@ using namespace PhoneApps;
 static bool enabled;
 inline bool (*memory_checkpoint)();
 static void (*original_start)(void *, void *), (*original_popup)(void *, void *),
-    (*original_settings)(void *, void *);
+    (*original_settings)(void *, void *), (*original_settings_start)(void *, void *);
 struct State {
     uintptr_t weak;
     bool started = false;
@@ -16,10 +16,13 @@ struct State {
     bool requested = false;
     void *popup_info = nullptr;
     bool settings_requested = false, settings_loaded = false;
+    uintptr_t settings_weak = 0;
 };
 static std::map<void *, State> states;
 static void retire(State &s) {
     AssetLeases::release(s.dependency_lease);
+    if (auto setting = std::exchange(s.settings_weak, 0))
+        PhoneApps::release(setting);
     PhoneApps::release(s.weak);
     s.weak = 0;
 }
@@ -169,7 +172,12 @@ static void load_settings(void *self) {
     auto bundle = content_bundle();
     AssetLeases::Root bundle_root(bundle);
     auto go = clone_child(bundle, transform(self), children[12]);
-    set(self, "_settingAppPanel", PhoneApps::locate(transform(self), children[12].name, 3));
+    auto setting = PhoneApps::locate(transform(self), children[12].name, 3);
+    set(self, "_settingAppPanel", setting);
+    auto weak = api<uintptr_t (*)(void *, bool)>("il2cpp_gchandle_new_weakref")(setting, false);
+    if (!weak || states.at(self).settings_weak)
+        fail("pause settings identity");
+    states.at(self).settings_weak = weak;
     void *text_args[] = {go};
     call(method(type("Assembly-CSharp", "", "ObjectUtils"), "ResetTextAndFontInChildrens", 1),
          nullptr, text_args);
@@ -227,6 +235,15 @@ static void settings(void *self, void *info) {
     s.settings_requested = s.requested = true;
     s.popup_info = info;
 }
+static void settings_start(void *self, void *info) {
+    for (const auto &entry : states)
+        if (entry.second.settings_weak && PhoneApps::target(entry.second.settings_weak) == self &&
+            PhoneApps::alive(PhoneApps::target(entry.second.weak))) {
+            std::fprintf(stderr, "Pause settings keyboard preload omitted\n");
+            return;
+        }
+    original_settings_start(self, info);
+}
 static void install(Managed::Lookup resolve) {
     if (enabled || !states.empty())
         fail("pause installation order");
@@ -241,7 +258,10 @@ static void install(Managed::Lookup resolve) {
     const uint32_t settings_code[] = {0xf81e0ffe, 0xa9014ff4, 0x90036834, 0xaa0003f3};
     original_settings = reinterpret_cast<decltype(original_settings)>(
         Arm64Hook::install(base + 0x6f07e38, settings_code, reinterpret_cast<void *>(settings)));
-    if (!original_start || !original_popup || !original_settings)
+    const uint32_t settings_start_code[] = {0xd10183ff, 0xa90457fe, 0xa9054ff4, 0xd00360d4};
+    original_settings_start = reinterpret_cast<decltype(original_settings_start)>(
+        Arm64Hook::install(base + 0x6ff22c8, settings_start_code, reinterpret_cast<void *>(settings_start)));
+    if (!original_start || !original_popup || !original_settings || !original_settings_start)
         fail("pause native hook");
     enabled = true;
 }
