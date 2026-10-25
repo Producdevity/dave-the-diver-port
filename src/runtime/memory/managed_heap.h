@@ -22,10 +22,10 @@ template <class Store, class Collector = CollectorHook> struct Layout {
     static uint64_t word(uintptr_t address) {
         return __atomic_load_n(reinterpret_cast<const uint64_t*>(address), __ATOMIC_ACQUIRE);
     }
-    static uintptr_t header(uintptr_t block) {
+    static uintptr_t header(uintptr_t block, bool forward = true) {
         const auto arrays = base + 0xdc32dd0;
         const auto sentinel = word(arrays + 0xa8);
-        for (unsigned forward = 0; forward < 128; ++forward) {
+        for (unsigned step = 0; step < 128; ++step) {
             const auto key = block >> 22;
             auto index = word(arrays + 0x20e4e0 + (key & 2047) * 8);
             bool found = false;
@@ -46,6 +46,8 @@ template <class Store, class Collector = CollectorHook> struct Layout {
             auto result = word(index + ((block >> 12) & 1023) * 8);
             if (result > 4095)
                 return result;
+            if (!forward)
+                return 0;
             if (!result || result > block / 4096)
                 return 0;
             block -= result * 4096;

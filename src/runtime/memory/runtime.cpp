@@ -3,6 +3,7 @@
 #include "cache_policy.h"
 #include "code_residency_profile.h"
 #include "discard_free.h"
+#include "free_heap.h"
 #include "managed_heap.h"
 #include "metadata_cache.h"
 #include "type_query_hooks.h"
@@ -224,6 +225,27 @@ static MemoryCache::Scene scene;
 static unsigned current_frame;
 static CodeResidency::Set code_residency;
 static bool residency_attempted;
+static bool free_heap_checked;
+static uint64_t free_heap_generation;
+
+static void trim_free_heap(unsigned long available) {
+    if (available >= 128 * 1024 || !backend.managed_active() || !Collector::allowed() ||
+        Managed::api<bool (*)()>("il2cpp_gc_is_disabled")())
+        return;
+    const auto generation = Collector::completed.load(std::memory_order_acquire);
+    if (free_heap_checked && free_heap_generation == generation)
+        return;
+    const auto result = ManagedHeap::FreeHeap<Heap>::reclaim(
+        base, Managed::api<void (*)()>("il2cpp_stop_gc_world"),
+        Managed::api<void (*)()>("il2cpp_start_gc_world"), unmap_free);
+    if (!result.valid)
+        Managed::fail("free heap geometry");
+    free_heap_checked = true;
+    free_heap_generation = generation;
+    if (result.bytes)
+        std::fprintf(stderr, "Managed free heap gc=%llu blocks=%zu bytes=%zu resident_bytes=%zu\n",
+                     static_cast<unsigned long long>(generation), result.blocks, result.bytes, result.resident_bytes);
+}
 
 void install(Managed::Lookup lookup) {
     Managed::lookup = lookup;
@@ -233,6 +255,9 @@ void install(Managed::Lookup lookup) {
     const uint32_t unmap_code[] = {0xf81e0ffe, 0xa9014ff4, 0x90041048, 0xf9417d09};
     original_unmap = reinterpret_cast<decltype(original_unmap)>(
         Arm64Hook::install(base + 0x5c3dcc0, unmap_code, reinterpret_cast<void*>(unmap_free)));
+    const uint32_t unmap_flags[] = {0x39406748, 0x321f0108, 0x39006748};
+    if (std::memcmp(reinterpret_cast<void*>(base + 0x5c3dc84), unmap_flags, sizeof unmap_flags))
+        Managed::fail("collector free flags ABI");
     if (!original_unmap)
         Managed::fail("collector unmap ABI");
     Heap::collector_visible = true;
@@ -300,6 +325,8 @@ void poll(unsigned frame) {
         std::fprintf(stderr, "Code residency active=%d bytes=%zu budget=4194304\n", active, code_residency.bytes());
     }
     worker_loading.store(scene.changing || coordinator.loading(frame), std::memory_order_release);
+    if (frame % 6 == 0 && loading())
+        trim_free_heap(available);
 }
 
 void shutdown() {
@@ -327,6 +354,7 @@ bool reclaim_loading() {
         return false;
     backend.grow_managed();
     backend.repack_metadata();
+    trim_free_heap(available_memory());
     return true;
 }
 } // namespace MemoryRuntime

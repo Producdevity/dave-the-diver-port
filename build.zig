@@ -26,6 +26,11 @@ pub fn build(b: *std.Build) void {
     residency_tests.linkLibCpp();
     residency_tests.linkLibC();
     codec_test_step.dependOn(&b.addInstallArtifact(residency_tests, .{}).step);
+    const free_heap_tests = b.addExecutable(.{ .name = "free-heap-test", .target = target, .optimize = .ReleaseSafe });
+    free_heap_tests.addCSourceFile(.{ .file = b.path("tests/free_heap_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG" } });
+    free_heap_tests.linkLibCpp();
+    free_heap_tests.linkLibC();
+    codec_test_step.dependOn(&b.addInstallArtifact(free_heap_tests, .{}).step);
     const codec_tests = b.addExecutable(.{ .name = "page-codec-test", .target = target, .optimize = .ReleaseSafe });
     codec_tests.addCSourceFile(.{ .file = b.path("tests/page_codec_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
     addPageCodecSources(codec_tests, true);

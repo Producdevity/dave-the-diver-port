@@ -178,5 +178,18 @@ int main() {
     Heap::grow(lookup, true);
     assert(Store::count == count && Store::pages[2].state == 0 && Store::compressed == compressed);
     assert(Heap::Fresh::idle() && stops == starts && !stopped);
+    const auto first = heap + 60 * 4096, header = headers + 60 * 48;
+    auto index = Heap::word(arrays + 0x20e4e0 + ((first >> 22) & 2047) * 8);
+    put(header + 32, 3 * 4096);
+    for (size_t i = 1; i < 3; ++i) {
+        const auto address = first + i * 4096;
+        auto table = Heap::word(arrays + 0x20e4e0 + ((address >> 22) & 2047) * 8);
+        put(table + ((address >> 12) & 1023) * 8, 1);
+        assert(Heap::header(address) == header && Heap::eligible(address));
+        assert(!Heap::header(address, false));
+    }
+    assert(Heap::header(first, false) == header);
+    put(index + ((first >> 12) & 1023) * 8, 0);
+    assert(!Heap::header(first) && !Heap::header(first, false));
     std::puts("PASS guarded heap ABI, typed collector visibility, original callbacks, growth and bounded fresh pages");
 }
