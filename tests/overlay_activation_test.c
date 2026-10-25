@@ -25,7 +25,7 @@ static void* call(void* object, void* type, const char* name, int count, void** 
     assert(!type && !strcmp(name, "get_worldCamera") && !count && !arguments);
     return ((struct Canvas*)object)->camera;
 }
-static void retain_composite(void* camera) { assert(camera); retained++; }
+static void retain_overlay(void* camera) { assert(camera); retained++; }
 static void original_will_render(void* method) { assert(!method); render_calls++; }
 static void scaled_world_restore(void) { native_scaled_world_active = 0; scaled_restores++; }
 static void scaled_world_option(int on) { assert(on); native_scaled_world_active = 1; }

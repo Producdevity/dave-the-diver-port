@@ -38,6 +38,7 @@ static struct {
 } overlay_canvases[128];
 static unsigned overlay_count;
 static int overlay_slots[32];
+#include "overlay_references.h"
 static void remesh_overlay_text(void) {
     void* module = graphics_module("libil2cpp.so");
     API(void*, class_get_type, (void*));
@@ -78,8 +79,10 @@ static void remesh_overlay_text(void) {
     fprintf(stderr, "UI OVERLAY text_refreshed=%u failures=%d\n", refreshed, failures);
 }
 static void restore_ui_overlay(void) {
-    if (!overlay_count)
+    if (!overlay_count) {
+        release_overlay();
         return;
+    }
     overlay_mutating = 1;
     for (unsigned i = 0; i < overlay_count; i++)
         if (alive(overlay_canvases[i].canvas)) {
@@ -105,6 +108,7 @@ static void restore_ui_overlay(void) {
     overlay_count = 0;
     memset(overlay_slots, 0, sizeof overlay_slots);
     call(NULL, find_class("Canvas"), "ForceUpdateCanvases", 0, NULL);
+    release_overlay();
     overlay_mutating = 0;
     fprintf(stderr, "UI OVERLAY restored failures=%d\n", failures);
 }
@@ -266,7 +270,7 @@ static void overlay_ui_cameras(void) {
             break;
         }
     }
-    if (!roots || failures || overlay_count + composite_root_count > 192 || !valid || !overlay_renderers_owned()) {
+    if (!roots || failures || !valid || !overlay_renderers_owned()) {
         fprintf(stderr, "UI OVERLAY rejected before mutation roots=%d canvases=%u failures=%d\n", roots, overlay_count,
                 failures);
         overlay_count = 0;
@@ -278,7 +282,7 @@ static void overlay_ui_cameras(void) {
     overlay_mutating = 1;
     for (unsigned i = 0; i < overlay_count; i++) {
         void* c = overlay_canvases[i].canvas;
-        retain_composite(c);
+        retain_overlay(c);
         if (overlay_canvases[i].deferred)
             continue;
         int index = 0;

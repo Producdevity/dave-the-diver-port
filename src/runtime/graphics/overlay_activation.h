@@ -26,7 +26,7 @@ static void deferred_overlay_camera_assigned(void* canvas, void* previous, void*
                 return;
             if (overlay_canvases[i].root) {
                 if (camera)
-                    retain_composite(camera);
+            retain_overlay(camera);
                 overlay_revision++;
             } else if (overlay_controls_camera(previous) || overlay_controls_camera(camera))
                 overlay_revision++;

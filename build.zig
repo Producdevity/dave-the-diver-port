@@ -54,6 +54,10 @@ pub fn build(b: *std.Build) void {
     overlay_tests.addCSourceFile(.{ .file = b.path("tests/overlay_activation_test.c"), .flags = &.{ "-std=c11", "-O2", "-UNDEBUG" } });
     overlay_tests.linkLibC();
     render_scale_step.dependOn(&b.addInstallArtifact(overlay_tests, .{}).step);
+    const overlay_references_tests = b.addExecutable(.{ .name = "overlay-references-test", .target = target, .optimize = .ReleaseSafe });
+    overlay_references_tests.addCSourceFile(.{ .file = b.path("tests/overlay_references_test.c"), .flags = &.{ "-std=c11", "-O2", "-UNDEBUG" } });
+    overlay_references_tests.linkLibC();
+    render_scale_step.dependOn(&b.addInstallArtifact(overlay_references_tests, .{}).step);
     managed_test_step.dependOn(render_scale_step);
     const engine_tests = b.addExecutable(.{ .name = "engine-loop-test", .target = target, .optimize = .ReleaseSafe });
     engine_tests.addCSourceFile(.{ .file = b.path("tests/engine_loop_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
