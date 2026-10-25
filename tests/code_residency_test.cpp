@@ -45,7 +45,7 @@ int main() {
     const Range profile[] = {{0, 1, Source::unity}, {8192, 2, Source::unity}, {4096, 1, Source::metadata}};
     assert(!resident.acquire(nullptr, 0));
     for (auto invalid : {Range{1, 1, Source::unity}, Range{0, 0, Source::unity},
-                         Range{0, 1025, Source::unity}, Range{65536, 1, Source::unity},
+                         Range{0, 2049, Source::unity}, Range{65536, 1, Source::unity},
                          Range{0, 1, Source(255)}}) {
         assert(!resident.acquire(&invalid, 1) && !resident.bytes() && locked_kib() == 144);
     }
@@ -98,5 +98,5 @@ int main() {
     close(fd);
     close(metadata_fd);
     assert(!unlink(path.c_str()) && !unlink(metadata_path.c_str()) && !rmdir(directory));
-    std::puts("PASS code residency: immutable mappings, 4 MiB budget, alias rejection, repeated release and partial-failure rollback");
+    std::puts("PASS code residency: immutable mappings, 8 MiB budget, alias rejection, repeated release and partial-failure rollback");
 }

@@ -15,7 +15,7 @@ struct Range {
 
 class Set {
     struct Region { uintptr_t address; size_t bytes; };
-    static constexpr size_t page = 4096, max_pages = 1024;
+    static constexpr size_t page = 4096, max_pages = 2048;
     Region regions[max_pages]{};
     size_t count{}, locked{};
 

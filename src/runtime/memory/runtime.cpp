@@ -322,7 +322,7 @@ void poll(unsigned frame) {
         residency_attempted = true;
         const bool active = code_residency.acquire(CodeResidency::profile,
                                                    sizeof(CodeResidency::profile) / sizeof(CodeResidency::profile[0]));
-        std::fprintf(stderr, "Code residency active=%d bytes=%zu budget=4194304\n", active, code_residency.bytes());
+        std::fprintf(stderr, "Code residency active=%d bytes=%zu budget=8388608\n", active, code_residency.bytes());
     }
     worker_loading.store(scene.changing || coordinator.loading(frame), std::memory_order_release);
     if (frame % 6 == 0 && loading())
