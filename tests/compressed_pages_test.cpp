@@ -1,6 +1,7 @@
 #include "compressed_pages.h"
 #include "liveness_headers.h"
 #include <cassert>
+#include <chrono>
 #include <cstdio>
 #include <sys/wait.h>
 #include <thread>
@@ -182,7 +183,8 @@ static void storage() {
         storage_pages += Store::references[i] != 0;
     auto expected =
         ssize_t(count * 4096) -
-        ssize_t(storage_pages * 4096 + count * (sizeof(Store::Page) + 2 * sizeof(unsigned)));
+        ssize_t(storage_pages * 4096 + count * (sizeof(Store::Page) + 2 * sizeof(unsigned)) +
+                sizeof(Store::compressed_hints));
     assert(Store::saving() == expected);
     {
         Store::Guard guard;
@@ -549,6 +551,107 @@ static void indexed_words() {
     assert(Store::fault_restores == 0);
 }
 
+template <class Cache> static void check_membership() {
+    typename Cache::Guard lock;
+    size_t compressed = 0;
+    for (size_t i = 0; i < Cache::count; ++i)
+        if (Cache::pages[i].state.load() == 1) {
+            ++compressed;
+            assert(Cache::compressed_hints.possible(Cache::pages[i].address));
+        }
+    assert(Cache::compressed_hints.count() == compressed);
+}
+
+static void membership_collision() {
+    using Hints = CompressedPages::CompressedHints<Store::page_limit>;
+    auto memory = allocate(Hints::bucket_count * 2);
+    uintptr_t first = uintptr_t(memory), second = 0;
+    for (size_t i = 1; i < Hints::bucket_count * 2; ++i)
+        if (Hints::bucket(first) == Hints::bucket(uintptr_t(memory + i * 4096))) {
+            second = uintptr_t(memory + i * 4096);
+            break;
+        }
+    assert(second);
+    std::memset(reinterpret_cast<void*>(first), 0x35, 4096);
+    std::memset(reinterpret_cast<void*>(second), 0x65, 4096);
+    uintptr_t addresses[] = {first, second};
+    assert(Store::install(addresses, 2, eligible));
+    assert(Store::compress(0) && Store::compress(1));
+    check_membership<Store>();
+    assert(*reinterpret_cast<volatile unsigned char*>(first) == 0x35);
+    assert(Store::compressed_hints.count() == 1);
+    uint64_t word = 0;
+    assert(Store::read_cached_word(second + 128, word) && word == 0x6565656565656565ULL);
+    assert(Store::write_cached_word(second + 128, 0x123456789abcdef0ULL));
+    assert(*reinterpret_cast<volatile uint64_t*>(second + 128) == 0x123456789abcdef0ULL);
+    check_membership<Store>();
+    assert(!Store::compressed_hints.possible(first) && !Store::compressed_hints.possible(second));
+}
+
+static std::atomic<unsigned> racing_faults{0};
+static struct sigaction racing_handler;
+static void observe_racing_fault(int signal, siginfo_t* info, void* context) {
+    racing_faults.fetch_add(1, std::memory_order_relaxed);
+    racing_handler.sa_sigaction(signal, info, context);
+}
+template <bool Reject> struct RacingCodec {
+    inline static std::atomic<bool> entered{false}, resume{false};
+    static int compress(const char* input, char* output, int size, int capacity, bool cold,
+                        unsigned char& codec) {
+        entered.store(true, std::memory_order_release);
+        while (!resume.load(std::memory_order_acquire))
+            std::this_thread::yield();
+        if constexpr (Reject) {
+            assert(capacity >= size + 1);
+            output[0] = 0;
+            std::memcpy(output + 1, input, size);
+            codec = 0;
+            return size + 1;
+        }
+        return RunCodec::compress(input, output, size, capacity, cold, codec);
+    }
+    static int decode(const char* input, char* output, int size, int capacity, unsigned char codec) {
+        return RunCodec::decode(input, output, size, capacity, codec);
+    }
+};
+template <bool Reject> static void negative_read_race() {
+    using Codec = RacingCodec<Reject>;
+    using Cache = CompressedPages::Store<Codec, DecodeCounter, 4>;
+    Cache::deferred_protection = Store::deferred_protection;
+    auto memory = allocate(1);
+    std::memset(memory, 0x57, 4096);
+    uintptr_t address = uintptr_t(memory);
+    assert(Cache::install(&address, 1, eligible));
+    assert(!sigaction(SIGSEGV, nullptr, &racing_handler));
+    auto wrapper = racing_handler;
+    wrapper.sa_sigaction = observe_racing_fault;
+    assert(!sigaction(SIGSEGV, &wrapper, nullptr));
+    std::atomic<bool> negative{false};
+    bool compressed = false;
+    std::thread writer([&] { compressed = Cache::compress(0); });
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (!Codec::entered.load(std::memory_order_acquire)) {
+        assert(std::chrono::steady_clock::now() < deadline);
+        std::this_thread::yield();
+    }
+    std::thread reader([&] {
+        uint64_t value = 0xabcdef;
+        assert(!Cache::read_cached_word(address + 128, value) && value == 0xabcdef);
+        negative.store(true, std::memory_order_release);
+        assert(*reinterpret_cast<volatile uint64_t*>(memory + 128) == 0x5757575757575757ULL);
+    });
+    while (!negative.load(std::memory_order_acquire) || !racing_faults.load(std::memory_order_acquire)) {
+        assert(std::chrono::steady_clock::now() < deadline);
+        std::this_thread::yield();
+    }
+    Codec::resume.store(true, std::memory_order_release);
+    writer.join();
+    reader.join();
+    assert(compressed == !Reject && racing_faults.load() == 1);
+    check_membership<Cache>();
+    assert(!Cache::compressed_hints.possible(address));
+}
+
 int main() {
     setvbuf(stdout, nullptr, _IONBF, 0);
     const struct {
@@ -565,6 +668,9 @@ int main() {
         {"cached words, invalidation, permissions and root clearing", cached_words},
         {"indexed words, eviction, reordered ownership and writes", indexed_words},
         {"cold liveness headers and original mark writes", cached_liveness},
+        {"colliding compressed membership and tagged restoration", membership_collision},
+        {"negative cached read racing successful compression", negative_read_race<false>},
+        {"negative cached read racing rejected compression", negative_read_race<true>},
     };
     for (bool deferred : {false, true}) {
         for (auto test : tests) {
@@ -575,6 +681,7 @@ int main() {
             if (!child) {
                 Store::deferred_protection = deferred;
                 test.test();
+                check_membership<Store>();
                 _exit(0);
             }
             int status;

@@ -1,6 +1,7 @@
 #pragma once
 #include "restore_pages.h"
 #include "memory/refault_policy.h"
+#include "memory/compressed_hints.h"
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
@@ -43,6 +44,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
     inline static char* payload;
     static_assert(MaxPages && MaxPages <= UINT32_MAX / 4096);
     static constexpr size_t page_limit = MaxPages;
+    inline static CompressedHints<MaxPages> compressed_hints;
     inline static size_t count, capacity, used;
     inline static std::atomic<uintptr_t> first_address{0}, last_address{0};
     inline static int memory_fd = -1;
@@ -120,6 +122,8 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         const uintptr_t block = address & ~uintptr_t(4095);
         if (block < first_address.load(std::memory_order_acquire) ||
             block > last_address.load(std::memory_order_acquire))
+            return false;
+        if (address - block > 4088 || !compressed_hints.possible(block))
             return false;
         Guard lock;
         auto* decoded = find_decoded(block);
@@ -296,6 +300,8 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         if (origin == 1 && (!demand_restore_allowed || demand_restore_allowed()))
             refault_policy.demand_fault(page.address, page.compressed_ns, page.restored_ns);
         page.state.store(0, std::memory_order_release);
+        if (!compressed_hints.remove(page.address))
+            fail();
     }
     static void chain(int signal, siginfo_t* info, void* context) {
         if (previous.sa_handler != SIG_DFL && previous.sa_handler != SIG_IGN) {
@@ -333,6 +339,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         for (size_t i = 0; i < n; ++i)
             if (!addresses[i] || addresses[i] % 4096 || (i && addresses[i] <= addresses[i - 1]))
                 return false;
+        compressed_hints.clear();
         capacity = page_limit * 4096;
         count = n;
         eligible = valid;
@@ -531,6 +538,8 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         used += n;
         page.version = ++generation;
         page.compressed_ns = monotonic_ns();
+        if (!compressed_hints.add(page.address))
+            fail();
         page.state.store(1, std::memory_order_release);
         void* replaced =
             reinterpret_cast<void*>(syscall(SYS_mmap, reinterpret_cast<void*>(page.address), 4096, PROT_NONE,
@@ -654,6 +663,8 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
                     unreference(page);
                     clear_tags(page);
                     page.state.store(0, std::memory_order_release);
+                    if (!compressed_hints.remove(page.address))
+                        fail();
                 }
                 if (operation == SYS_munmap)
                     page.protection = 0;
@@ -730,7 +741,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         const size_t decoded_bytes = decoded_used ? (sizeof decoded_pages + 4095) & ~size_t(4095) : 0;
         return ssize_t(cold * 4096) -
                ssize_t(storage * 4096 + count * (sizeof(Page) + 2 * sizeof(unsigned)) + decoded_bytes +
-                       refault_policy.storage_bytes());
+                       refault_policy.storage_bytes() + sizeof compressed_hints);
     }
 };
 } // namespace CompressedPages
