@@ -165,6 +165,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         if (!active.load(std::memory_order_acquire) || (address & 7))
             return false;
         Guard lock;
+        read_snapshot.reset_admission();
         const auto block = address & ~uintptr_t(4095);
         const auto index = lower(block);
         if (index == count || pages[index].address != block || pages[index].state.load() != 1 ||

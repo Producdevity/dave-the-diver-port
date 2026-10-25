@@ -5,7 +5,7 @@
 
 namespace CompressedPages {
 class ReadSnapshot {
-    static constexpr unsigned words = 16;
+    static constexpr unsigned words = 512;
     static constexpr uintptr_t mask = words * sizeof(uint64_t) - 1;
     std::atomic<uint64_t> epoch{1}, published{0};
     std::atomic<uintptr_t> line{0};
@@ -19,6 +19,8 @@ public:
         epoch.fetch_add(1, std::memory_order_relaxed);
         std::atomic_thread_fence(std::memory_order_release);
     }
+
+    void reset_admission() { line.store(0, std::memory_order_relaxed); }
 
     bool read(uintptr_t address, uint64_t& value) const {
         if (address & 7)
@@ -39,7 +41,7 @@ public:
         if (address & 7)
             return;
         const auto target = address & ~mask;
-        // Isolated descriptor lookups should not copy an entire cache line.
+        // Isolated descriptor lookups should not copy an entire page.
         if (line.load(std::memory_order_relaxed) != target) {
             line.store(target, std::memory_order_relaxed);
             published.store(0, std::memory_order_release);
