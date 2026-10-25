@@ -48,7 +48,7 @@ template <class Backend> class Coordinator {
     explicit Coordinator(Backend& value) : backend(value) {}
     bool loading(unsigned frame) const { return window.active(frame); }
     void poll(unsigned frame, const Scene& scene, unsigned long available, std::chrono::steady_clock::time_point now) {
-        if (frame < 600)
+        if (frame < 30)
             return;
         if (frame % 6 == 0) {
             packing_allowed = false;

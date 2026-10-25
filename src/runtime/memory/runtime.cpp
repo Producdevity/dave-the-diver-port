@@ -1,6 +1,7 @@
 #include "managed_codec.h"
 #include "runtime.h"
 #include "cache_policy.h"
+#include "code_residency_profile.h"
 #include "managed_heap.h"
 #include "metadata_cache.h"
 #include "type_query_hooks.h"
@@ -213,14 +214,14 @@ static Backend backend;
 static MemoryCache::Coordinator<Backend> coordinator(backend);
 static MemoryCache::Scene scene;
 static unsigned current_frame;
+static CodeResidency::Set code_residency;
+static bool residency_attempted;
 
 void install(Managed::Lookup lookup) {
     Managed::lookup = lookup;
     Store::configure_refault_policy(true, ManagedHeap::CollectorHook::allowed);
     Store::set_refault_pressure(true);
     base = reinterpret_cast<uintptr_t>(Managed::api<void* (*)()>("il2cpp_init")) - 0x5bd45b4;
-    Heap::collector_visible = true;
-    Heap::collector_fault_restore = true;
     const uint32_t callsite[] = {0xaa1303e0, 0xf9000aa8, 0xd63f0120};
     if (std::memcmp(reinterpret_cast<void*>(base + 0x5c02f58), callsite, sizeof(callsite)))
         Managed::fail("metadata pool ABI");
@@ -247,7 +248,7 @@ void install(Managed::Lookup lookup) {
 
 void poll(unsigned frame) {
     current_frame = frame;
-    if (frame < 600)
+    if (frame < 30)
         return;
     static unsigned long available = std::numeric_limits<unsigned long>::max();
     if (frame % 6 == 0) {
@@ -259,7 +260,7 @@ void poll(unsigned frame) {
             scene.changing = *static_cast<bool*>(SceneObjects::unbox(
                 Managed::call(Managed::method(Managed::klass(loader), "get_IsChangingScene", 0), loader)));
         }
-        if (!backend.metadata_active() && frame % 30 == 0 && scene.known && !scene.changing) {
+        if (!backend.metadata_active() && scene.known && !scene.changing) {
             const auto manager =
                 Managed::type("UnityEngine.CoreModule", "UnityEngine.SceneManagement", "SceneManager");
             for (const char* name : {"DR_Title_Global", "DR_Lobby"}) {
@@ -277,11 +278,19 @@ void poll(unsigned frame) {
         available = available_memory();
     }
     coordinator.poll(frame, scene, available, std::chrono::steady_clock::now());
+    if (!residency_attempted && backend.metadata_active()) {
+        residency_attempted = true;
+        const bool active = code_residency.acquire(CodeResidency::profile,
+                                                   sizeof(CodeResidency::profile) / sizeof(CodeResidency::profile[0]));
+        std::fprintf(stderr, "Code residency active=%d bytes=%zu budget=4194304\n", active, code_residency.bytes());
+    }
     worker_loading.store(scene.changing || coordinator.loading(frame), std::memory_order_release);
 }
 
 void shutdown() {
     stop_cache_worker();
+    if (!code_residency.release())
+        Managed::fail("code residency release");
     const auto stats = Store::refault_stats();
     std::fprintf(stderr, "Managed refault policy tracked=%zu rapid=%llu deferred=%llu evicted=%llu pressure_bypasses=%llu\n",
                  stats.tracked, static_cast<unsigned long long>(stats.rapid_faults),

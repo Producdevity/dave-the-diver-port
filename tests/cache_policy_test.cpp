@@ -30,7 +30,7 @@ static auto time(unsigned milliseconds) { return Clock::time_point(std::chrono::
 static void startup_and_collector_ordering() {
     Backend backend;
     MemoryCache::Coordinator<Backend> policy(backend);
-    MemoryCache::Scene scene{true, false, true, false, 1};
+    MemoryCache::Scene scene{true, false, true, true, 1};
     policy.poll(570, scene, 256 * 1024, time(20000));
     assert(!backend.metadata && !backend.managed);
     scene.collector_disabled = true;
@@ -133,6 +133,25 @@ static void exhausted_recovery_backoff() {
     assert(backend.batches == 4);
 }
 
+static void early_startup_and_immediate_continue() {
+    Backend backend;
+    MemoryCache::Coordinator<Backend> policy(backend);
+    MemoryCache::Scene scene{true, false, true, false, 1};
+    policy.poll(24, scene, 256 * 1024, time(1000));
+    assert(!backend.metadata && !backend.managed);
+    policy.poll(30, scene, 256 * 1024, time(1100));
+    assert(backend.metadata && !backend.managed);
+    scene.startup_ready = false;
+    scene.changing = true;
+    policy.poll(36, scene, 128 * 1024, time(4000));
+    assert(backend.metadata && !backend.managed && backend.full == 1);
+    scene.changing = false;
+    policy.poll(60, scene, 256 * 1024, time(5000));
+    assert(!backend.managed);
+    policy.poll(66, scene, 256 * 1024, time(5600));
+    assert(backend.installs == 1);
+}
+
 static void reset_window() {
     MemoryCache::LoadingWindow window;
     window.observe(true, 1, 1000);
@@ -145,6 +164,7 @@ static void reset_window() {
 
 int main() {
     startup_and_collector_ordering();
+    early_startup_and_immediate_continue();
     loading_tail_and_growth_cadence();
     pressure_preserves_headroom_and_bounds_work();
     reset_window();
