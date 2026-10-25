@@ -2,17 +2,20 @@
 #include "pause_layout.h"
 #include "phone_apps.h"
 #include <map>
+#include <utility>
 namespace PauseUI {
 using namespace PhoneApps;
 static bool enabled;
 inline bool (*memory_checkpoint)();
-static void (*original_start)(void *, void *), (*original_popup)(void *, void *);
+static void (*original_start)(void *, void *), (*original_popup)(void *, void *),
+    (*original_settings)(void *, void *);
 struct State {
     uintptr_t weak;
     bool started = false;
     uintptr_t dependency_lease = 0;
     bool requested = false;
     void *popup_info = nullptr;
+    bool settings_requested = false, settings_loaded = false;
 };
 static std::map<void *, State> states;
 static void retire(State &s) {
@@ -75,12 +78,7 @@ static void bind(void *root, const PhoneApps::BindingSpec &b) {
     for (auto event : events)
         call(method(event_type, "DirtyPersistentCalls", 0), event);
 }
-static void load(void *self, State &s) {
-    AssetLeases::Root self_root(self);
-    if (!s.dependency_lease || !AssetLeases::ready(s.dependency_lease))
-        fail("pause dependencies not ready");
-    auto root = transform(self);
-    active(gameobject(self), false);
+static void *content_bundle() {
     auto bundle_type = type("UnityEngine.AssetBundleModule", "UnityEngine", "AssetBundle");
     auto all = call(method(bundle_type, "GetAllLoadedAssetBundles_Native", 0), nullptr);
     AssetLeases::Root bundle_roots(all);
@@ -97,37 +95,92 @@ static void load(void *self, State &s) {
     }
     if (!bundle)
         fail("pause content bundle missing");
+    return bundle;
+}
+static void *clone_child(void *bundle, void *root, const Child &child) {
+    auto bundle_type = type("UnityEngine.AssetBundleModule", "UnityEngine", "AssetBundle");
+    void *args[] = {PhoneApps::string(child.asset), boxedType(gameobject_type)};
+    auto prefab = call(signature(bundle_type, "LoadAsset", {"String", "Type"}), bundle, args);
+    if (!prefab)
+        fail("pause child asset");
+    bool world = false;
+    void *clone_args[] = {prefab, root, &world};
+    auto go = call(instantiate, nullptr, clone_args);
+    if (!go)
+        fail("pause child instance");
+    void *name_args[] = {PhoneApps::string(child.name)};
+    call(method(object_type, "set_name", 1), go, name_args);
+    return go;
+}
+static void settings_placeholder(void *self) {
+    auto go = api<void *(*)(void *)>("il2cpp_object_new")(gameobject_type);
+    AssetLeases::Root go_root(go);
+    void *name_args[] = {PhoneApps::string("SettingPanel_Popup")};
+    call(signature(gameobject_type, ".ctor", {"String"}), go, name_args);
+    // Awake requires the serialized children, so the placeholder stays inactive.
+    active(go, false);
+    auto tr = call(method(gameobject_type, "get_transform", 0), go);
+    bool world = false;
+    void *parent_args[] = {transform(self), &world};
+    call(signature(transform_type, "SetParent", {"Transform", "Boolean"}), tr, parent_args);
+    auto setting_type = type("Assembly-CSharp", "", "SettingAppPanel");
+    void *component_args[] = {boxedType(setting_type)};
+    auto setting = call(signature(gameobject_type, "AddComponent", {"Type"}), go, component_args);
+    if (!setting)
+        fail("deferred settings component");
+    set(self, "_settingAppPanel", setting);
+}
+static void load(void *self) {
+    AssetLeases::Root self_root(self);
+    auto root = transform(self);
+    active(gameobject(self), false);
+    auto bundle = content_bundle();
+    AssetLeases::Root bundle_root(bundle);
     std::vector<void *> added;
     for (const auto &child : children) {
-        void *args[] = {PhoneApps::string(child.asset), boxedType(gameobject_type)};
-        auto prefab = call(signature(bundle_type, "LoadAsset", {"String", "Type"}), bundle, args);
-        if (!prefab)
-            fail("pause child asset");
-        bool world = false;
-        void *clone_args[] = {prefab, root, &world};
-        auto go = call(instantiate, nullptr, clone_args);
-        if (!go)
-            fail("pause child instance");
-        void *name_args[] = {PhoneApps::string(child.name)};
-        call(method(object_type, "set_name", 1), go, name_args);
+        if (!std::strcmp(child.name, "SettingPanel_Popup")) {
+            settings_placeholder(self);
+            added.push_back(nullptr);
+            continue;
+        }
+        auto go = clone_child(bundle, root, child);
         added.push_back(go);
     }
     for (const auto &b : bindings)
-        bind(root, b);
+        if (std::strcmp(b.target, "SettingPanel_Popup"))
+            bind(root, b);
     for (size_t i = 0; i < added.size(); ++i)
-        active(added[i], children[i].active);
+        if (added[i])
+            active(added[i], children[i].active);
     call(method(klass(self), "Init", 0), self);
     void *text_args[] = {gameobject(self)};
     call(method(type("Assembly-CSharp", "", "ObjectUtils"), "ResetTextAndFontInChildrens", 1),
          nullptr, text_args);
     original_start(self, nullptr);
-    s.started = true;
-    if (memory_checkpoint)
-        memory_checkpoint();
     std::fprintf(stderr,
-                 "Pause content restored: %zu children, %zu bindings, original "
-                 "Start/Init complete\n",
-                 added.size(), std::size(bindings));
+                 "Pause content restored: %zu children, settings deferred, original Start/Init complete\n",
+                 added.size() - 1);
+}
+static void load_settings(void *self) {
+    auto placeholder = gameobject(read(self, "_settingAppPanel"));
+    AssetLeases::Root placeholder_root(placeholder);
+    void *rename_args[] = {PhoneApps::string("DeferredSettings")};
+    call(method(object_type, "set_name", 1), placeholder, rename_args);
+    auto bundle = content_bundle();
+    AssetLeases::Root bundle_root(bundle);
+    auto go = clone_child(bundle, transform(self), children[12]);
+    set(self, "_settingAppPanel", PhoneApps::locate(transform(self), children[12].name, 3));
+    void *text_args[] = {go};
+    call(method(type("Assembly-CSharp", "", "ObjectUtils"), "ResetTextAndFontInChildrens", 1),
+         nullptr, text_args);
+    auto group = component(go, type("UnityEngine.UIModule", "UnityEngine", "CanvasGroup"));
+    float hidden = 0;
+    void *alpha_args[] = {&hidden};
+    call(method(klass(group), "set_alpha", 1), group, alpha_args);
+    active(go, true);
+    void *destroy_args[] = {placeholder};
+    call(signature(object_type, "Destroy", {"Object"}), nullptr, destroy_args);
+    std::fprintf(stderr, "Pause settings content restored\n");
 }
 static void start(void *self, void *info) {
     initialize();
@@ -143,9 +196,10 @@ static void start(void *self, void *info) {
 }
 static void popup(void *self, void *info) {
     initialize();
-    if (!read(self, "ReturnLobbyPanel")) {
+    auto found = states.find(self);
+    if ((found != states.end() && found->second.requested) || !read(self, "ReturnLobbyPanel")) {
         auto &s = state(self);
-        if (!s.dependency_lease) {
+        if (!s.started && !s.dependency_lease) {
             s.dependency_lease = AssetLeases::begin("PortMaster/PauseDependencies");
             std::fprintf(stderr, "Pause dependencies requested\n");
         }
@@ -154,6 +208,24 @@ static void popup(void *self, void *info) {
         return;
     }
     original_popup(self, info);
+}
+static bool settings_ready(void *self) {
+    auto setting = read(self, "_settingAppPanel");
+    bool initialized = false;
+    api<void (*)(void *, void *, void *)>("il2cpp_field_get_value")(
+        setting, field(setting, "_initialized"), &initialized);
+    return initialized;
+}
+static void settings(void *self, void *info) {
+    auto found = states.find(self);
+    if (found == states.end() ||
+        (found->second.settings_loaded && !found->second.requested && settings_ready(self))) {
+        original_settings(self, info);
+        return;
+    }
+    auto &s = found->second;
+    s.settings_requested = s.requested = true;
+    s.popup_info = info;
 }
 static void install(Managed::Lookup resolve) {
     if (enabled || !states.empty())
@@ -166,36 +238,86 @@ static void install(Managed::Lookup resolve) {
         Arm64Hook::install(base + 0x6f076d8, start_code, reinterpret_cast<void *>(start)));
     original_popup = reinterpret_cast<decltype(original_popup)>(
         Arm64Hook::install(base + 0x6f078f8, popup_code, reinterpret_cast<void *>(popup)));
-    if (!original_start || !original_popup)
+    const uint32_t settings_code[] = {0xf81e0ffe, 0xa9014ff4, 0x90036834, 0xaa0003f3};
+    original_settings = reinterpret_cast<decltype(original_settings)>(
+        Arm64Hook::install(base + 0x6f07e38, settings_code, reinterpret_cast<void *>(settings)));
+    if (!original_start || !original_popup || !original_settings)
         fail("pause native hook");
     enabled = true;
 }
 static void poll(unsigned frame) {
     if (!enabled || states.empty())
         return;
-    for (auto it = states.begin(); it != states.end();) {
-        if (!it->second.requested && frame % 60) {
-            ++it;
+    std::vector<std::pair<void *, uintptr_t>> pending;
+    for (const auto &entry : states)
+        if (entry.second.requested || frame % 60 == 0)
+            pending.emplace_back(entry.first, entry.second.weak);
+    for (const auto &entry : pending) {
+        auto key = entry.first;
+        auto weak = entry.second;
+        auto current = [&]() -> State * {
+            auto found = states.find(key);
+            return found != states.end() && found->second.weak == weak ? &found->second : nullptr;
+        };
+        auto s = current();
+        if (!s)
+            continue;
+        auto owner = PhoneApps::target(weak);
+        if (!PhoneApps::alive(owner)) {
+            auto dead = *s;
+            states.erase(key);
+            retire(dead);
             continue;
         }
-        auto owner = PhoneApps::target(it->second.weak);
-        if (PhoneApps::alive(owner)) {
-            auto &s = it->second;
-            if (s.requested && AssetLeases::ready(s.dependency_lease)) {
-                if (memory_checkpoint && !memory_checkpoint()) {
-                    ++it;
-                    continue;
-                }
-                s.requested = false;
-                load(owner, s);
-                original_popup(owner, s.popup_info);
-                s.popup_info = nullptr;
+        if (!s->requested)
+            continue;
+        AssetLeases::Root owner_root(owner);
+        if (s->settings_requested &&
+            !*static_cast<bool *>(AssetLeases::unbox(call(method(gameobject_type, "get_activeInHierarchy", 0),
+                                                        gameobject(owner))))) {
+            s->requested = s->settings_requested = false;
+            s->popup_info = nullptr;
+            if (s->settings_loaded)
+                active(gameobject(read(owner, "_settingAppPanel")), false);
+            continue;
+        }
+        if (!s->started || (s->settings_requested && !s->settings_loaded)) {
+            if (!AssetLeases::ready(s->dependency_lease) || (memory_checkpoint && !memory_checkpoint()))
+                continue;
+            const bool setting = s->settings_requested;
+            if (setting)
+                load_settings(owner);
+            else
+                load(owner);
+            s = current();
+            if (!s)
+                continue;
+            if (setting)
+                s->settings_loaded = true;
+            else
+                s->started = true;
+            continue;
+        }
+        if (s->settings_requested) {
+            if (!settings_ready(owner)) {
+                auto go = gameobject(read(owner, "_settingAppPanel"));
+                if (!*static_cast<bool *>(AssetLeases::unbox(call(method(gameobject_type, "get_activeSelf", 0), go))))
+                    active(go, true);
+                continue;
             }
-            ++it;
-            continue;
         }
-        retire(it->second);
-        it = states.erase(it);
+        if (memory_checkpoint && !memory_checkpoint())
+            continue;
+        s = current();
+        if (!s)
+            continue;
+        s->requested = false;
+        auto info = std::exchange(s->popup_info, nullptr);
+        const bool setting = std::exchange(s->settings_requested, false);
+        if (setting)
+            original_settings(owner, info);
+        else
+            original_popup(owner, info);
     }
 }
 static void shutdown() {

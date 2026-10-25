@@ -99,6 +99,11 @@ pub fn build(b: *std.Build) void {
     dependency_tests.linkLibCpp();
     dependency_tests.linkLibC();
     managed_test_step.dependOn(&b.addInstallArtifact(dependency_tests, .{}).step);
+    const pause_tests = b.addExecutable(.{ .name = "pause-lifecycle-test", .target = target, .optimize = .ReleaseSafe });
+    pause_tests.addCSourceFile(.{ .file = b.path("tests/pause_lifecycle_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
+    pause_tests.linkLibCpp();
+    pause_tests.linkLibC();
+    managed_test_step.dependOn(&b.addInstallArtifact(pause_tests, .{}).step);
     const managed_scene_tests = b.addExecutable(.{ .name = "scene-test", .target = target, .optimize = .ReleaseSafe });
     managed_scene_tests.addCSourceFiles(.{ .files = &.{ "tests/scene_test.cpp", "tests/scene_state_peer.cpp" }, .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
     managed_scene_tests.linkLibCpp();
