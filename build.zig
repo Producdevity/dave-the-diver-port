@@ -286,6 +286,8 @@ pub fn build(b: *std.Build) void {
     const native_asset_tests = b.addTest(.{ .root_source_file = b.path("src/assets/native.zig"), .target = b.graph.host });
     test_step.dependOn(&b.addRunArtifact(native_asset_tests).step);
     const resource_module = b.createModule(.{ .root_source_file = b.path("src/runtime/resources.zig") });
+    const controller_ui_tests = b.addTest(.{ .root_source_file = b.path("src/assets/controller_ui.zig"), .target = b.graph.host });
+    test_step.dependOn(&b.addRunArtifact(controller_ui_tests).step);
     const resource_tests = b.addTest(.{ .root_source_file = b.path("tests/resources_test.zig"), .target = b.graph.host });
     resource_tests.root_module.addImport("resources", resource_module);
     resource_tests.linkLibC();

@@ -79,7 +79,7 @@ class SetupTest(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(contents)
         (destination / ".portmaster-prepared").write_text(
-            "DAVE THE DIVER Android 1.0.41; asset recipe 3\n"
+            "DAVE THE DIVER Android 1.0.41; asset recipe 5\n"
         )
 
     def snapshot(self, directory):
@@ -187,7 +187,7 @@ class SetupTest(unittest.TestCase):
                                     capture_output=True, text=True, timeout=30)
             self.assertIn("IncompleteSetup", result.stdout)
         (self.output / ".portmaster-prepared").write_text(
-            "DAVE THE DIVER Android 1.0.41; asset recipe 3\n")
+            "DAVE THE DIVER Android 1.0.41; asset recipe 5\n")
         result = subprocess.run([BINARY, "--check", str(self.output)],
                                 capture_output=True, text=True, timeout=30)
         self.assertIn("MissingAssetPack", result.stdout)
