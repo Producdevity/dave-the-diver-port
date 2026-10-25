@@ -21,6 +21,7 @@
 #include "ui/phone_viewport.h"
 #include "ui/restaurant.h"
 #include "ui/mission.h"
+#include "ui/harpoon.h"
 #include "memory/runtime.h"
 #include "memory/unity.h"
 #include "graphics/runtime.h"
@@ -83,6 +84,7 @@ extern "C" void dave_jni_render(ManagedLookup lookup, void (*ready)(unsigned)) {
     SceneEffects::install(lookup, prepared_root.c_str());
     RestaurantUI::install(lookup);
     MissionUI::install(lookup);
+    HarpoonUI::install(lookup, dave_android_asset_root());
     struct Backend {
         ManagedLookup lookup;
         void (*ready)(unsigned);

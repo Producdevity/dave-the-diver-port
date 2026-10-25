@@ -64,6 +64,7 @@ pub fn prepare(directory: std.fs.Dir) !void {
         }
     }.lessThan);
     try patch(directory, "assets/aa/Android/" ++ layout.hud_name, layout.hud_hash, &hud_changes, false);
+    try @import("harpoon.zig").prepare(directory);
     try patch(directory, "assets/aa/Android/" ++ layout.inventory_name, layout.inventory_hash, &layout.inventory_changes, false);
     try @import("pause.zig").prepare(directory);
     try patch(directory, "assets/aa/Android/" ++ layout.restaurant_menu_name, layout.restaurant_menu_hash, &layout.restaurant_menu_changes, false);
