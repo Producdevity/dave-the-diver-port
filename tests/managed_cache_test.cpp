@@ -44,6 +44,27 @@ static bool eligible(uintptr_t) {
 static uint64_t expected(size_t page, size_t word) {
     return (uint64_t(page + 1) << 32) | (word % 251);
 }
+template<class Cache> static void check_payload_accounting() {
+    std::vector<unsigned> references(Cache::page_limit);
+    typename Cache::Guard lock;
+    size_t encoded = 0, occupied = 0;
+    for (size_t i = 0; i < Cache::count; ++i) {
+        const auto& page = Cache::pages[i];
+        if (page.state.load() != 1)
+            continue;
+        assert(page.length && page.offset + size_t(page.length) <= Cache::used);
+        encoded += page.length;
+        for (size_t j = page.offset / 4096; j <= (page.offset + page.length - 1) / 4096; ++j)
+            ++references[j];
+    }
+    for (size_t i = 0; i < Cache::page_limit; ++i) {
+        assert(Cache::references[i] == references[i]);
+        occupied += references[i] != 0;
+    }
+    assert(Cache::live_encoded == encoded && Cache::payload_pages == occupied);
+    assert(Cache::fragmentation_bytes_locked() == occupied * 4096 - ((encoded + 4095) & ~size_t(4095)));
+}
+
 void managed_fixture() {
     assert(ColdManagedCodec::initialize());
     constexpr size_t count = 8192;
@@ -62,6 +83,7 @@ void managed_fixture() {
         assert(Store::compress(i));
         assert(Store::pages[i].codec == 0);
     }
+    check_payload_accounting<Store>();
     const auto original = Store::saving();
     uint64_t first = data[0];
     assert(first == expected(0, 0));
@@ -78,6 +100,7 @@ void managed_fixture() {
         Store::Guard lock;
         Store::compact_locked();
     }
+    check_payload_accounting<Store>();
     const auto strong = Store::saving();
     assert(strong > original + ColdManagedCodec::workspace_bytes + 1024 * 1024);
     assert(Store::upgraded_pages == count - 1);
@@ -428,10 +451,77 @@ static void discard_free_extent() {
     std::puts("PASS free extent discard: mixed cached/resident/untracked pages, zero decompressions, live boundaries and reuse");
 }
 
+static void packing_threshold() {
+    using Cache = CompressedPages::Store<CountedCodec, CompressedPages::NoRestoreScope, 512>;
+    constexpr size_t count = 256, bytes = count * 4096;
+    auto data = static_cast<unsigned char*>(mmap(nullptr, bytes, PROT_READ | PROT_WRITE,
+                                                 MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+    assert(data != MAP_FAILED);
+    std::vector<unsigned char> original(bytes);
+    uintptr_t addresses[count];
+    for (size_t i = 0; i < count; ++i) {
+        addresses[i] = uintptr_t(data + i * 4096);
+        uint32_t random = 0x5a13d721u + i;
+        for (size_t j = 0; j < 1024; ++j) {
+            random ^= random << 13; random ^= random >> 17; random ^= random << 5;
+            original[i * 4096 + j] = random;
+        }
+        for (size_t j = 1024; j < 4096; ++j)
+            original[i * 4096 + j] = original[i * 4096 + j % 1024];
+    }
+    std::memcpy(data, original.data(), bytes);
+    assert(Cache::install(addresses, count, eligible));
+    for (size_t i = 0; i < count; ++i)
+        assert(Cache::compress(i));
+    const uint64_t changed = 0xf9317ace0048d1b2ULL;
+    assert(Cache::write_cached_word(addresses[0], changed));
+    std::memcpy(original.data(), &changed, sizeof changed);
+    check_payload_accounting<Cache>();
+    assert(Cache::write_cached_word(addresses[0], changed ^ 1));
+    assert(Cache::write_cached_word(addresses[0], changed));
+    check_payload_accounting<Cache>();
+    for (size_t i = 1; i < count; i += 2)
+        assert(data[i * 4096] == original[i * 4096]);
+    check_payload_accounting<Cache>();
+    {
+        Cache::Guard lock;
+        auto fragmentation = Cache::fragmentation_bytes_locked();
+        assert(fragmentation > 64 * 1024);
+        const auto used = Cache::used;
+        assert(!Cache::compact_if_fragmented_locked(fragmentation + 4096) && Cache::used == used);
+        assert(Cache::compact_if_fragmented_locked(fragmentation));
+        assert(Cache::used == Cache::live_encoded && !Cache::fragmentation_bytes_locked());
+    }
+    check_payload_accounting<Cache>();
+    assert(!std::memcmp(data, original.data(), bytes));
+    check_payload_accounting<Cache>();
+    {
+        Cache::Guard lock;
+        const auto used = Cache::used;
+        assert(used && !Cache::payload_pages && !Cache::live_encoded);
+        assert(!Cache::compact_if_fragmented_locked(1) && Cache::used == used);
+    }
+    bool reclaimed_offsets = false;
+    for (unsigned cycle = 0; cycle < 10; ++cycle) {
+        const auto before = Cache::used;
+        for (size_t i = 0; i < count; ++i)
+            assert(Cache::compress(i));
+        reclaimed_offsets |= Cache::used < before;
+        check_payload_accounting<Cache>();
+        assert(!std::memcmp(data, original.data(), bytes));
+        check_payload_accounting<Cache>();
+    }
+    assert(reclaimed_offsets);
+    assert(!Cache::memory_operation(SYS_munmap, data, bytes));
+    check_payload_accounting<Cache>();
+    std::puts("PASS payload accounting: packing threshold, discarded holes, word mutations and append capacity reuse");
+}
+
 int main() {
     managed_fixture();
     write_test();
     growth_test();
     range_miss_test();
     discard_free_extent();
+    packing_threshold();
 }

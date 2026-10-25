@@ -47,7 +47,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
     static constexpr size_t page_limit = MaxPages;
     inline static CompressedHints<MaxPages> compressed_hints;
     inline static ReadSnapshot read_snapshot;
-    inline static size_t count, capacity, used;
+    inline static size_t count, capacity, used, live_encoded, payload_pages;
     inline static std::atomic<uintptr_t> first_address{0}, last_address{0};
     inline static int memory_fd = -1;
     inline static bool (*eligible)(uintptr_t);
@@ -214,8 +214,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         if (used + size_t(length) > capacity)
             fail();
         std::memcpy(payload + used, packed, length);
-        for (size_t j = used / 4096; j <= (used + length - 1) / 4096; ++j)
-            ++references[j];
+        reference_payload(used, length);
         unreference(page);
         page.offset = used;
         page.length = length;
@@ -273,13 +272,33 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         }
         return a;
     }
+    static void reference_payload(size_t offset, size_t length) {
+        live_encoded += length;
+        for (size_t j = offset / 4096; j <= (offset + length - 1) / 4096; ++j)
+            if (!references[j]++)
+                ++payload_pages;
+    }
+    static size_t fragmentation_bytes_locked() {
+        return payload_pages * 4096 - ((live_encoded + 4095) & ~size_t(4095));
+    }
+    static bool compact_if_fragmented_locked(size_t minimum) {
+        if (fragmentation_bytes_locked() < minimum)
+            return false;
+        compact_locked();
+        return true;
+    }
     static void unreference(Page& page) {
+        if (live_encoded < page.length)
+            fail();
+        live_encoded -= page.length;
         size_t first = page.offset / 4096, last = (page.offset + page.length - 1) / 4096;
         for (size_t j = first; j <= last; ++j) {
             if (!references[j])
                 fail();
-            if (!--references[j] && syscall(SYS_madvise, payload + j * 4096, 4096, MADV_DONTNEED))
-                fail();
+            if (!--references[j]) {
+                if (!payload_pages-- || syscall(SYS_madvise, payload + j * 4096, 4096, MADV_DONTNEED))
+                    fail();
+            }
         }
     }
     static void restore(Page& page, unsigned origin = 2) {
@@ -350,6 +369,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         compressed_hints.clear();
         capacity = page_limit * 4096;
         count = n;
+        used = live_encoded = payload_pages = 0;
         eligible = valid;
         pages = static_cast<Page*>(mmap(nullptr, page_limit * sizeof(Page), PROT_READ | PROT_WRITE,
                                         MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
@@ -455,6 +475,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
                 order[n++] = i;
         std::sort(order, order + n, [](unsigned a, unsigned b) { return pages[a].offset < pages[b].offset; });
         std::memset(references, 0, page_limit * sizeof(unsigned));
+        live_encoded = payload_pages = 0;
         size_t destination = 0, old = (used + 4095) / 4096 * 4096;
         for (size_t i = 0; i < n; ++i) {
             auto& p = pages[order[i]];
@@ -462,8 +483,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
                 fail();
             std::memmove(payload + destination, payload + p.offset, p.length);
             p.offset = destination;
-            for (size_t j = destination / 4096; j <= (destination + p.length - 1) / 4096; ++j)
-                ++references[j];
+            reference_payload(destination, p.length);
             destination += p.length;
         }
         used = destination;
@@ -541,8 +561,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         page.codec = codec;
         std::memcpy(payload + used, packed, n);
         page.cold_checked = cold_ns != 0;
-        for (size_t j = used / 4096; j <= (used + n - 1) / 4096; ++j)
-            ++references[j];
+        reference_payload(used, n);
         used += n;
         page.version = ++generation;
         page.compressed_ns = monotonic_ns();
@@ -586,8 +605,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         const unsigned next = used;
         const auto saved = page.length - n;
         std::memcpy(payload + next, packed, n);
-        for (size_t j = next / 4096; j <= (next + n - 1) / 4096; ++j)
-            ++references[j];
+        reference_payload(next, n);
         unreference(page);
         page.offset = next;
         page.length = n;

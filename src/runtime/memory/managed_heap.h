@@ -151,7 +151,7 @@ template <class Store, class Collector = CollectorHook> struct Layout {
             Store::compress(i);
         {
             typename Store::Guard lock;
-            Store::compact_locked();
+            Store::compact_if_fragmented_locked(1024 * 1024);
         }
     }
     using CollectorRepack = CollectorCache::Repack<Store>;
@@ -196,11 +196,13 @@ template <class Store, class Collector = CollectorHook> struct Layout {
         }
         if (fresh_only && !Fresh::schedule(addresses.data() + old, addresses.size() - old))
             Managed::fail("managed fresh queue busy");
-        std::sort(addresses.begin(), addresses.end());
-        addresses.erase(std::unique(addresses.begin(), addresses.end()), addresses.end());
-        size_t added = 0;
-        if (!Store::extend(addresses.data(), addresses.size(), added))
-            Managed::fail("managed growth extension");
+        if (addresses.size() != old) {
+            std::sort(addresses.begin(), addresses.end());
+            addresses.erase(std::unique(addresses.begin(), addresses.end()), addresses.end());
+            size_t added = 0;
+            if (!Store::extend(addresses.data(), addresses.size(), added))
+                Managed::fail("managed growth extension");
+        }
         start();
         if (!fresh_only)
             repack();

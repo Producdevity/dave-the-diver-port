@@ -12,7 +12,7 @@ struct Store {
     };
     struct Guard {};
     inline static Page pages[128];
-    inline static size_t count = 0, compressed = 0, restored = 0;
+    inline static size_t count = 0, compressed = 0, restored = 0, extensions = 0;
     inline static std::atomic<bool> active{false};
     inline static bool deferred_protection = false;
     inline static bool (*eligible)(uintptr_t);
@@ -43,8 +43,9 @@ struct Store {
         assert(page.state.exchange(0) == 1);
         ++restored;
     }
-    static void compact_locked() {}
+    static bool compact_if_fragmented_locked(size_t minimum) { assert(minimum == 1024 * 1024); return false; }
     static bool extend(const uintptr_t* input, size_t length, size_t& added) {
+        ++extensions;
         assert(length >= count && length <= page_limit);
         for (size_t i = 0; i < count; ++i)
             assert(input[i] == pages[i].address);
@@ -171,7 +172,9 @@ int main() {
     const auto count = Store::count;
     auto compressed = Store::compressed;
     Store::restore(Store::pages[1]);
+    auto extensions = Store::extensions;
     Heap::grow(lookup);
+    assert(Store::extensions == extensions);
     assert(Store::count == count && Store::pages[1].state == 1 && Store::compressed == compressed + 1);
     compressed = Store::compressed;
     Store::restore(Store::pages[2]);
