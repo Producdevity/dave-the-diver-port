@@ -184,7 +184,7 @@ static void storage() {
     auto expected =
         ssize_t(count * 4096) -
         ssize_t(storage_pages * 4096 + count * (sizeof(Store::Page) + 2 * sizeof(unsigned)) +
-                sizeof(Store::compressed_hints));
+                sizeof(Store::compressed_hints) + sizeof(Store::read_snapshot));
     assert(Store::saving() == expected);
     {
         Store::Guard guard;
@@ -512,6 +512,65 @@ static void cached_words() {
         for (char byte : page.bytes)
             assert(byte == 0);
     }
+    assert(!Store::read_snapshot.read(uintptr_t(data + 128), value));
+}
+
+static void snapshot_words() {
+    auto* data = allocate(2);
+    std::memset(data, 0x2a, 8192);
+    uintptr_t addresses[]{uintptr_t(data), uintptr_t(data + 4096)};
+    assert(Store::install(addresses, 2, eligible));
+    assert(Store::compress(0) && Store::compress(1));
+    uint64_t value;
+    for (size_t offset = 0; offset < 8192; offset += 8) {
+        assert(Store::read_cached_word(uintptr_t(data + offset), value));
+        assert(value == 0x2a2a2a2a2a2a2a2aULL);
+    }
+    assert(Store::read_cached_word(uintptr_t(data + 127), value));
+    assert(value == 0x2a2a2a2a2a2a2a2aULL);
+    assert(Store::write_cached_word(addresses[0], 0));
+    assert(Store::read_cached_word(addresses[0], value) && value == 0);
+    assert(Store::write_cached_word(addresses[0], 1));
+    assert(Store::read_cached_word(addresses[0], value) && value == 1);
+    assert(Store::read_cached_word(addresses[0] + 8, value) && value == 0x2a2a2a2a2a2a2a2aULL);
+    assert(Store::write_cached_word(addresses[0], 0));
+    std::atomic<unsigned> completed{0};
+    std::atomic<bool> ready{false}, done{false};
+    std::thread readers[4];
+    for (auto& reader : readers)
+        reader = std::thread([&] {
+            while (!ready.load(std::memory_order_acquire)) {}
+            do {
+                const auto before = completed.load(std::memory_order_acquire);
+                uint64_t observed;
+                assert(Store::read_cached_word(addresses[0], observed));
+                assert(observed >= before && observed <= 3000);
+                assert(Store::read_cached_word(addresses[1], observed));
+                assert(observed == 0x2a2a2a2a2a2a2a2aULL);
+            } while (!done.load(std::memory_order_acquire));
+        });
+    ready.store(true, std::memory_order_release);
+    for (unsigned i = 1; i <= 3000; ++i) {
+        assert(Store::write_cached_word(addresses[0], i));
+        completed.store(i, std::memory_order_release);
+    }
+    done.store(true, std::memory_order_release);
+    for (auto& reader : readers)
+        reader.join();
+    assert(Store::read_cached_word(addresses[0], value) && value == 3000);
+    {
+        Store::Guard lock;
+    }
+    assert(!Store::read_snapshot.read(addresses[0], value));
+    assert(Store::read_cached_word(addresses[0], value) && value == 3000);
+    assert(!Store::memory_operation(SYS_madvise, data, 4096, MADV_DONTNEED));
+    assert(!Store::read_cached_word(addresses[0], value));
+    assert(data[0] == 0);
+    assert(Store::compress(0));
+    assert(Store::read_cached_word(addresses[0], value) && value == 0);
+    assert(!Store::memory_operation(SYS_munmap, data, 8192));
+    assert(!Store::read_cached_word(addresses[0], value));
+    Store::clear_cached_words();
 }
 
 static void indexed_words() {
@@ -666,6 +725,7 @@ int main() {
         {"growth beyond 128 MiB and configured capacity", expanded_growth},
         {"deferred protection and original write barriers", deferred_barrier},
         {"cached words, invalidation, permissions and root clearing", cached_words},
+        {"read snapshots, concurrent publications, tagged writes and mapping reuse", snapshot_words},
         {"indexed words, eviction, reordered ownership and writes", indexed_words},
         {"cold liveness headers and original mark writes", cached_liveness},
         {"colliding compressed membership and tagged restoration", membership_collision},

@@ -2,6 +2,7 @@
 #include "restore_pages.h"
 #include "memory/refault_policy.h"
 #include "memory/compressed_hints.h"
+#include "memory/compressed_reads.h"
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
@@ -45,6 +46,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
     static_assert(MaxPages && MaxPages <= UINT32_MAX / 4096);
     static constexpr size_t page_limit = MaxPages;
     inline static CompressedHints<MaxPages> compressed_hints;
+    inline static ReadSnapshot read_snapshot;
     inline static size_t count, capacity, used;
     inline static std::atomic<uintptr_t> first_address{0}, last_address{0};
     inline static int memory_fd = -1;
@@ -125,6 +127,8 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
             return false;
         if (address - block > 4088 || !compressed_hints.possible(block))
             return false;
+        if (read_snapshot.read(address, value))
+            return true;
         Guard lock;
         auto* decoded = find_decoded(block);
         const size_t i = decoded && decoded->index < count && pages[decoded->index].address == block
@@ -152,6 +156,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         }
         decoded->index = i;
         std::memcpy(&value, decoded->bytes + (address - block), sizeof value);
+        read_snapshot.publish(address, decoded->bytes);
         return true;
     }
 
@@ -226,6 +231,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         Guard lock;
         std::memset(decoded_pages, 0, decoded_populated * sizeof decoded_pages[0]);
         std::memset(decoded_index, 0, sizeof decoded_index);
+        read_snapshot.clear();
         next_decoded = 0;
         decoded_populated = 0;
         decoded_used = true;
@@ -247,6 +253,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
                 fail();
             while (gate.test_and_set(std::memory_order_acquire))
                 syscall(SYS_sched_yield);
+            read_snapshot.invalidate();
         }
         ~Guard() {
             gate.clear(std::memory_order_release);
@@ -741,7 +748,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         const size_t decoded_bytes = decoded_used ? (sizeof decoded_pages + 4095) & ~size_t(4095) : 0;
         return ssize_t(cold * 4096) -
                ssize_t(storage * 4096 + count * (sizeof(Page) + 2 * sizeof(unsigned)) + decoded_bytes +
-                       refault_policy.storage_bytes() + sizeof compressed_hints);
+                       refault_policy.storage_bytes() + sizeof compressed_hints + sizeof read_snapshot);
     }
 };
 } // namespace CompressedPages
