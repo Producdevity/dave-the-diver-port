@@ -23,6 +23,7 @@
 #include "ui/mission.h"
 #include "ui/harpoon.h"
 #include "memory/runtime.h"
+#include "memory/cache_policy.h"
 #include "memory/unity.h"
 #include "graphics/runtime.h"
 #include "catalogue/runtime.h"
@@ -77,8 +78,8 @@ extern "C" void dave_jni_render(ManagedLookup lookup, void (*ready)(unsigned)) {
     PauseUI::install(lookup);
     PauseUI::memory_checkpoint = MemoryRuntime::reclaim_loading;
     FishResidency::loading_memory_checkpoint = MemoryRuntime::reclaim_loading;
-    FishResidency::loading_checkpoint_allowed = [](bool changing, unsigned long) {
-        return changing || MemoryRuntime::loading();
+    FishResidency::loading_checkpoint_allowed = [](bool changing, unsigned long available) {
+        return MemoryCache::loading_checkpoint(changing, MemoryRuntime::loading(), available);
     };
     FishResidency::install(lookup, prepared_root.c_str());
     FishAsyncSpawn::install(lookup);

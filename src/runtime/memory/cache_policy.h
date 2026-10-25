@@ -49,6 +49,10 @@ class RecoveryScan {
     }
 };
 
+inline bool loading_checkpoint(bool changing, bool recently_loading, unsigned long available) {
+    return changing || (recently_loading && available < 96UL * 1024);
+}
+
 inline size_t metadata_target(unsigned long available, bool recovering) {
     if (available < 96UL * 1024)
         return 72UL * 1024 * 1024;

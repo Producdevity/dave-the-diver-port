@@ -187,6 +187,18 @@ static void partial_sweep_backoff() {
     assert(backend.batches == 11);
 }
 
+static void loading_tail_reclamation() {
+    MemoryCache::LoadingWindow window;
+    window.observe(true, 1, 1000);
+    window.observe(false, 1, 1006);
+    assert(MemoryCache::loading_checkpoint(true, false, 159 * 1024));
+    assert(!MemoryCache::loading_checkpoint(false, window.active(1006), 159 * 1024));
+    assert(!MemoryCache::loading_checkpoint(false, window.active(1006), 96 * 1024));
+    assert(MemoryCache::loading_checkpoint(false, window.active(1006), 96 * 1024 - 1));
+    assert(!MemoryCache::loading_checkpoint(false, window.active(1030), 64 * 1024));
+    assert(MemoryCache::loading_checkpoint(true, window.active(1030), 159 * 1024));
+}
+
 static void reset_window() {
     MemoryCache::LoadingWindow window;
     window.observe(true, 1, 1000);
@@ -205,6 +217,7 @@ int main() {
     reset_window();
     partial_empty_sweeps();
     partial_sweep_backoff();
+    loading_tail_reclamation();
     exhausted_recovery_backoff();
     std::puts("PASS cache startup, collector ordering, loading growth and bounded pressure recovery");
 }
