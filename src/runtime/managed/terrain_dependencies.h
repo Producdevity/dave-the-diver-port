@@ -9,7 +9,7 @@ struct Lease {
     std::vector<uintptr_t> bundles;
 };
 inline bool collect_pending;
-inline bool (*before_canvas_allocation)();
+inline bool (*memory_checkpoint)();
 inline std::vector<Lease> leases;
 inline void *unbox(void *o) { return AssetLeases::unbox(o); }
 inline bool boolean(void *o) { return *static_cast<bool *>(unbox(o)); }
@@ -111,6 +111,8 @@ inline bool prepare_navigation() {
         auto operation = SceneObjects::target(navigation_collection);
         if (!boolean(call(method(klass(operation), "get_isDone", 0), operation)))
             return false;
+        if (memory_checkpoint && !memory_checkpoint())
+            return false;
         SceneObjects::release(navigation_collection);
         navigation_collection = 0;
         return true;
@@ -126,22 +128,10 @@ inline bool prepare_navigation() {
         fail("terrain navigation collection");
     return false;
 }
-inline bool prepare_canvas() {
-    static bool waiting;
-    const bool ready = prepare_navigation();
-    if (!ready && !waiting)
-        waiting = true;
-    if (ready && waiting) {
-        if (before_canvas_allocation && !before_canvas_allocation())
-            return false;
-        waiting = false;
-    }
-    return ready;
-}
 inline void install() {
     SceneWindow::before_navigation = prepare_navigation;
     InstanceDependencies::before_collection = before_canvas_collection;
-    InstanceDependencies::before_load = prepare_canvas;
+    InstanceDependencies::before_load = prepare_navigation;
 }
 inline void poll(unsigned frame) {
     if (frame % 30)

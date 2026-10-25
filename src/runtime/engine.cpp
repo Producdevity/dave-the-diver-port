@@ -61,12 +61,16 @@ extern "C" void dave_jni_render(ManagedLookup lookup, void (*ready)(unsigned)) {
     CatalogueRuntime::install(lookup, dave_android_asset_root());
     InstanceDependencies::install(lookup);
     TerrainDependencies::install();
-    TerrainDependencies::before_canvas_allocation = MemoryRuntime::reclaim_loading;
+    TerrainDependencies::memory_checkpoint = MemoryRuntime::reclaim_loading;
     InstanceDependencies::before_cleanup = MemoryRuntime::reclaim_loading;
     SceneResidency::install(lookup, true);
     SceneWindow::enable();
-    SceneWindow::before_load = UnityMemory::compact_index;
+    SceneWindow::before_load = [] {
+        UnityMemory::compact_index();
+        return MemoryRuntime::reclaim_loading();
+    };
     NavigationResidency::install(lookup);
+    NavigationResidency::memory_checkpoint = MemoryRuntime::reclaim_loading;
     NavigationNativeData::install(lookup);
     NavigationUpdateWindow::install(lookup);
     SceneWindow::after_operation = [] { NavigationResidency::restore(false); };

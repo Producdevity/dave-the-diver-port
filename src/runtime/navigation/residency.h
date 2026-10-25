@@ -10,6 +10,7 @@ using namespace SceneObjects;
 static bool restoring;
 static std::vector<unsigned char> original_archive;
 static thread_local bool replacing;
+inline bool (*memory_checkpoint)();
 static void (*original_clear)(void *, void *);
 static void clear(void *self, void *info) {
     original_clear(self, info);
@@ -21,8 +22,10 @@ static void clear(void *self, void *info) {
     auto used = api<size_t (*)()>("il2cpp_gc_get_used_size");
     auto before = used();
     api<void (*)(int)>("il2cpp_gc_collect")(0);
-    std::fprintf(stderr, "Navigation retired graphs collected used_before=%zu used_after=%zu\n",
-                 before, used());
+    const auto after = used();
+    const bool ready = !memory_checkpoint || memory_checkpoint();
+    std::fprintf(stderr, "Navigation retired graphs collected used_before=%zu used_after=%zu cache_ready=%d\n",
+                 before, after, ready);
 }
 static bool (*original_open)(void *, void *, void *);
 static void (*original_deserialize)(void *, void *, void *);

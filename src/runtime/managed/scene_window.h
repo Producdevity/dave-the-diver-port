@@ -6,7 +6,7 @@ namespace SceneWindow {
 using namespace SceneObjects;
 inline bool enabled;
 inline bool (*before_navigation)();
-inline void (*before_load)();
+inline bool (*before_load)();
 inline void (*after_operation)();
 inline unsigned cache_seen;
 inline uintptr_t pending;
@@ -73,8 +73,8 @@ static void start(void* layer, bool load, unsigned frame) {
     if (!loader)
         fail("scene window loader");
     auto identity = id(layer);
-    if (load && before_load)
-        before_load();
+    if (load && before_load && !before_load())
+        return;
     void* args[] = {&identity, nullptr};
     auto routine =
         call(method(klass(loader), load ? "coLoadAdditiveScene" : "UnloadSceneAsync", load ? 2 : 1), loader, args);
