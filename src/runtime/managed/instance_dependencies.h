@@ -175,11 +175,15 @@ inline void poll(unsigned frame) {
     if (collection) {
         auto operation = SceneObjects::target(collection);
         if (*static_cast<bool *>(unbox(call(method(klass(operation), "get_isDone", 0), operation)))) {
+            if (before_cleanup && !before_cleanup())
+                return;
             SceneObjects::release(collection);
             collection = 0;
         }
     }
     if (!collect_pending || collection)
+        return;
+    if (before_cleanup && !before_cleanup())
         return;
     if (before_collection)
         before_collection();

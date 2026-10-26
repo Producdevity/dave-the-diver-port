@@ -2,6 +2,10 @@
 #include <cassert>
 #include <string>
 
+namespace UnityMemory {
+void compact_index() { assert(false); }
+}
+
 struct Node {
     void *bundle = nullptr;
     int count = 0;
@@ -11,6 +15,7 @@ static Node resource, bundle, manager, list, first, second, instance, operation;
 static std::map<uintptr_t, void *> roots;
 static uintptr_t next_handle;
 static std::vector<std::string> events;
+static bool collection_done, memory_ready;
 static void *identity(void *p) { return p; }
 static void *object_class(void *) { return &manager; }
 static void *method(void *, const char *name, int) { return const_cast<char *>(name); }
@@ -58,6 +63,10 @@ static void *invoke(void *entry, void *self, void **args, void **exception) {
         return nullptr;
     }
     auto name = static_cast<const char *>(entry);
+    if (!std::strcmp(name, "get_isDone")) {
+        assert(self == &operation && rooted(self));
+        return &collection_done;
+    }
     if (!std::strcmp(name, "GetAssetBundle"))
         return static_cast<Node *>(self)->bundle;
     if (!std::strcmp(name, "get_Count"))
@@ -107,6 +116,17 @@ static void release_instance(void *, void *owner, void *object, void *) {
     assert(!InstanceDependencies::leases.count(object));
     events.emplace_back("release-instance");
 }
+static bool reclaim() {
+    if (InstanceDependencies::collection)
+        assert(rooted(&operation));
+    events.emplace_back("reclaim");
+    return memory_ready;
+}
+static bool load_step(void *, void *) {
+    events.emplace_back("resume-load");
+    return false;
+}
+static void prepare_collection() { assert(false); }
 int main() {
     Managed::lookup = lookup;
     resource.bundle = &bundle;
@@ -144,6 +164,39 @@ int main() {
     events.clear();
     InstanceDependencies::release(nullptr, &manager, &instance, nullptr);
     assert(events == std::vector<std::string>{"release-instance"} && roots.empty());
+    events.clear();
+    InstanceDependencies::enabled = true;
+    InstanceDependencies::before_cleanup = reclaim;
+    InstanceDependencies::original_load_step = load_step;
+    InstanceDependencies::collection = retain(&operation, false);
+    struct {
+        char header[16]{};
+        int state = 1;
+        int padding{};
+        void* current{};
+    } routine;
+    InstanceDependencies::poll(30);
+    assert(InstanceDependencies::collection && rooted(&operation) && events.empty());
+    assert(InstanceDependencies::load_step(&routine, nullptr));
+    collection_done = true;
+    InstanceDependencies::poll(60);
+    assert(InstanceDependencies::collection && rooted(&operation));
+    assert(events == std::vector<std::string>{"reclaim"});
+    assert(InstanceDependencies::load_step(&routine, nullptr));
+    memory_ready = true;
+    InstanceDependencies::poll(90);
+    assert(!InstanceDependencies::collection && roots.empty());
+    assert(!InstanceDependencies::load_step(&routine, nullptr));
+    InstanceDependencies::poll(120);
+    assert(events == (std::vector<std::string>{"reclaim", "reclaim", "resume-load"}));
+    events.clear();
+    memory_ready = false;
+    InstanceDependencies::collect_pending = true;
+    InstanceDependencies::before_collection = prepare_collection;
+    InstanceDependencies::poll(121);
+    assert(InstanceDependencies::collect_pending && !InstanceDependencies::collection && roots.empty());
+    assert(events == std::vector<std::string>{"reclaim"});
+    assert(InstanceDependencies::load_step(&routine, nullptr));
     std::puts("PASS registered bundle asset preservation, original async result, expired weak identity and ordered "
-              "instance dependency/root release");
+              "instance dependency/root release; completed collection keeps loading blocked until memory reclamation");
 }
