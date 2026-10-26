@@ -117,6 +117,8 @@ inline bool prepare_navigation() {
         navigation_collection = 0;
         return true;
     }
+    if (memory_checkpoint && !memory_checkpoint())
+        return false;
     acquire();
     if (!collect_pending)
         return true;

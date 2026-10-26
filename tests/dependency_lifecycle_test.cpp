@@ -1,4 +1,4 @@
-#include "../src/runtime/managed/instance_dependencies.h"
+#include "../src/runtime/managed/terrain_dependencies.h"
 #include <cassert>
 #include <string>
 
@@ -197,6 +197,26 @@ int main() {
     assert(InstanceDependencies::collect_pending && !InstanceDependencies::collection && roots.empty());
     assert(events == std::vector<std::string>{"reclaim"});
     assert(InstanceDependencies::load_step(&routine, nullptr));
+    events.clear();
+    InstanceDependencies::collect_pending = false;
+    TerrainDependencies::memory_checkpoint = reclaim;
+    assert(!TerrainDependencies::prepare_navigation());
+    assert(events == std::vector<std::string>{"reclaim"} && roots.empty());
+    events.clear();
+    TerrainDependencies::navigation_collection = retain(&operation, false);
+    collection_done = false;
+    memory_ready = true;
+    assert(!TerrainDependencies::prepare_navigation());
+    assert(events.empty() && TerrainDependencies::navigation_collection && rooted(&operation));
+    collection_done = true;
+    memory_ready = false;
+    assert(!TerrainDependencies::prepare_navigation());
+    assert(events == std::vector<std::string>{"reclaim"});
+    assert(TerrainDependencies::navigation_collection && rooted(&operation));
+    memory_ready = true;
+    assert(TerrainDependencies::prepare_navigation());
+    assert(!TerrainDependencies::navigation_collection && roots.empty());
+    assert(events == (std::vector<std::string>{"reclaim", "reclaim"}));
     std::puts("PASS registered bundle asset preservation, original async result, expired weak identity and ordered "
-              "instance dependency/root release; completed collection keeps loading blocked until memory reclamation");
+              "instance dependency/root release; completed collection keeps loading blocked until memory reclamation; navigation preflight defers acquisition and retains pending collection ownership");
 }
