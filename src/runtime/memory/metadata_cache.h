@@ -542,6 +542,15 @@ static bool repack_concurrent(size_t limit, uint64_t budget_ns, RepackStep& resu
     while (decoders.load(std::memory_order_acquire))
         syscall(SYS_sched_yield);
     bool valid = refresh_locked();
+    if (valid) {
+        if (options.cold_upgrade)
+            upgrade_cold_step_locked(budget_ns ? std::min<uint64_t>(budget_ns / 3, 1000000) : 1000000, 32);
+        if (options.compact_fragmentation && fragmentation_bytes() > 4 * 1024 * 1024) {
+            encoded_pages = compact_locked();
+            restored.store(0, std::memory_order_relaxed);
+            result.compacted = true;
+        }
+    }
     alignas(8) char compressed[4096 + 64], verified[4096];
     while (valid && result.scanned < count && result.added < limit) {
         if (result.scanned && budget_ns &&

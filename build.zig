@@ -38,13 +38,15 @@ pub fn build(b: *std.Build) void {
     codec_tests.linkLibC();
     codec_tests.linkSystemLibrary("pthread");
     codec_test_step.dependOn(&b.addInstallArtifact(codec_tests, .{}).step);
-    const metadata_cache_tests = b.addExecutable(.{ .name = "metadata-cache-test", .target = target, .optimize = .ReleaseSafe });
-    metadata_cache_tests.addCSourceFile(.{ .file = b.path("tests/metadata_cache_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
-    addPageCodecSources(metadata_cache_tests, true);
-    metadata_cache_tests.linkLibCpp();
-    metadata_cache_tests.linkLibC();
-    metadata_cache_tests.linkSystemLibrary("pthread");
-    codec_test_step.dependOn(&b.addInstallArtifact(metadata_cache_tests, .{}).step);
+    inline for (.{ "metadata-cache-test", "metadata-maintenance-test" }, .{ "tests/metadata_cache_test.cpp", "tests/metadata_maintenance_test.cpp" }) |name, source| {
+        const metadata_cache_tests = b.addExecutable(.{ .name = name, .target = target, .optimize = .ReleaseSafe });
+        metadata_cache_tests.addCSourceFile(.{ .file = b.path(source), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
+        addPageCodecSources(metadata_cache_tests, true);
+        metadata_cache_tests.linkLibCpp();
+        metadata_cache_tests.linkLibC();
+        metadata_cache_tests.linkSystemLibrary("pthread");
+        codec_test_step.dependOn(&b.addInstallArtifact(metadata_cache_tests, .{}).step);
+    }
     inline for (.{ "managed-cache-test", "metadata-loads-test", "type-queries-test" }, .{ "tests/managed_cache_test.cpp", "tests/metadata_loads_test.cpp", "tests/type_queries_test.cpp" }) |name, file| {
         const executable = b.addExecutable(.{ .name = name, .target = target, .optimize = .ReleaseSafe });
         executable.addCSourceFile(.{ .file = b.path(file), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
