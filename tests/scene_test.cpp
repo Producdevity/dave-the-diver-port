@@ -6,11 +6,32 @@ static bool live, active;
 static void* current;
 static void* replacement;
 static unsigned freed, searches;
+struct TestLayer { float top, bottom; bool loaded, required; int id; };
+static TestLayer layers[] = {{-47, -134, false, false, 2}, {0, -47, true, false, 1}, {-134, -260, false, false, 3}};
+static int cache, loader, player, layer_count = 3, chosen_layer;
+static float player_depth;
+static bool admission_case, changing;
+static unsigned admissions;
+static void* find_field(void*, const char* name) { return const_cast<char*>(name); }
+static void get_field(void* object, void* field, void* output) {
+    const auto name = static_cast<const char*>(field);
+    if (!std::strcmp(name, "m_CharacterDepth")) { *static_cast<void**>(output) = &player; return; }
+    auto& layer = *static_cast<TestLayer*>(object);
+    if (!std::strcmp(name, "SceneName")) *static_cast<void**>(output) = object;
+    else if (!std::strcmp(name, "TopYCoord")) *static_cast<float*>(output) = layer.top;
+    else if (!std::strcmp(name, "BottomYCoord")) *static_cast<float*>(output) = layer.bottom;
+    else if (!std::strcmp(name, "PreloadAndNotUnloadable")) *static_cast<bool*>(output) = layer.required;
+    else if (!std::strcmp(name, "SceneID")) { *static_cast<int*>(output) = layer.id; chosen_layer = layer.id; }
+    else assert(false);
+}
+[[maybe_unused]] static bool refuse_room() { ++admissions; return false; }
+[[maybe_unused]] static bool refuse_room(unsigned) { return refuse_room(); }
 static int string_length;
 static const uint16_t* string_characters;
 static void* object_class(void*) { return reinterpret_cast<void*>(1); }
 static void* find_method(void*, const char* name, int) { return const_cast<char*>(name); }
 static void* get_target(uintptr_t handle) {
+    if (admission_case && handle == 123) return &cache;
     assert(handle == 17 || handle == 18);
     return handle == 17 ? current : replacement;
 }
@@ -22,9 +43,18 @@ static uintptr_t weak_handle(void* object, bool track) {
     assert(object == replacement && !track);
     return 18;
 }
-static void* invoke(void* entry, void* self, void**, void** exception) {
+static void* invoke(void* entry, void* self, void** args, void** exception) {
     *exception = nullptr;
     auto name = static_cast<const char*>(entry);
+    if (admission_case) {
+        if (!std::strcmp(name, "get_IsChangingScene")) return &changing;
+        if (!std::strcmp(name, "get_Count")) return &layer_count;
+        if (!std::strcmp(name, "get_Item")) return &layers[*static_cast<int*>(args[0])];
+        if (!std::strcmp(name, "GetSceneByName")) return args[0];
+        if (!std::strcmp(name, "get_isLoaded")) return &static_cast<TestLayer*>(self)->loaded;
+        if (!std::strcmp(name, "get_BreathHandler")) return &player;
+        if (!std::strcmp(name, "GetcurrentPlayerDepth")) return &player_depth;
+    }
     if (!std::strcmp(name, "op_Implicit"))
         return &live;
     if (!std::strcmp(name, "get_activeInHierarchy"))
@@ -61,6 +91,8 @@ static void* lookup(const char* name) {
     return reinterpret_cast<void*>(function)
     API("il2cpp_object_get_class", object_class);
     API("il2cpp_class_get_method_from_name", find_method);
+    API("il2cpp_class_get_field_from_name", find_field);
+    API("il2cpp_field_get_value", get_field);
     API("il2cpp_gchandle_get_target", get_target);
     API("il2cpp_gchandle_free", free_handle);
     API("il2cpp_gchandle_new_weakref", weak_handle);
@@ -131,6 +163,33 @@ static void identifier_guards() {
         assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 91);
     }
 }
+static void region_admission() {
+    admission_case = live = active = SceneWindow::enabled = true;
+    changing = false;
+    current = &loader; replacement = &player;
+    SceneWindow::loader_weak = 17; SceneWindow::player_weak = 18;
+    SceneResidency::initial_cache = 123;
+    SceneResidency::cache_generation = SceneWindow::cache_seen = 7;
+    SceneWindow::pending = 0;
+    SceneWindow::before_load = refuse_room;
+    unsigned frame = 15;
+    for (auto depth : {28.f, 54.f, 4.f, 300.f, 145.f}) {
+        player_depth = depth; admissions = 0; chosen_layer = 0;
+        SceneWindow::poll(frame); frame += 15;
+        const bool approaching = depth == 28.f || depth == 54.f || depth == 145.f;
+        assert(admissions == (approaching ? 1u : 0u));
+        if (approaching) assert(chosen_layer == 2);
+    }
+    changing = true; player_depth = 54; admissions = 0;
+    SceneWindow::poll(frame); frame += 15; assert(admissions == 0);
+    changing = false; layers[1].loaded = false;
+    SceneWindow::poll(frame); assert(admissions == 0);
+    layers[1].loaded = true;
+    admission_case = SceneWindow::enabled = false;
+    SceneWindow::before_load = nullptr;
+    SceneWindow::loader_weak = SceneWindow::player_weak = SceneResidency::initial_cache = 0;
+}
+
 bool scene_state_shared(uintptr_t, unsigned, uintptr_t);
 static void polling_cadence() {
     using namespace std::chrono;
@@ -165,6 +224,7 @@ int main() {
     weak_lifetimes();
     identifier_guards();
     polling_cadence();
+    region_admission();
     SceneResidency::initial_cache = 123;
     SceneResidency::cache_generation = 7;
     SceneWindow::pending = 456;

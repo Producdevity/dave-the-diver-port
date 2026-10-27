@@ -179,19 +179,18 @@ static void poll(unsigned frame) {
     if (!std::isfinite(y))
         fail("scene window player position");
     int resident_count = 0;
-    bool inside_resident = false;
+    bool inside_region = false;
     for (int i = 0; i < count; ++i) {
         void* args[] = {&i};
         auto layer = call(method(klass(source), "get_Item", 1), source, args);
-        if (!loaded(layer))
-            continue;
-        ++resident_count;
-        inside_resident |= y <= scalar(layer, "TopYCoord") + 5.f && y >= scalar(layer, "BottomYCoord") - 5.f;
+        inside_region |= y <= scalar(layer, "TopYCoord") + 5.f && y >= scalar(layer, "BottomYCoord") - 5.f;
+        if (loaded(layer))
+            ++resident_count;
     }
     if (frame % 120 == 0)
         std::fprintf(stderr, "Scene window position y=%g regions=%d resident=%d inside=%d\n", y, count, resident_count,
-                     inside_resident);
-    if (!inside_resident)
+                     inside_region);
+    if (!inside_region)
         return;
     for (int pass = 0; pass < 2; ++pass)
         for (int i = 0; i < count; ++i) {
