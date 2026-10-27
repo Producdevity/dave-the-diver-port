@@ -14,6 +14,16 @@ inline int pending_id;
 inline unsigned pending_frame;
 inline bool pending_load;
 inline uintptr_t loader_weak, player_weak;
+struct PollCadence {
+    std::chrono::steady_clock::time_point next{};
+    bool due(unsigned frame, std::chrono::steady_clock::time_point now) {
+        if (frame % 15 && now < next)
+            return false;
+        next = now + std::chrono::milliseconds(500);
+        return true;
+    }
+};
+inline PollCadence poll_cadence;
 static void clear_reference(uintptr_t& weak) {
     if (weak)
         SceneObjects::release(weak);
@@ -89,7 +99,7 @@ static void start(void* layer, bool load, unsigned frame) {
                  SceneResidency::text(read(layer, "SceneName")).c_str(), load, frame);
 }
 static void poll(unsigned frame) {
-    if (!enabled || frame % 15)
+    if (!enabled || !poll_cadence.due(frame, std::chrono::steady_clock::now()))
         return;
     if (!SceneResidency::initial_cache) {
         wait_reason("cache", frame);

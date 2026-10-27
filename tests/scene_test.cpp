@@ -132,10 +132,39 @@ static void identifier_guards() {
     }
 }
 bool scene_state_shared(uintptr_t, unsigned, uintptr_t);
+static void polling_cadence() {
+    using namespace std::chrono;
+    const steady_clock::time_point start{};
+    for (auto step : {nanoseconds(16666667), nanoseconds(33333333)}) {
+        SceneWindow::PollCadence cadence;
+        for (unsigned frame = 0; frame < 180; ++frame)
+            assert(cadence.due(frame, start + step * frame) == (frame % 15 == 0));
+    }
+    SceneWindow::PollCadence cadence;
+    bool admitted = false, old_admitted = false;
+    for (unsigned frame = 0; frame < 20; ++frame) {
+        const float depth = 3.f + frame * 3.4f;
+        const bool inside = depth <= 52.f;
+        const bool needs_room = depth > 23.f;
+        if (cadence.due(frame, start + milliseconds(500) * frame) && inside && needs_room)
+            admitted = true;
+        if (frame % 15 == 0 && inside && needs_room)
+            old_admitted = true;
+    }
+    assert(admitted && !old_admitted);
+    SceneWindow::PollCadence gap;
+    assert(gap.due(0, start));
+    assert(!gap.due(1, start + milliseconds(499)));
+    assert(gap.due(2, start + milliseconds(500)));
+    assert(!gap.due(3, start + milliseconds(999)));
+    assert(gap.due(4, start + seconds(30)));
+    assert(gap.due(0, start + seconds(30)));
+}
 int main() {
     Managed::lookup = lookup;
     weak_lifetimes();
     identifier_guards();
+    polling_cadence();
     SceneResidency::initial_cache = 123;
     SceneResidency::cache_generation = 7;
     SceneWindow::pending = 456;
