@@ -49,6 +49,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
     inline static CompressedHints<MaxPages> compressed_hints;
     inline static ReadSnapshot read_snapshot;
     inline static size_t count, capacity, used, live_encoded, payload_pages;
+    inline static std::atomic<size_t> constructed_count{0};
     inline static std::atomic<uintptr_t> first_address{0}, last_address{0};
     inline static int memory_fd = -1;
     inline static bool (*eligible)(uintptr_t);
@@ -416,6 +417,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
             return false;
         first_address.store(addresses[0], std::memory_order_release);
         last_address.store(addresses[n - 1], std::memory_order_release);
+        constructed_count.store(n, std::memory_order_release);
         active.store(true, std::memory_order_release);
         return true;
     }
@@ -485,6 +487,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         count = final_count;
         first_address.store(pages[0].address, std::memory_order_release);
         last_address.store(pages[count - 1].address, std::memory_order_release);
+        constructed_count.store(count, std::memory_order_release);
         added = missing;
         return true;
     }
@@ -526,6 +529,9 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
     }
     static bool compress(size_t i, uint64_t cold_ns = 0) {
         if (!active.load())
+            return false;
+        if (i < constructed_count.load(std::memory_order_acquire) &&
+            pages[i].state.load(std::memory_order_acquire) != 0)
             return false;
         Guard lock;
         return compress_locked(i, cold_ns);

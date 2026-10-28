@@ -1,3 +1,6 @@
+#ifdef NDEBUG
+#error assertions must be enabled
+#endif
 #include "compressed_pages.h"
 #include "liveness_headers.h"
 #include <cassert>
@@ -769,12 +772,47 @@ static void initial_free_pages() {
     assert(Store::compress_address(addresses[2]) && bytes[8192] == 0x57);
 }
 
+static void compressed_sweep() {
+    auto data = static_cast<char*>(mmap(nullptr, 4096, PROT_READ | PROT_WRITE,
+                                        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+    assert(data != MAP_FAILED);
+    std::memset(data, 0x71, 4096);
+    const uintptr_t address = reinterpret_cast<uintptr_t>(data);
+    assert(Store::install(&address, 1, eligible));
+    assert(Store::compress(0));
+    std::atomic<bool> finished{false};
+    std::thread sweep;
+    bool completed;
+    {
+        Store::Guard lock;
+        sweep = std::thread([&] {
+            const bool compressed = Store::compress(0);
+            assert(!compressed);
+            finished.store(true, std::memory_order_release);
+        });
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (!finished.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::yield();
+        completed = finished.load(std::memory_order_acquire);
+    }
+    sweep.join();
+    assert(completed);
+    assert(*reinterpret_cast<volatile unsigned char*>(data) == 0x71);
+    assert(!Store::compress(1) && !Store::compress(Store::page_limit));
+    auto spare = reinterpret_cast<char*>(Store::pages) + 4096;
+    const size_t index = 4096 / sizeof(Store::Page) + 1;
+    assert(!mprotect(spare, 4096, PROT_NONE));
+    assert(!Store::compress(index));
+    assert(!mprotect(spare, 4096, PROT_READ | PROT_WRITE));
+}
+
 int main() {
     setvbuf(stdout, nullptr, _IONBF, 0);
     const struct {
         const char *name;
         void (*test)();
     } tests[] = {
+        {"already-compressed sweeps avoid the signal-mask lock", compressed_sweep},
         {"initial free pages, residency, original protections and mapping reuse", initial_free_pages},
         {"demand refault admission, all callers, pressure and mapping reuse", refault_admission},
         {"unchanged cold pages are checked once and writes permit retries", cold_retry},
