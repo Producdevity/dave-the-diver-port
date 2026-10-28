@@ -1,4 +1,5 @@
 comptime {
+    _ = @import("graphics/world_scale_policy.zig");
     _ = @import("android/resources_exports.zig");
     _ = @import("unity.zig");
     _ = @import("metadata.zig");

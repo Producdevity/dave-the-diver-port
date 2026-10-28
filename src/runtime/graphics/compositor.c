@@ -112,6 +112,7 @@ void dave_camera_poll(unsigned frame) {
         return;
     }
     failures = 0;
+    int reattaching = 0;
     if (world) {
         void* main = call(NULL, camera_class, "get_main", 0, NULL);
         int valid = main == view_camera && alive(view_camera) && alive(world) && alive(composite) && alive(target) &&
@@ -126,7 +127,10 @@ void dave_camera_poll(unsigned frame) {
             valid = valid &&
                     call(world, NULL, "get_targetTexture", 0, NULL) == (native_scaled_world_active ? NULL : target);
         }
+        valid = valid &&
+                call(NULL, find_class("GraphicsSettings"), "get_currentRenderPipeline", 0, NULL) == atomic_scale_asset;
         if (valid && !failures) {
+            preserve_world_scale();
             if (!native_scaled_world_active && frame % 30 == 0)
                 scaled_world_option(1);
             if (!overlay_count && frame % 60 == 0) {
@@ -137,11 +141,14 @@ void dave_camera_poll(unsigned frame) {
             return;
         }
         detach();
+        reattaching = 1;
         next_attempt = frame + 10;
     }
-    if (frame < next_attempt)
-        return;
-    next_attempt = frame + 60;
+    if (!reattaching) {
+        if (frame < next_attempt)
+            return;
+        next_attempt = frame + 60;
+    }
     if (!native_scale()) {
         restore_atomic_scale();
         release_composite_roots();
@@ -164,8 +171,6 @@ void dave_camera_poll(unsigned frame) {
         detach();
         return;
     }
-    effects_options("effects-off");
-    effects_options("shadows-off");
     overlay_ui_cameras();
     if (overlay_count)
         renderer_features("features-ui-blur");

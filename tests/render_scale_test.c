@@ -87,13 +87,26 @@ int main(void) {
     assert(native_scale() && first.percent == 100 && pipeline.scale == 1 && retained == 2);
     assert(!native_scale());
     scaled_world_option(1);
-    assert(native_scaled_world_active && first.percent == 50 && pipeline.scale == 0.5f);
+    assert(native_scaled_world_active && first.percent == 53 && pipeline.scale == 0.6f);
     assert(!native_target && !pipeline.enabled);
     scaled_world_restore();
     assert(!native_scaled_world_active && first.percent == 100 && pipeline.scale == 1);
     assert(native_target == target && pipeline.enabled);
     restore_atomic_scale();
     assert(first.percent == 53 && pipeline.scale == 0.6f && !native_resolution);
+
+    reset(); assert(native_scale()); scaled_world_option(1);
+    first.percent = 80; pipeline.scale = 0.8f;
+    scaled_world_restore(); restore_atomic_scale();
+    assert(first.percent == 80 && pipeline.scale == 0.8f);
+    assert(native_scale()); scaled_world_option(1);
+    assert(first.percent == 80 && pipeline.scale == 0.8f);
+    first.percent = 95; pipeline.scale = 0.95f;
+    preserve_world_scale();
+    scaled_world_restore(); scaled_world_option(1);
+    assert(first.percent == 95 && pipeline.scale == 0.95f);
+    scaled_world_restore(); restore_atomic_scale();
+    assert(first.percent == 95 && pipeline.scale == 0.95f);
 
     reset(); resolutions.count = 2;
     assert(!native_scale() && first.percent == 53 && second.percent == 77 && !retained);

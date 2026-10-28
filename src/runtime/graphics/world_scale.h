@@ -1,4 +1,6 @@
 #pragma once
+#include "world_scale_policy.h"
+static DaveWorldScaleState world_scale_policy;
 static void* native_resolution;
 static void* native_resolution_field;
 static void* atomic_scale_asset;
@@ -75,6 +77,8 @@ static int native_scale(void) {
     atomic_scale_asset = asset;
     atomic_scale_value = (float)scale;
     atomic_resolution_value = previous;
+    if (!dave_world_scale_begin(&world_scale_policy, atomic_scale_value, previous))
+        return 0;
     atomic_scale_active = 1;
     // CameraResolution stores a percentage; the world target controls scene resolution.
     float percent = 100;
@@ -84,8 +88,22 @@ static int native_scale(void) {
     double after = 0;
     if (!number(asset, "renderScale", 'f', &after) || after != 1)
         return 0;
+    dave_world_scale_applied(&world_scale_policy, 1, 100);
     fprintf(stderr, "COMPOSITE native render scale previous=%g failures=%d\n", scale, failures);
     return !failures;
+}
+
+static void preserve_world_scale(void) {
+    if (!native_scaled_world_active || !atomic_scale_active || !alive(atomic_scale_asset))
+        return;
+    void* asset = call(NULL, find_class("GraphicsSettings"), "get_currentRenderPipeline", 0, NULL);
+    double scale = 0;
+    float percent = 0;
+    if (asset == atomic_scale_asset && number(asset, "renderScale", 'f', &scale) &&
+        resolution_scale(&percent, 0) && dave_world_scale_observe(&world_scale_policy, (float)scale, percent)) {
+        atomic_scale_value = world_scale_policy.scale;
+        atomic_resolution_value = world_scale_policy.percent;
+    }
 }
 
 static void restore_atomic_scale(void) {
@@ -108,6 +126,7 @@ static int scaled_world_previous_composite;
 static void scaled_world_restore(void) {
     if (!native_scaled_world_active)
         return;
+    preserve_world_scale();
     native_scaled_world_active = 0;
     if (alive(world) && alive(target))
         set(world, "targetTexture", target);
@@ -117,6 +136,7 @@ static void scaled_world_restore(void) {
         scalar(scaled_world_asset, "renderScale", scaled_world_previous_scale);
     if (alive(native_resolution) && !resolution_scale(&scaled_world_previous_resolution, 1))
         _exit(91);
+    dave_world_scale_applied(&world_scale_policy, scaled_world_previous_scale, scaled_world_previous_resolution);
     scaled_world_asset = NULL;
     fprintf(stderr, "NATIVE SCALED WORLD restored failures=%d\n", failures);
 }
@@ -173,20 +193,21 @@ static void scaled_world_option(int on) {
     scaled_world_previous_resolution = current_percent;
     scaled_world_previous_composite = enabled;
     native_scaled_world_active = 1;
-    float percent = 50;
+    float percent = atomic_resolution_value;
     if (!resolution_scale(&percent, 1)) {
         scaled_world_restore();
         return;
     }
-    scalar(asset, "renderScale", 0.5f);
+    scalar(asset, "renderScale", atomic_scale_value);
     set(world, "targetTexture", NULL);
     boolean(composite, "enabled", 0);
     double after = 0;
-    if (failures || !number(asset, "renderScale", 'f', &after) || after != 0.5 ||
+    if (failures || !number(asset, "renderScale", 'f', &after) || (float)after != atomic_scale_value ||
         call(world, NULL, "get_targetTexture", 0, NULL)) {
         scaled_world_restore();
         return;
     }
+    dave_world_scale_applied(&world_scale_policy, atomic_scale_value, percent);
     fprintf(stderr, "NATIVE SCALED WORLD enabled=1 scale=%.2f overlays=%u text_native=1 failures=%d\n", after,
             remaining, failures);
 }

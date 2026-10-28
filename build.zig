@@ -59,6 +59,8 @@ pub fn build(b: *std.Build) void {
     const managed_test_step = b.step("managed-tests", "Build native managed adapter and ARM64 hook regression tests");
     const render_scale_tests = b.addExecutable(.{ .name = "render-scale-test", .target = target, .optimize = .ReleaseSafe });
     render_scale_tests.addCSourceFile(.{ .file = b.path("tests/render_scale_test.c"), .flags = &.{ "-std=c11", "-O2", "-UNDEBUG" } });
+    const world_scale_policy = b.addStaticLibrary(.{ .name = "world-scale-policy", .root_source_file = b.path("src/runtime/graphics/world_scale_policy.zig"), .target = target, .optimize = .ReleaseSafe });
+    render_scale_tests.linkLibrary(world_scale_policy);
     render_scale_tests.linkLibC();
     const render_scale_step = b.step("render-scale-tests", "Build render-scale regression tests");
     render_scale_step.dependOn(&b.addInstallArtifact(render_scale_tests, .{}).step);
@@ -330,6 +332,8 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(unity_tests).step);
     const loading_tests = b.addTest(.{ .root_source_file = b.path("src/runtime/loading_window.zig"), .target = b.graph.host });
     test_step.dependOn(&b.addRunArtifact(loading_tests).step);
+    const world_scale_tests = b.addTest(.{ .root_source_file = b.path("src/runtime/graphics/world_scale_policy.zig"), .target = b.graph.host });
+    test_step.dependOn(&b.addRunArtifact(world_scale_tests).step);
     const camera_tests = b.addTest(.{ .root_source_file = b.path("src/runtime/camera_options.zig"), .target = b.graph.host });
     test_step.dependOn(&b.addRunArtifact(camera_tests).step);
     const metadata_tests = b.addTest(.{ .root_source_file = b.path("src/runtime/metadata.zig"), .target = b.graph.host });
