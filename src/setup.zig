@@ -1,6 +1,7 @@
 const std = @import("std");
 const elf = @import("runtime/elf.zig");
 const assets = @import("assets/prepare.zig");
+const textures = @import("assets/textures.zig");
 
 pub fn main() void {
     prepare() catch |err| {
@@ -19,8 +20,15 @@ fn prepare() !void {
     if (args.len == 4 and std.mem.eql(u8, args[1], "--install")) {
         return install(allocator, args[2], args[3]);
     }
+    if (args.len == 4 and std.mem.eql(u8, args[1], "--textures")) {
+        var source = try std.fs.cwd().openDir(args[2], .{ .no_follow = true });
+        defer source.close();
+        var output = try std.fs.cwd().openDir(args[3], .{ .no_follow = true });
+        defer output.close();
+        return textures.prepare(allocator, source, output);
+    }
     if (args.len != 3) {
-        try std.io.getStdOut().writeAll("Usage: dave-setup [--install] <input-directory> <new-output-directory>\n       dave-setup --check <prepared-directory>\n");
+        try std.io.getStdOut().writeAll("Usage: dave-setup [--install] <input-directory> <new-output-directory>\n       dave-setup --check <prepared-directory>\n       dave-setup --textures <prepared-directory> <output-directory>\n");
         return error.InvalidArguments;
     }
     try prepareDirectory(args[1], args[2]);
@@ -53,6 +61,7 @@ fn checkPrepared(path: []const u8) !void {
     if (!try markerMatches(directory, ".portmaster-prepared", prepared_marker))
         return error.IncompleteSetup;
     try validate(directory);
+    if (!textures.present(directory)) return error.IncompleteSetup;
 }
 
 fn recoverStaging(staging: []const u8) !void {
@@ -93,6 +102,8 @@ fn install(allocator: std.mem.Allocator, input: []const u8, output: []const u8) 
         if (!try markerMatches(directory, ".portmaster-prepared", prepared_marker))
             return error.PathAlreadyExists;
         try validate(directory);
+        try std.io.getStdOut().writeAll("Preparing half-resolution textures\n");
+        try textures.prepare(allocator, directory, directory);
         return;
     } else |err| if (err != error.FileNotFound) return err;
 
@@ -259,6 +270,10 @@ fn validate(directory: std.fs.Dir) !void {
         if (try file.readAll(std.mem.asBytes(&header)) != @sizeOf(@TypeOf(header))) return error.TruncatedElf;
         try elf.validateHeader(header);
     }
+}
+
+test {
+    _ = textures;
 }
 
 test "selects game payload and excludes APK code, other architectures and traversal" {

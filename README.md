@@ -59,7 +59,10 @@ kernel 4.9 or newer. Use `-Dtarget=native` for host-side asset preparation.
 `dave-setup <input-directory> <new-output-directory>` accepts APKs or extracted
 `assets/` and `lib/arm64-v8a/` directories. PortMaster uses `--install` for atomic
 installation and recovery after interruption; `--check <directory>` rejects
-incomplete preparation before launch. The player accepts a prepared game-data
+incomplete preparation before launch. Setup also writes `texture-cache/`:
+half-resolution copies of bilinear, non-mipmapped ASTC textures, which the
+player uploads in place of the originals (about 2.5 minutes on an H700;
+existing installations gain it on the next launch). The player accepts a prepared game-data
 directory and loads `jni-library.so` beside the executable. Integration of the
 remaining scene residency, memory and graphics adapters is still in progress.
 Media extraction uses the firmware's FFmpeg 4.4 libraries; video decoding remains

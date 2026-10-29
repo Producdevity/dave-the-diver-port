@@ -70,8 +70,17 @@ class SetupTest(unittest.TestCase):
             text=True, capture_output=True, timeout=30,
         )
 
-    def prepared(self, destination):
+    EMPTY_TEXTURE_CACHE = {
+        "texture-cache/half.index": b"DDTEXH01" + bytes(8),
+        "texture-cache/half.astc": b"",
+    }
+
+    def prepared(self, destination, textures=True):
         destination.mkdir(parents=True)
+        if textures:
+            for name, contents in self.EMPTY_TEXTURE_CACHE.items():
+                (destination / name).parent.mkdir(parents=True, exist_ok=True)
+                (destination / name).write_bytes(contents)
         for name, contents in self.payload().items():
             if name == "assets/bin/Data/datapack.unity3d":
                 name = "UnityDataAssetPack/assets/bin/Data/datapack.unity3d"
@@ -91,6 +100,14 @@ class SetupTest(unittest.TestCase):
         before = self.snapshot(self.output)
         self.assertEqual(self.run_install().returncode, 0)
         self.assertEqual(self.snapshot(self.output), before)
+
+    def test_previous_recipe_gains_texture_cache_without_input(self):
+        self.prepared(self.output, textures=False)
+        before = self.snapshot(self.output)
+        self.assertNotEqual(subprocess.run([BINARY, "--check", str(self.output)], capture_output=True).returncode, 0)
+        self.assertEqual(self.run_install().returncode, 0)
+        self.assertEqual(self.snapshot(self.output), before | self.EMPTY_TEXTURE_CACHE)
+        self.assertEqual(subprocess.run([BINARY, "--check", str(self.output)], capture_output=True).returncode, 0)
 
     def test_different_preparation_is_preserved(self):
         self.prepared(self.output)

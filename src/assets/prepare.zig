@@ -5,6 +5,8 @@ const type_trees = @import("type_trees.zig");
 const layout = @import("layout.zig");
 
 pub fn prepare(directory: std.fs.Dir) !void {
+    // Reads texture ranges before later steps rebuild their bundles.
+    try @import("textures.zig").prepare(std.heap.page_allocator, directory, directory);
     try @import("boot.zig").prepare(directory);
     try @import("native.zig").prepare(directory);
     try prepareCore(directory);

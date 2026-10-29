@@ -23,6 +23,11 @@ pub const Source = struct {
 
     pub fn open(allocator: std.mem.Allocator, file: std.fs.File, expected: [32]u8) !Source {
         if (!std.mem.eql(u8, &try bundle.hash(file), &expected)) return error.UnsupportedGameVersion;
+        return openUnverified(allocator, file);
+    }
+
+    /// For callers that verify every range they read instead of the whole archive.
+    pub fn openUnverified(allocator: std.mem.Allocator, file: std.fs.File) !Source {
         var header: [256]u8 = undefined;
         try file.seekTo(0);
         var cursor = Cursor{ .bytes = header[0..try file.readAll(&header)] };

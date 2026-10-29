@@ -243,7 +243,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    addPortraitSources(b, setup);
+    addAstcSources(b, setup);
     const install_setup = b.addInstallArtifact(setup, .{});
     b.getInstallStep().dependOn(&install_setup.step);
     const setup_step = b.step("setup", "Build the APK and asset preparation tool");
@@ -285,11 +285,11 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("src/setup.zig"),
         .target = b.graph.host,
     });
-    addPortraitSources(b, tests);
+    addAstcSources(b, tests);
     const test_step = b.step("test", "Run setup, asset and loader tests");
     test_step.dependOn(&b.addRunArtifact(tests).step);
     const portrait_tests = b.addExecutable(.{ .name = "portrait-codec-test", .target = b.graph.host, .optimize = .ReleaseSafe });
-    addPortraitSources(b, portrait_tests);
+    addAstcSources(b, portrait_tests);
     portrait_tests.addCSourceFile(.{ .file = b.path("tests/portrait_codec_test.cpp"), .flags = &.{"-std=c++14"} });
     test_step.dependOn(&b.addRunArtifact(portrait_tests).step);
     const native_asset_tests = b.addTest(.{ .root_source_file = b.path("src/assets/native.zig"), .target = b.graph.host });
@@ -332,6 +332,8 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(unity_tests).step);
     const loading_tests = b.addTest(.{ .root_source_file = b.path("src/runtime/loading_window.zig"), .target = b.graph.host });
     test_step.dependOn(&b.addRunArtifact(loading_tests).step);
+    const texture_cache_tests = b.addTest(.{ .root_source_file = b.path("src/runtime/graphics/texture_cache_format.zig"), .target = b.graph.host });
+    test_step.dependOn(&b.addRunArtifact(texture_cache_tests).step);
     const world_scale_tests = b.addTest(.{ .root_source_file = b.path("src/runtime/graphics/world_scale_policy.zig"), .target = b.graph.host });
     test_step.dependOn(&b.addRunArtifact(world_scale_tests).step);
     const camera_tests = b.addTest(.{ .root_source_file = b.path("src/runtime/camera_options.zig"), .target = b.graph.host });
@@ -816,10 +818,11 @@ fn addPageCodecSources(artifact: *std.Build.Step.Compile, instrument: bool) void
     }, .flags = flags });
 }
 
-fn addPortraitSources(b: *std.Build, artifact: *std.Build.Step.Compile) void {
+fn addAstcSources(b: *std.Build, artifact: *std.Build.Step.Compile) void {
     artifact.addIncludePath(b.path("third_party/astcenc"));
     const sources = [_][]const u8{
         "src/assets/portrait_codec.cpp",
+        "src/assets/texture_codec.cpp",
         "third_party/astcenc/astcenc_averages_and_directions.cpp",
         "third_party/astcenc/astcenc_block_sizes.cpp",
         "third_party/astcenc/astcenc_color_quantize.cpp",
