@@ -50,13 +50,13 @@ inline bool initialize(bool use_zstd) {
 
 inline bool prepare_dictionary(const char* source, size_t length, bool enabled) {
     if (!enabled) return true;
-    constexpr size_t bytes = 65536;
+    constexpr size_t bytes = 131072;
     if (!zstd || !source || length < bytes || length % page_size || dictionary_compressor) return false;
     auto dictionary = static_cast<char*>(workspace(bytes));
     if (!dictionary) return false;
     const size_t pages = length / page_size;
     for (size_t i = 0; i < bytes / page_size; ++i) {
-        std::memcpy(dictionary + i * page_size, source + (pages * i / 16) * page_size, page_size);
+        std::memcpy(dictionary + i * page_size, source + (pages * i / (bytes / page_size)) * page_size, page_size);
     }
     const auto params = ZSTD_getCParams(1, page_size, bytes);
     const size_t cbytes = ZSTD_estimateCDictSize_advanced(bytes, params, ZSTD_dlm_byRef);

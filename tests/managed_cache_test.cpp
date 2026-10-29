@@ -104,6 +104,33 @@ void managed_fixture() {
     const auto strong = Store::saving();
     assert(strong > original + ColdManagedCodec::workspace_bytes + 1024 * 1024);
     assert(Store::upgraded_pages == count - 1);
+    std::vector<uint64_t> samples(32 * 512);
+    for (size_t k = 0; k < 32; ++k)
+        for (size_t j = 0; j < 512; ++j)
+            samples[k * 512 + j] = expected(k * (count / 32), j);
+    const auto* sample_bytes = reinterpret_cast<const char*>(samples.data());
+    assert(!ColdManagedCodec::prepare_dictionary(sample_bytes, 4095));
+    assert(ColdManagedCodec::prepare_dictionary(sample_bytes, samples.size() * sizeof(uint64_t)));
+    assert(!ColdManagedCodec::prepare_dictionary(sample_bytes, samples.size() * sizeof(uint64_t)));
+    assert(ManagedPageCodec::strongest() == 2);
+    for (size_t i = 1; i < count; ++i)
+        assert(!Store::upgrade_cold(i, 5000000000ULL));
+    Store::reset_cold_checks();
+    size_t dictionary_pages = 0;
+    for (size_t i = 1; i < count; ++i)
+        if (Store::upgrade_cold(i, 5000000000ULL)) {
+            assert(Store::pages[i].codec == 2);
+            ++dictionary_pages;
+        }
+    {
+        Store::Guard lock;
+        Store::compact_locked();
+    }
+    check_payload_accounting<Store>();
+    const auto dictionary_saving = Store::saving();
+    assert(dictionary_pages > count / 2 && dictionary_saving > strong);
+    std::printf("Cold dictionary: upgraded=%zu saving_kib=%zd->%zd\n", dictionary_pages, strong / 1024,
+                dictionary_saving / 1024);
     auto faults = Store::fault_restores.load();
     Collector::event(0);
     Collector::event(6);
@@ -196,7 +223,7 @@ void managed_fixture() {
     assert(data[512] == expected(1, 0) + 4);
     const auto extra_index = Store::lower(uintptr_t(extra));
     assert(Store::compress(extra_index, 1));
-    assert(Store::pages[extra_index].codec == 1);
+    assert(Store::pages[extra_index].codec == 2);
     assert(Store::memory_operation(SYS_mprotect, extra, 4096, PROT_READ) == 0);
     for (size_t j = 0; j < 512; ++j)
         assert(extra[j] == expected(3000, j));

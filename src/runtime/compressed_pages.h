@@ -17,8 +17,15 @@
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include <time.h>
+#include <type_traits>
 #include <unistd.h>
 namespace CompressedPages {
+template <class Codec, class = void> struct StrongestCodec {
+    static unsigned char get() { return 1; }
+};
+template <class Codec> struct StrongestCodec<Codec, std::void_t<decltype(Codec::strongest())>> {
+    static unsigned char get() { return Codec::strongest(); }
+};
 struct NoRestoreScope {
     explicit NoRestoreScope(unsigned) {}
     void begin_decode() {}
@@ -603,6 +610,11 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
     }
 
     inline static std::atomic<uint64_t> upgraded_pages{0}, upgraded_bytes{0};
+    static void reset_cold_checks() {
+        Guard lock;
+        for (size_t i = 0; i < count; ++i)
+            pages[i].cold_checked = false;
+    }
     static bool upgrade_cold(size_t i, uint64_t cold_ns) {
         if (!active.load() || !cold_ns)
             return false;
@@ -610,7 +622,8 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         if (i >= count)
             return false;
         auto& page = pages[i];
-        if (page.state.load() != 1 || page.codec || page.cold_checked || !eligible(page.address) ||
+        if (page.state.load() != 1 || page.codec >= StrongestCodec<Codec>::get() || page.cold_checked ||
+            !eligible(page.address) ||
             (page.restored_ns && monotonic_ns() - page.restored_ns < cold_ns))
             return false;
         char original[4096], packed[4160], verified[4096];

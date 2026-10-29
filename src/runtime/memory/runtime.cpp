@@ -152,6 +152,39 @@ struct Backend {
     }
 };
 
+static bool prepare_cold_dictionary() {
+    constexpr size_t samples = 32, minimum = 16384;
+    auto buffer = static_cast<char*>(mmap(nullptr, samples * 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+    if (buffer == MAP_FAILED)
+        return false;
+    size_t candidates = 0, taken = 0;
+    {
+        Store::Guard lock;
+        for (size_t i = 0; i < Store::count; ++i)
+            candidates += Store::pages[i].state.load(std::memory_order_acquire) == 1 && Store::pages[i].length > 256;
+        if (candidates >= minimum)
+            for (size_t i = 0, seen = 0; i < Store::count && taken < samples; ++i) {
+                const auto& page = Store::pages[i];
+                if (page.state.load(std::memory_order_acquire) != 1 || page.length <= 256)
+                    continue;
+                if (seen++ != candidates * taken / samples + candidates / (2 * samples))
+                    continue;
+                if (PageCodec::decode(Store::payload + page.offset, buffer + taken * 4096, page.length, 4096, page.codec) !=
+                    4096)
+                    Managed::fail("managed dictionary sample");
+                ++taken;
+            }
+    }
+    const bool prepared = taken == samples && ColdManagedCodec::prepare_dictionary(buffer, samples * 4096);
+    munmap(buffer, samples * 4096);
+    if (candidates < minimum)
+        return false;
+    if (prepared)
+        Store::reset_cold_checks();
+    std::fprintf(stderr, "Managed cold dictionary prepared=%d samples=%zu candidates=%zu\n", prepared, taken, candidates);
+    return true;
+}
+
 static std::atomic<bool> worker_stop{false}, worker_loading{false};
 static pthread_t worker_thread;
 static bool worker_started;
@@ -194,6 +227,10 @@ static void* cache_worker(void*) {
                     break;
             }
         }
+        static bool dictionary_attempted;
+        if (!dictionary_attempted && tick % 250 == 0 && Store::active.load(std::memory_order_acquire) &&
+            ManagedHeap::CollectorHook::allowed())
+            dictionary_attempted = prepare_cold_dictionary();
         ++tick;
         timespec delay{0, 20000000};
         nanosleep(&delay, nullptr);
