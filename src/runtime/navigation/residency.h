@@ -108,10 +108,12 @@ static bool open(void *self, void *data, void *info) {
 static void deserialize(void *self, void *context, void *info) {
     original_deserialize(self, context, info);
     auto b = static_cast<char *>(self);
-    std::fprintf(stderr, "Navigation graph width=%d depth=%d node=%g center=%g,%g,%g\n",
-                 *reinterpret_cast<int *>(b + 88), *reinterpret_cast<int *>(b + 92),
+    const int width = *reinterpret_cast<int *>(b + 88), depth = *reinterpret_cast<int *>(b + 92);
+    // Each full A* grid leaves several MiB of fresh managed pages; pack them before the next graph.
+    const bool packed = width * depth > 10000 && memory_checkpoint && memory_checkpoint();
+    std::fprintf(stderr, "Navigation graph width=%d depth=%d node=%g center=%g,%g,%g packed=%d\n", width, depth,
                  *reinterpret_cast<float *>(b + 140), *reinterpret_cast<float *>(b + 120),
-                 *reinterpret_cast<float *>(b + 124), *reinterpret_cast<float *>(b + 128));
+                 *reinterpret_cast<float *>(b + 124), *reinterpret_cast<float *>(b + 128), packed);
 }
 static void restore(bool full = true) {
     if (!original_open || restoring)
