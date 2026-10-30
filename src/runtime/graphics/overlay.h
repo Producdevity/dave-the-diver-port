@@ -198,6 +198,45 @@ static int overlay_renderers_owned(void) {
     gchandle_free(held);
     return valid && !failures;
 }
+static int overlay_recorded(void* canvas) {
+    for (unsigned i = 0; i < overlay_count; i++)
+        if (overlay_canvases[i].canvas == canvas)
+            return 1;
+    return 0;
+}
+// Unity reports a disabled nested canvas as its own root, so its sorting order would miss the
+// overlay offset and draw beneath its converted parent once enabled.
+static void overlay_inactive_nested(void** canvases, size_t n, void* canvas_type, int layer_id) {
+    for (size_t i = 0; i < n && overlay_count < 128; i++) {
+        void* c = canvases[i];
+        double active = 1, override = 0, order = 0, layer = 0;
+        if (overlay_recorded(c) || !number(c, "isActiveAndEnabled", 'b', &active) || active ||
+            !number(c, "overrideSorting", 'b', &override) || !override)
+            continue;
+        void *top = NULL, *tr = call(c, NULL, "get_transform", 0, NULL);
+        tr = tr ? call(tr, NULL, "get_parent", 0, NULL) : NULL;
+        for (int depth = 0; tr && depth < 64; depth++) {
+            void* args[] = {canvas_type};
+            void* found = call(tr, NULL, "GetComponent", 1, args);
+            if (found)
+                top = found;
+            tr = call(tr, NULL, "get_parent", 0, NULL);
+        }
+        unsigned owner = 0;
+        while (owner < overlay_count && (overlay_canvases[owner].canvas != top || !overlay_canvases[owner].root ||
+                                         overlay_canvases[owner].deferred))
+            owner++;
+        if (owner == overlay_count || !number(c, "sortingOrder", 'i', &order) || fabs(order) > 512 ||
+            !number(c, "sortingLayerID", 'i', &layer) || (int)layer != layer_id)
+            continue;
+        unsigned at = overlay_count++;
+        overlay_canvases[at].canvas = c;
+        overlay_canvases[at].camera = overlay_canvases[owner].camera;
+        overlay_canvases[at].order = (int)order;
+        overlay_canvases[at].root = 0;
+        overlay_canvases[at].deferred = 0;
+    }
+}
 static void overlay_ui_cameras(void) {
     if (!world || !composite_list || overlay_count)
         return;
@@ -270,6 +309,8 @@ static void overlay_ui_cameras(void) {
             break;
         }
     }
+    if (roots && valid && !failures)
+        overlay_inactive_nested((void**)((char*)array + 32), n, args[0], layer_id);
     if (!roots || failures || !valid || !overlay_renderers_owned()) {
         fprintf(stderr, "UI OVERLAY rejected before mutation roots=%d canvases=%u failures=%d\n", roots, overlay_count,
                 failures);
