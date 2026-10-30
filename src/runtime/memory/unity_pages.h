@@ -30,6 +30,9 @@ inline uintptr_t base;
 inline Pool pools[64];
 inline std::atomic<size_t> pool_count{0};
 inline uint64_t next_discovery_ns;
+inline size_t mappings;
+// Each restored page is its own mapping; stay well below the kernel's 65530 map limit.
+constexpr size_t mapping_limit = 48000;
 inline size_t cursor;
 inline uint64_t reported_ns;
 
@@ -95,7 +98,9 @@ inline std::vector<uintptr_t> resident_pages() {
     char line[512], permissions[5];
     unsigned long first, last;
     std::vector<unsigned char> residency;
+    mappings = 0;
     while (std::fgets(line, sizeof line, maps)) {
+        ++mappings;
         if (std::sscanf(line, "%lx-%lx %4s", &first, &last, permissions) != 3 || permissions[0] != 'r' || permissions[1] != 'w')
             continue;
         for (size_t i = 0, n = pool_count.load(std::memory_order_acquire); i < n; ++i) {
@@ -156,7 +161,7 @@ inline void poll(unsigned long available_kib, uint64_t now) {
         next_discovery_ns = now + 2 * second;
         discover(now);
     }
-    if (!Store::active.load(std::memory_order_acquire) || available_kib >= 192 * 1024)
+    if (!Store::active.load(std::memory_order_acquire) || available_kib >= 192 * 1024 || mappings > mapping_limit)
         return;
     const auto started = Store::monotonic_ns();
     for (size_t n = 0; n < 128 && Store::monotonic_ns() - started < 2000000; ++n) {
@@ -171,8 +176,8 @@ inline void poll(unsigned long available_kib, uint64_t now) {
     }
     if (now >= reported_ns) {
         reported_ns = now + 10 * second;
-        std::fprintf(stderr, "Unity pages tracked=%zu saving_kib=%zd faults=%llu\n", Store::count, Store::saving() / 1024,
-                     static_cast<unsigned long long>(Store::fault_restores.load()));
+        std::fprintf(stderr, "Unity pages tracked=%zu saving_kib=%zd faults=%llu mappings=%zu\n", Store::count,
+                     Store::saving() / 1024, static_cast<unsigned long long>(Store::fault_restores.load()), mappings);
     }
 }
 
