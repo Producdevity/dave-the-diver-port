@@ -224,6 +224,14 @@ static void mappings() {
     assert(DecodeCounter::decoded == decoded);
     for (size_t i = 0; i < count * 4096; ++i)
         assert(data[i] == 0);
+    for (size_t i = 0; i < 6; ++i)
+        std::memset(data + i * 4096, char(i + 1), 4096);
+    assert(Store::compress(2) && Store::compress(4));
+    decoded = DecodeCounter::decoded.load();
+    assert(!Store::memory_operation(SYS_madvise, data, 6 * 4096, MADV_DONTNEED));
+    assert(DecodeCounter::decoded == decoded && Store::pages[2].state == 0 && Store::pages[4].state == 0);
+    for (size_t i = 0; i < 6 * 4096; ++i)
+        assert(data[i] == 0);
     std::memset(data, 79, 4096);
     assert(Store::compress(0));
     assert(Store::memory_operation(SYS_mmap, data, 4096, PROT_READ, MAP_PRIVATE | MAP_FIXED) == -1);

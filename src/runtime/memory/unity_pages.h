@@ -32,7 +32,7 @@ inline std::atomic<size_t> pool_count{0};
 inline uint64_t next_discovery_ns;
 inline size_t mappings;
 // Each restored page is its own mapping; stay well below the kernel's 65530 map limit.
-constexpr size_t mapping_limit = 48000;
+constexpr size_t mapping_limit = 40000;
 inline size_t cursor;
 inline uint64_t reported_ns;
 

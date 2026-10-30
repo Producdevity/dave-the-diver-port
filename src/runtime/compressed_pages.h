@@ -1,5 +1,4 @@
 #pragma once
-#include "restore_pages.h"
 #include "memory/refault_policy.h"
 #include "memory/compressed_hints.h"
 #include "memory/compressed_reads.h"
@@ -61,7 +60,6 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
     inline static int memory_fd = -1;
     inline static bool (*eligible)(uintptr_t);
     inline static bool deferred_protection = false;
-    inline static RestorePages::Pool restore_pages;
     inline static std::atomic<uint64_t> fault_restores{0};
     inline static RefaultPolicy refault_policy;
     inline static bool (*demand_restore_allowed)();
@@ -248,9 +246,25 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
     inline static struct sigaction previous;
     inline static std::atomic_flag gate = ATOMIC_FLAG_INIT;
     inline static std::atomic<bool> active{false};
-    [[noreturn]] static void fail() {
-        const char s[] = "Compressed page store failure\n";
-        (void)write(2, s, sizeof(s) - 1);
+    // Records the failing check and store, using only async-signal-safe calls.
+    [[noreturn]] static void fail(unsigned line = __builtin_LINE()) {
+        char text[96] = "Compressed page store failure line=";
+        size_t n = sizeof("Compressed page store failure line=") - 1;
+        auto append = [&](size_t value) {
+            char digits[24];
+            size_t count = 0;
+            do
+                digits[count++] = char('0' + value % 10);
+            while ((value /= 10) && count < sizeof digits);
+            while (count && n < sizeof text - 1)
+                text[n++] = digits[--count];
+        };
+        append(line);
+        for (const char* c = " pages="; *c && n < sizeof text - 1; ++c)
+            text[n++] = *c;
+        append(MaxPages);
+        text[n++] = '\n';
+        (void)write(2, text, n);
         _exit(95);
     }
     struct Guard {
@@ -310,25 +324,21 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
             }
         }
     }
+    // Restores run under the store gate, so one decode buffer suffices.
+    alignas(4096) inline static char restore_buffer[4096];
     static void restore(Page& page, unsigned origin = 2) {
         if (page.state.load(std::memory_order_acquire) != 1)
             return;
         RestoreScope cost(origin);
-        void* scratch = restore_pages.take();
-        if (scratch == MAP_FAILED)
-            fail();
         cost.begin_decode();
-        if (Codec::decode(payload + page.offset, static_cast<char*>(scratch), page.length, 4096,
-                          page.codec) != 4096)
+        if (Codec::decode(payload + page.offset, restore_buffer, page.length, 4096, page.codec) != 4096)
             fail();
-        apply_tags(page, static_cast<char*>(scratch));
+        apply_tags(page, restore_buffer);
         cost.end_decode();
-        if (syscall(SYS_mprotect, scratch, 4096, page.protection))
-            fail();
-        void* moved =
-            reinterpret_cast<void*>(syscall(SYS_mremap, scratch, 4096, 4096, MREMAP_FIXED | MREMAP_MAYMOVE,
-                                            reinterpret_cast<void*>(page.address)));
-        if (moved != reinterpret_cast<void*>(page.address))
+        // Filling the still-inaccessible page keeps it in its original mapping, so the
+        // later mprotect merges it back instead of leaving one mapping per restored page.
+        if (syscall(SYS_pwrite64, memory_fd, restore_buffer, 4096, page.address) != 4096 ||
+            syscall(SYS_mprotect, reinterpret_cast<void*>(page.address), 4096, page.protection))
             fail();
         unreference(page);
         clear_tags(page);
@@ -414,7 +424,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
                 pages[cursor++].protection = protection;
         }
         std::fclose(maps);
-        memory_fd = open("/proc/self/mem", O_RDONLY | O_CLOEXEC);
+        memory_fd = open("/proc/self/mem", O_RDWR | O_CLOEXEC);
         if (memory_fd < 0)
             return false;
         struct sigaction action{};
@@ -602,10 +612,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         if (!compressed_hints.add(page.address))
             fail();
         page.state.store(1, std::memory_order_release);
-        void* replaced =
-            reinterpret_cast<void*>(syscall(SYS_mmap, reinterpret_cast<void*>(page.address), 4096, PROT_NONE,
-                                            MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0));
-        if (replaced != reinterpret_cast<void*>(page.address))
+        if (syscall(SYS_madvise, reinterpret_cast<void*>(page.address), 4096, MADV_DONTNEED))
             fail();
         return true;
     }
@@ -693,21 +700,10 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         size_t first = lower(begin & ~uintptr_t(4095));
         const bool aligned = !(begin & 4095) && length && end <= UINTPTR_MAX - 4095;
         const uintptr_t rounded = aligned ? (end + 4095) & ~uintptr_t(4095) : end;
-        bool cached_advice = aligned && operation == SYS_madvise && protection == MADV_DONTNEED;
-        // Failed advice can still discard mapped pages before encountering a hole.
-        if (cached_advice) {
-            uintptr_t cursor = begin;
-            for (size_t i = first; i < count && pages[i].address < rounded; ++i) {
-                if (pages[i].address != cursor || pages[i].state.load() != 1) {
-                    cached_advice = false;
-                    break;
-                }
-                cursor += 4096;
-            }
-            cached_advice = cached_advice && cursor == rounded;
-        }
+        // Discarded pages need no decode: compressed ones are dropped instead of restored.
+        const bool discard = aligned && operation == SYS_madvise && protection == MADV_DONTNEED;
         const bool destroys =
-            operation == SYS_munmap || cached_advice || (operation == SYS_mmap && (flags & MAP_FIXED));
+            operation == SYS_munmap || discard || (operation == SYS_mmap && (flags & MAP_FIXED));
         if (destroys && aligned) {
             intptr_t result;
             if (operation == SYS_munmap)
@@ -716,7 +712,8 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
                 result = syscall(SYS_madvise, address, length, protection);
             else
                 result = syscall(SYS_mmap, address, length, protection, flags, fd, offset);
-            if (result == -1)
+            // MADV_DONTNEED still discards every mapped page when it reports a hole as ENOMEM.
+            if (result == -1 && !(discard && errno == ENOMEM))
                 return result;
             for (size_t i = first; i < count && pages[i].address < rounded; ++i) {
                 auto& page = pages[i];
