@@ -1,3 +1,4 @@
+#include "memory/unity_pages.h"
 #include "android/runtime.h"
 #include "android/graphics.h"
 #include "managed/player_settings.h"
@@ -148,6 +149,8 @@ extern "C" void dave_jni_render(ManagedLookup lookup, void (*ready)(unsigned)) {
 
 extern "C" void dave_unity_memory_base(uintptr_t base) {
     UnityMemory::install(base);
+    if (!UnityPages::install(base))
+        Managed::fail("Unity heap allocator ABI");
     dave_graphics_native_install(base);
     UnityLog::install(base);
 }

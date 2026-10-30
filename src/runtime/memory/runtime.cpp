@@ -20,6 +20,7 @@
 
 #include "heap_growth.h"
 #include "host_heap.h"
+#include "unity_pages.h"
 namespace MemoryRuntime {
 struct Allocators {
     void* (*allocate)(size_t);
@@ -227,6 +228,7 @@ static void* cache_worker(void*) {
                     break;
             }
         }
+        UnityPages::poll(available, Store::monotonic_ns());
         static bool dictionary_attempted;
         if (!dictionary_attempted && tick % 250 == 0 && Store::active.load(std::memory_order_acquire) &&
             ManagedHeap::CollectorHook::allowed())
@@ -403,6 +405,10 @@ bool reclaim_loading() {
 
 extern "C" bool dave_managed_memory_operation(int operation, void* address, size_t length, int protection,
                                               int flags, int fd, int64_t offset, intptr_t* result) {
+    if (UnityPages::owns(address, length)) {
+        *result = UnityPages::Store::memory_operation(operation, address, length, protection, flags, fd, offset);
+        return true;
+    }
     if (!MemoryRuntime::Store::active.load(std::memory_order_acquire))
         return false;
     *result =

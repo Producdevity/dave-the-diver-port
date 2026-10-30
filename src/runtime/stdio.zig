@@ -1,4 +1,5 @@
 const std = @import("std");
+const touchPages = @import("guest_pages").touch;
 const builtin = @import("builtin");
 const Diagnostic = @import("diagnostics").Scope;
 const c = @cImport({
@@ -49,10 +50,12 @@ pub export fn bionic_fflush(stream: ?*File) c_int {
 }
 
 pub export fn bionic_fread(buffer: ?*anyopaque, size: usize, count: usize, stream: *File) usize {
+    touchPages(buffer, size *| count);
     return c.fread(buffer, size, count, bionic_native_file(stream));
 }
 
 pub export fn bionic_fwrite(buffer: ?*const anyopaque, size: usize, count: usize, stream: *File) usize {
+    touchPages(buffer, size *| count);
     var diagnostic = beginDiagnostic(stream);
     defer diagnostic.end();
     return c.fwrite(buffer, size, count, bionic_native_file(stream));

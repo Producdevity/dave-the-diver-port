@@ -1,4 +1,5 @@
 const std = @import("std");
+const touchPages = @import("guest_pages").touch;
 const c = @cImport({
     @cUndef("_FORTIFY_SOURCE");
     @cDefine("_FORTIFY_SOURCE", "0");
@@ -48,9 +49,21 @@ comptime {
     std.debug.assert(c.MAP_SHARED == 1 and c.MAP_PRIVATE == 2 and c.MAP_ANONYMOUS == 0x20);
 }
 
+fn guestRead(fd: c_int, buffer: ?*anyopaque, count: usize) callconv(.c) isize {
+    touchPages(buffer, count);
+    return c.read(fd, buffer, count);
+}
+
+fn guestWrite(fd: c_int, buffer: ?*const anyopaque, count: usize) callconv(.c) isize {
+    touchPages(buffer, count);
+    return c.write(fd, buffer, count);
+}
+
 // Android and glibc share these AArch64 kernel layouts. DIR remains host-owned
 // and opaque; only the verified dirent layout crosses the guest boundary.
 pub fn lookup(name: []const u8) ?usize {
+    if (std.mem.eql(u8, name, "read")) return @intFromPtr(&guestRead);
+    if (std.mem.eql(u8, name, "write")) return @intFromPtr(&guestWrite);
     inline for (.{
         "open",     "read",        "write",   "close",    "dup",      "dup2",     "lseek",    "lseek64",
         "truncate", "ftruncate",   "chmod",   "fchmod",   "access",   "mkdir",    "rmdir",    "unlink",

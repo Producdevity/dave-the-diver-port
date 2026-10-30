@@ -369,7 +369,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         if (!owned)
             chain(signal, info, context);
     }
-    static bool install(const uintptr_t* addresses, size_t n, bool (*valid)(uintptr_t)) {
+    static bool install(const uintptr_t* addresses, size_t n, bool (*valid)(uintptr_t), uint64_t restored = 0) {
         if (active.load() || !addresses || !valid || !n || n > page_limit || sysconf(_SC_PAGESIZE) != 4096)
             return false;
         for (size_t i = 0; i < n; ++i)
@@ -394,6 +394,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
             new (pages + i) Page();
             pages[i].address = addresses[i];
             pages[i].protection = PROT_NONE;
+            pages[i].restored_ns = restored;
         }
         auto maps = std::fopen("/proc/self/maps", "r");
         if (!maps)
@@ -428,7 +429,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         active.store(true, std::memory_order_release);
         return true;
     }
-    static bool extend(const uintptr_t* addresses, size_t n, size_t& added) {
+    static bool extend(const uintptr_t* addresses, size_t n, size_t& added, uint64_t restored = 0) {
         added = 0;
         if (!addresses || n > page_limit)
             return false;
@@ -482,7 +483,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
                 page.codec = 0;
                 page.cold_checked = false;
                 page.protection = PROT_READ | PROT_WRITE;
-                page.restored_ns = 0;
+                page.restored_ns = restored;
                 page.compressed_ns = 0;
                 page.version = 0;
                 clear_tags(page);

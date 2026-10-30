@@ -237,6 +237,7 @@ pub fn build(b: *std.Build) void {
         bridge_step.dependOn(&missing.step);
     }
     const diagnostic_module = b.createModule(.{ .root_source_file = b.path("src/runtime/diagnostics.zig") });
+    const guest_pages_module = b.createModule(.{ .root_source_file = b.path("src/runtime/guest_pages.zig") });
     const setup = b.addExecutable(.{
         .name = "dave-setup",
         .root_source_file = b.path("src/setup.zig"),
@@ -266,6 +267,7 @@ pub fn build(b: *std.Build) void {
         inline for (.{ "dlfcn", "threads", "sync", "signals", "looper", "libc", "filesystem", "stdio", "time", "semaphore", "system", "locale", "multibyte", "socket", "netdb", "log", "jump", "zlib" }) |name| {
             const module = b.createModule(.{ .root_source_file = b.path("src/runtime/" ++ name ++ ".zig") });
             if (comptime std.mem.eql(u8, name, "log") or std.mem.eql(u8, name, "stdio")) module.addImport("diagnostics", diagnostic_module);
+            if (comptime std.mem.eql(u8, name, "filesystem") or std.mem.eql(u8, name, "stdio")) module.addImport("guest_pages", guest_pages_module);
             player.root_module.addImport(name, module);
         }
         const install_player = b.addInstallArtifact(player, .{});
@@ -332,6 +334,8 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(unity_tests).step);
     const loading_tests = b.addTest(.{ .root_source_file = b.path("src/runtime/loading_window.zig"), .target = b.graph.host });
     test_step.dependOn(&b.addRunArtifact(loading_tests).step);
+    const guest_pages_tests = b.addTest(.{ .root_source_file = b.path("src/runtime/guest_pages.zig"), .target = b.graph.host });
+    test_step.dependOn(&b.addRunArtifact(guest_pages_tests).step);
     const texture_cache_tests = b.addTest(.{ .root_source_file = b.path("src/runtime/graphics/texture_cache_format.zig"), .target = b.graph.host });
     test_step.dependOn(&b.addRunArtifact(texture_cache_tests).step);
     const world_scale_tests = b.addTest(.{ .root_source_file = b.path("src/runtime/graphics/world_scale_policy.zig"), .target = b.graph.host });
@@ -616,7 +620,9 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = .ReleaseSafe,
     });
-    filesystem_tests.root_module.addImport("filesystem", b.createModule(.{ .root_source_file = b.path("src/runtime/filesystem.zig") }));
+    const filesystem_module = b.createModule(.{ .root_source_file = b.path("src/runtime/filesystem.zig") });
+    filesystem_module.addImport("guest_pages", guest_pages_module);
+    filesystem_tests.root_module.addImport("filesystem", filesystem_module);
     filesystem_tests.linkLibC();
     device_tests.dependOn(&b.addInstallArtifact(filesystem_tests, .{}).step);
     const multibyte_tests = b.addTest(.{
@@ -715,6 +721,7 @@ pub fn build(b: *std.Build) void {
     });
     const stdio_module = b.createModule(.{ .root_source_file = b.path("src/runtime/stdio.zig") });
     stdio_module.addImport("diagnostics", diagnostic_module);
+    stdio_module.addImport("guest_pages", guest_pages_module);
     stdio_tests.root_module.addImport("stdio", stdio_module);
     stdio_tests.addCSourceFile(.{ .file = b.path("src/runtime/stdio_variadic.c"), .flags = &.{} });
     stdio_tests.addCSourceFile(.{ .file = b.path("src/runtime/diagnostics.c"), .flags = &.{"-O2"} });
