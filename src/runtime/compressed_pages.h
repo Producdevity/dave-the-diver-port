@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <new>
@@ -69,15 +70,28 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         size_t index{};
         char bytes[4096]{};
     };
-    inline static DecodedPage decoded_pages[64];
-    inline static unsigned char decoded_index[128]{};
+    // A collection revisits pages in heap-graph order; a small cache decodes each page many times.
+    static constexpr size_t decoded_capacity = 4096, decoded_slots = 2 * decoded_capacity;
+    using DecodedArray = DecodedPage[decoded_capacity];
+    static DecodedArray& map_decoded() {
+        void* memory = mmap(nullptr, sizeof(DecodedArray), PROT_READ | PROT_WRITE,
+                            MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+        if (memory == MAP_FAILED)
+            std::abort();
+        return *static_cast<DecodedArray*>(memory);
+    }
+    inline static DecodedArray& decoded_pages = map_decoded();
+    inline static uint16_t decoded_index[decoded_slots]{};
     inline static uint64_t generation{};
     inline static unsigned next_decoded{};
+    // Entries in use per collection; the owner lowers it under memory pressure.
+    inline static std::atomic<size_t> decoded_limit{decoded_capacity};
+    inline static size_t pass_limit = decoded_capacity;
     inline static size_t decoded_populated{};
-    inline static bool decoded_used{};
+    inline static std::atomic<uint64_t> decodes{0};
+    // Collections touch runs of adjacent pages; a multiplicative hash keeps probe chains short.
     static unsigned decoded_hash(uintptr_t address) {
-        const auto page = address >> 12;
-        return (page ^ (page >> 7) ^ (page >> 14)) & 127;
+        return static_cast<unsigned>(((address >> 12) * 0x9E3779B97F4A7C15ULL) >> 51) & (decoded_slots - 1);
     }
     static DecodedPage* find_decoded(uintptr_t address) {
         auto slot = decoded_hash(address);
@@ -85,19 +99,20 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
             auto* entry = decoded_pages + decoded_index[slot] - 1;
             if (entry->address == address)
                 return entry;
-            slot = (slot + 1) & 127;
+            slot = (slot + 1) & (decoded_slots - 1);
         }
         return nullptr;
     }
     static void forget_decoded(uintptr_t address) {
         auto hole = decoded_hash(address);
         while (decoded_index[hole] && decoded_pages[decoded_index[hole] - 1].address != address)
-            hole = (hole + 1) & 127;
+            hole = (hole + 1) & (decoded_slots - 1);
         if (!decoded_index[hole])
             return;
-        for (auto slot = (hole + 1) & 127; decoded_index[slot]; slot = (slot + 1) & 127) {
+        for (auto slot = (hole + 1) & (decoded_slots - 1); decoded_index[slot];
+             slot = (slot + 1) & (decoded_slots - 1)) {
             const auto home = decoded_hash(decoded_pages[decoded_index[slot] - 1].address);
-            if (((slot - home) & 127) >= ((slot - hole) & 127)) {
+            if (((slot - home) & (decoded_slots - 1)) >= ((slot - hole) & (decoded_slots - 1))) {
                 decoded_index[hole] = decoded_index[slot];
                 hole = slot;
             }
@@ -107,8 +122,8 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
     static void remember_decoded(DecodedPage* entry) {
         auto slot = decoded_hash(entry->address);
         while (decoded_index[slot])
-            slot = (slot + 1) & 127;
-        decoded_index[slot] = static_cast<unsigned char>(entry - decoded_pages + 1);
+            slot = (slot + 1) & (decoded_slots - 1);
+        decoded_index[slot] = static_cast<uint16_t>(entry - decoded_pages + 1);
     }
 
     static void apply_tags(const Page& page, char* bytes) {
@@ -136,7 +151,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
             return false;
         if (read_snapshot.read(address, value))
             return true;
-        Guard lock;
+        ReadGuard lock;
         auto* decoded = find_decoded(block);
         const size_t i = decoded && decoded->index < count && pages[decoded->index].address == block
                              ? decoded->index
@@ -146,20 +161,20 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
             return false;
         if (!decoded || decoded->generation != pages[i].version) {
             if (!decoded) {
-                decoded = &decoded_pages[next_decoded++ % 64];
+                decoded = &decoded_pages[next_decoded++ % pass_limit];
                 forget_decoded(decoded->address);
-                decoded_populated = std::min<size_t>(64, decoded_populated + 1);
+                decoded_populated = std::min(pass_limit, decoded_populated + 1);
             } else
                 forget_decoded(block);
             const auto& page = pages[i];
             if (Codec::decode(payload + page.offset, decoded->bytes, page.length, 4096, page.codec) != 4096)
                 fail();
+            decodes.fetch_add(1, std::memory_order_relaxed);
             apply_tags(page, decoded->bytes);
             decoded->address = block;
             decoded->generation = page.version;
             decoded->index = i;
             remember_decoded(decoded);
-            decoded_used = true;
         }
         decoded->index = i;
         std::memcpy(&value, decoded->bytes + (address - block), sizeof value);
@@ -171,7 +186,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
     static bool write_cached_word(uintptr_t address, uint64_t value) {
         if (!active.load(std::memory_order_acquire) || (address & 7))
             return false;
-        Guard lock;
+        ReadGuard lock;
         read_snapshot.reset_admission();
         const auto block = address & ~uintptr_t(4095);
         const auto index = lower(block);
@@ -236,12 +251,16 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
     // Conservative collectors must not retain decoded pointer words between collections.
     static void clear_cached_words() {
         Guard lock;
-        std::memset(decoded_pages, 0, decoded_populated * sizeof decoded_pages[0]);
+        // Releasing the touched span also zeroes it, so no decoded pointer words survive.
+        if (decoded_populated &&
+            syscall(SYS_madvise, decoded_pages, (decoded_populated * sizeof(DecodedPage) + 4095) & ~size_t(4095),
+                    MADV_DONTNEED))
+            fail();
         std::memset(decoded_index, 0, sizeof decoded_index);
         read_snapshot.clear();
         next_decoded = 0;
         decoded_populated = 0;
-        decoded_used = true;
+        pass_limit = std::clamp<size_t>(decoded_limit.load(std::memory_order_relaxed), 1, decoded_capacity);
     }
     inline static struct sigaction previous;
     inline static std::atomic_flag gate = ATOMIC_FLAG_INIT;
@@ -283,6 +302,16 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
             if (pthread_sigmask(SIG_SETMASK, &old, nullptr))
                 fail();
         }
+    };
+    // Cached word reads and writes run only on collector threads or with the world stopped, and
+    // touch no compressed page while holding the gate, so no signal handler can need it meanwhile.
+    struct ReadGuard {
+        ReadGuard() {
+            while (gate.test_and_set(std::memory_order_acquire))
+                syscall(SYS_sched_yield);
+            read_snapshot.invalidate();
+        }
+        ~ReadGuard() { gate.clear(std::memory_order_release); }
     };
     static size_t lower(uintptr_t address) {
         size_t a = 0, b = count;
@@ -801,7 +830,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         }
         for (size_t i = 0; i < page_limit; ++i)
             storage += references[i] != 0;
-        const size_t decoded_bytes = decoded_used ? (sizeof decoded_pages + 4095) & ~size_t(4095) : 0;
+        const size_t decoded_bytes = (decoded_populated * sizeof(DecodedPage) + 4095) & ~size_t(4095);
         return ssize_t(cold * 4096) -
                ssize_t(storage * 4096 + count * (sizeof(Page) + 2 * sizeof(unsigned)) + decoded_bytes +
                        refault_policy.storage_bytes() + sizeof compressed_hints + sizeof read_snapshot);

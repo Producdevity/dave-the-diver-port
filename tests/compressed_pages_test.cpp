@@ -504,7 +504,7 @@ static void cached_words() {
         assert(value == 0x4b4b4b4b4b4b4b4bULL);
     }
     assert(Store::fault_restores == 0 && Store::pages[0].state == 1);
-    const auto cache_bytes = (sizeof Store::decoded_pages + 4095) & ~size_t(4095);
+    const auto cache_bytes = (2 * sizeof(Store::DecodedPage) + 4095) & ~size_t(4095);
     assert(Store::saving() == saving - ssize_t(cache_bytes));
     data[128] = 0x36;
     assert(Store::fault_restores == 1 && Store::compress(0));

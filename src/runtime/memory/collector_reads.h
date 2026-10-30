@@ -2,6 +2,7 @@
 #include "collector_loads.h"
 #include "collector_hook.h"
 #include "../managed/api.h"
+#include <cstdio>
 
 template <class Store> struct ReadThroughCollector : ManagedHeap::CollectorHook {
     inline static std::atomic<uint64_t> reads{0};
@@ -26,12 +27,16 @@ template <class Store> struct ReadThroughCollector : ManagedHeap::CollectorHook 
         asm volatile("ldr %0, [%1]" : "=r"(value) : "r"(address) : "memory");
         return value;
     }
+    inline static uint64_t pass_started_ns, pass_decodes, pass_reads;
     static void event(unsigned value) {
         if (value == 0) {
             if (Store::active.load())
                 Store::clear_cached_words();
             if (MetadataCompressedCache::active.load())
                 MetadataCompressedCache::clear_cached_words();
+            pass_started_ns = Store::monotonic_ns();
+            pass_decodes = Store::decodes.load(std::memory_order_relaxed);
+            pass_reads = reads.load(std::memory_order_relaxed);
         }
         ManagedHeap::CollectorHook::event(value);
         if (value == 4) {
@@ -39,6 +44,10 @@ template <class Store> struct ReadThroughCollector : ManagedHeap::CollectorHook 
                 Store::clear_cached_words();
             if (MetadataCompressedCache::active.load())
                 MetadataCompressedCache::clear_cached_words();
+            std::fprintf(stderr, "Collector pass ms=%llu decodes=%llu cached_reads=%llu\n",
+                         static_cast<unsigned long long>((Store::monotonic_ns() - pass_started_ns) / 1000000),
+                         static_cast<unsigned long long>(Store::decodes.load(std::memory_order_relaxed) - pass_decodes),
+                         static_cast<unsigned long long>(reads.load(std::memory_order_relaxed) - pass_reads));
         }
     }
     static bool install(uintptr_t module, Restore restore_pages) {
