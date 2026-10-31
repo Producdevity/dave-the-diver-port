@@ -51,7 +51,10 @@ comptime {
 
 fn guestRead(fd: c_int, buffer: ?*anyopaque, count: usize) callconv(.c) isize {
     touchPages(buffer, count);
-    return c.read(fd, buffer, count);
+    const result = c.read(fd, buffer, count);
+    if (result < 0 and std.c._errno().* == @intFromEnum(std.posix.E.FAULT))
+        std.debug.print("Guest read EFAULT fd={d} buffer={?} count={d}\n", .{ fd, buffer, count });
+    return result;
 }
 
 fn guestWrite(fd: c_int, buffer: ?*const anyopaque, count: usize) callconv(.c) isize {

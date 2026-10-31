@@ -814,6 +814,25 @@ static void compressed_sweep() {
     assert(!mprotect(spare, 4096, PROT_READ | PROT_WRITE));
 }
 
+static void pinned_buffers() {
+    auto* data = allocate(4);
+    std::memset(data, 0x2a, 4 * 4096);
+    uintptr_t addresses[4];
+    for (size_t i = 0; i < 4; ++i)
+        addresses[i] = uintptr_t(data + i * 4096);
+    assert(Store::install(addresses, 4, eligible));
+    for (size_t i = 0; i < 4; ++i)
+        assert(Store::compress(i));
+    Store::pin(uintptr_t(data + 4096 + 100), uintptr_t(data + 3 * 4096 - 100));
+    assert(Store::pages[0].state == 1 && Store::pages[3].state == 1);
+    assert(Store::pages[1].state == 0 && Store::pages[2].state == 0);
+    assert(data[4096 + 100] == 0x2a && data[2 * 4096] == 0x2a);
+    assert(!Store::compress(1, 1000000000ULL) && !Store::compress(2, 1000000000ULL));
+    assert(Store::pages[1].state == 0 && Store::pages[2].state == 0);
+    Store::pin(uintptr_t(data), uintptr_t(data));
+    assert(Store::pages[0].state == 1);
+}
+
 int main() {
     setvbuf(stdout, nullptr, _IONBF, 0);
     const struct {
@@ -836,6 +855,7 @@ int main() {
         {"colliding compressed membership and tagged restoration", membership_collision},
         {"negative cached read racing successful compression", negative_read_race<false>},
         {"negative cached read racing rejected compression", negative_read_race<true>},
+        {"pinned syscall buffers are restored and kept cold-exempt", pinned_buffers},
     };
     for (bool deferred : {false, true}) {
         for (auto test : tests) {

@@ -270,6 +270,7 @@ pub fn build(b: *std.Build) void {
             if (comptime std.mem.eql(u8, name, "filesystem") or std.mem.eql(u8, name, "stdio")) module.addImport("guest_pages", guest_pages_module);
             player.root_module.addImport(name, module);
         }
+        player.root_module.addImport("guest_pages", guest_pages_module);
         const install_player = b.addInstallArtifact(player, .{});
         runtime_step.dependOn(&install_player.step);
         b.getInstallStep().dependOn(&install_player.step);

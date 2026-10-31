@@ -51,7 +51,11 @@ pub export fn bionic_fflush(stream: ?*File) c_int {
 
 pub export fn bionic_fread(buffer: ?*anyopaque, size: usize, count: usize, stream: *File) usize {
     touchPages(buffer, size *| count);
-    return c.fread(buffer, size, count, bionic_native_file(stream));
+    const native = bionic_native_file(stream);
+    const result = c.fread(buffer, size, count, native);
+    if (result < count and c.ferror(native) != 0 and std.c._errno().* == @intFromEnum(std.posix.E.FAULT))
+        std.debug.print("Guest fread EFAULT buffer={?} size={d} count={d} read={d}\n", .{ buffer, size, count, result });
+    return result;
 }
 
 pub export fn bionic_fwrite(buffer: ?*const anyopaque, size: usize, count: usize, stream: *File) usize {

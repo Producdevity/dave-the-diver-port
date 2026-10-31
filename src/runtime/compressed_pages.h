@@ -577,6 +577,18 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         Guard lock;
         return refault_policy.stats();
     }
+    // A syscall is about to access [begin, end): the kernel returns EFAULT instead of faulting compressed
+    // pages back in, so restore them and restart their cold interval to keep the worker off them meanwhile.
+    static void pin(uintptr_t begin, uintptr_t end) {
+        if (!active.load(std::memory_order_acquire) || begin >= end)
+            return;
+        Guard lock;
+        const auto now = monotonic_ns();
+        for (size_t i = lower(begin & ~uintptr_t(4095)); i < count && pages[i].address < end; ++i) {
+            restore(pages[i]);
+            pages[i].restored_ns = now;
+        }
+    }
     static bool compress(size_t i, uint64_t cold_ns = 0) {
         if (!active.load())
             return false;

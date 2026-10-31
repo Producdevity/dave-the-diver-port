@@ -107,6 +107,7 @@ pub fn run(data_directory: []const u8) !void {
     set_apks(apk_directory);
     const vm_handle = prepare();
     managed_memory_operation = bridge.lookup(@typeInfo(@TypeOf(managed_memory_operation)).optional.child, "dave_managed_memory_operation") orelse return error.MissingManagedMemoryBridge;
+    @import("guest_pages").prepare = bridge.lookup(*const fn (?*const anyopaque, usize) callconv(.c) void, "dave_guest_io_buffer") orelse return error.MissingManagedMemoryBridge;
     const ready = bridge.lookup(*const fn () callconv(.c) void, "dave_managed_memory_bridge_ready") orelse return error.MissingManagedMemoryBridge;
     ready();
     const start = bridge.lookup(*const fn () callconv(.c) void, "dave_graphics_init") orelse return error.MissingGraphics;

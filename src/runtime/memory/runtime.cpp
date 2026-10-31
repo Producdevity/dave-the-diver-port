@@ -418,6 +418,17 @@ extern "C" bool dave_managed_memory_operation(int operation, void* address, size
         MemoryRuntime::Store::memory_operation(operation, address, length, protection, flags, fd, offset);
     return true;
 }
+extern "C" void dave_guest_io_buffer(const void* address, size_t length) {
+    const auto begin = reinterpret_cast<uintptr_t>(address);
+    if (!address || !length)
+        return;
+    if (UnityPages::owns(address, length))
+        UnityPages::Store::pin(begin, begin + length);
+    if (MemoryRuntime::Store::active.load(std::memory_order_acquire) &&
+        begin <= MemoryRuntime::Store::last_address.load(std::memory_order_acquire) + 4095 &&
+        begin + length > MemoryRuntime::Store::first_address.load(std::memory_order_acquire))
+        MemoryRuntime::Store::pin(begin, begin + length);
+}
 extern "C" void dave_managed_memory_bridge_ready() {
     MemoryRuntime::Heap::bridge_ready = true;
 }
