@@ -11,19 +11,117 @@ extern fn dave_texture_codec_finish(codec: *anyopaque) void;
 const partial = format.directory ++ ".partial";
 const queue_capacity = 4;
 
-pub fn present(directory: std.fs.Dir) bool {
+/// Controller glyph atlases (Xbox, PlayStation, Switch): 100-texel glyphs drawn at 9-23 px without mipmaps,
+/// so they are stored at quarter resolution to keep bilinear minification near 1-2x.
+pub const quarter_hashes = [_]u64{ 0xe9b46eb33933db6f, 0x96cbc14fc798c408, 0x95cffa6cd99e9443 };
+
+fn indexPresent(directory: std.fs.Dir, name: []const u8, magic: *const [8]u8) bool {
     var cache = directory.openDir(format.directory, .{ .no_follow = true }) catch return false;
     defer cache.close();
-    const index = cache.openFile(format.index_name, .{}) catch return false;
+    const index = cache.openFile(name, .{}) catch return false;
     defer index.close();
     var header: [16]u8 = undefined;
     const read = index.readAll(&header) catch return false;
-    return read == header.len and std.mem.eql(u8, header[0..8], format.magic);
+    return read == header.len and std.mem.eql(u8, header[0..8], magic);
 }
 
-/// Writes half-resolution copies of the recipe's bilinear ASTC textures found unchanged under `source`.
+pub fn present(directory: std.fs.Dir) bool {
+    return indexPresent(directory, format.index_name, format.magic) and
+        indexPresent(directory, format.quarter_index_name, format.quarter_magic);
+}
+
+/// Writes half-resolution copies of the recipe's bilinear ASTC textures found unchanged under `source`,
+/// then quarter-resolution copies of the controller glyph atlases.
 pub fn prepare(allocator: std.mem.Allocator, source: std.fs.Dir, output: std.fs.Dir) !void {
-    if (present(output)) return;
+    if (!indexPresent(output, format.index_name, format.magic)) try prepareHalf(allocator, source, output);
+    if (!indexPresent(output, format.quarter_index_name, format.quarter_magic)) try prepareQuarter(allocator, source, output);
+}
+
+fn prepareQuarter(allocator: std.mem.Allocator, source: std.fs.Dir, output: std.fs.Dir) !void {
+    var cache = try output.openDir(format.directory, .{ .no_follow = true });
+    defer cache.close();
+    const data_partial = format.quarter_data_name ++ ".partial";
+    const index_partial = format.quarter_index_name ++ ".partial";
+    const data = try cache.createFile(data_partial, .{ .truncate = true });
+    defer data.close();
+    var entries = std.ArrayList(format.Entry).init(allocator);
+    defer entries.deinit();
+    var offset: u64 = 0;
+    for (recipe.bundles) |bundle| for (bundle.textures) |texture| {
+        if (std.mem.indexOfScalar(u64, &quarter_hashes, texture.hash) == null) continue;
+        const bytes = (try readTexture(allocator, source, bundle, texture)) orelse continue;
+        defer allocator.free(bytes);
+        const quarter = try transcodeQuarter(allocator, texture, bytes);
+        defer allocator.free(quarter);
+        try data.pwriteAll(quarter, offset);
+        try entries.append(.{ .hash = texture.hash, .offset = offset, .size = @intCast(quarter.len), .width = texture.width, .height = texture.height, .block = texture.block, .srgb = @intFromBool(texture.srgb) });
+        offset += quarter.len;
+    };
+    std.mem.sort(format.Entry, entries.items, {}, struct {
+        fn lessThan(_: void, left: format.Entry, right: format.Entry) bool {
+            return left.hash < right.hash;
+        }
+    }.lessThan);
+    try data.sync();
+    const index = try cache.createFile(index_partial, .{ .truncate = true });
+    defer index.close();
+    var header = [_]u8{0} ** 16;
+    @memcpy(header[0..8], format.quarter_magic);
+    std.mem.writeInt(u32, header[8..12], @intCast(entries.items.len), .little);
+    try index.writeAll(&header);
+    try index.writeAll(std.mem.sliceAsBytes(entries.items));
+    try index.sync();
+    try cache.rename(data_partial, format.quarter_data_name);
+    try cache.rename(index_partial, format.quarter_index_name);
+    try std.io.getStdOut().writer().print("Prepared {d} quarter-resolution glyph atlases\n", .{entries.items.len});
+}
+
+/// Reads a recipe texture's ASTC blocks; null when its bundle range is missing or changed.
+fn readTexture(allocator: std.mem.Allocator, source: std.fs.Dir, bundle: recipe.Bundle, texture: recipe.Texture) !?[]u8 {
+    const file = source.openFile(bundle.path, .{}) catch |err| switch (err) {
+        error.FileNotFound => return null,
+        else => return err,
+    };
+    defer file.close();
+    var reader = try Source.openUnverified(allocator, file);
+    defer reader.deinit();
+    const node = for (reader.nodes) |node| {
+        if (std.mem.eql(u8, node.name, bundle.node)) break node;
+    } else return null;
+    if (texture.offset > node.length or texture.size > node.length - texture.offset or
+        format.imageSize(texture.width, texture.height, texture.block) != texture.size) return null;
+    const bytes = try allocator.alloc(u8, texture.size);
+    errdefer allocator.free(bytes);
+    try reader.readAt(node.offset + texture.offset, bytes);
+    if (std.hash.XxHash64.hash(0, bytes) != texture.hash) {
+        allocator.free(bytes);
+        return null;
+    }
+    return bytes;
+}
+
+fn transcodeQuarter(allocator: std.mem.Allocator, texture: recipe.Texture, blocks: []const u8) ![]u8 {
+    const codec = dave_texture_codec_begin(texture.block, texture.srgb) orelse return error.TextureCodecFailed;
+    defer dave_texture_codec_finish(codec);
+    const width: u32 = texture.width;
+    const height: u32 = texture.height;
+    if (width % 4 != 0 or height % 4 != 0) return error.UnsupportedTextureSize;
+    const full = try allocator.alloc(u8, @as(usize, width) * height * 4);
+    defer allocator.free(full);
+    if (dave_texture_codec_decode(codec, blocks.ptr, blocks.len, width, height, full.ptr) != 0) return error.TextureDecodeFailed;
+    const half = try allocator.alloc(u8, @as(usize, width / 2) * (height / 2) * 4);
+    defer allocator.free(half);
+    downscale(full, width, height, texture.srgb, half);
+    const quarter = try allocator.alloc(u8, @as(usize, width / 4) * (height / 4) * 4);
+    defer allocator.free(quarter);
+    downscale(half, width / 2, height / 2, texture.srgb, quarter);
+    const encoded = try allocator.alloc(u8, @intCast(format.imageSize(width / 4, height / 4, texture.block)));
+    errdefer allocator.free(encoded);
+    if (dave_texture_codec_encode(codec, quarter.ptr, width / 4, height / 4, encoded.ptr, encoded.len) != 0) return error.TextureEncodeFailed;
+    return encoded;
+}
+
+fn prepareHalf(allocator: std.mem.Allocator, source: std.fs.Dir, output: std.fs.Dir) !void {
     output.deleteTree(partial) catch {};
     try output.makeDir(partial);
     errdefer output.deleteTree(partial) catch {};
@@ -316,6 +414,16 @@ test "transcoded texture halves dimensions and stays close to the reference" {
     }
     const psnr = 10 * std.math.log10(255.0 * 255.0 / (squared / half.len));
     try std.testing.expect(psnr > 30);
+}
+
+test "quarter glyph atlases are recipe textures divisible by four" {
+    var found: usize = 0;
+    for (recipe.bundles) |bundle| for (bundle.textures) |texture| {
+        if (std.mem.indexOfScalar(u64, &quarter_hashes, texture.hash) == null) continue;
+        try std.testing.expect(texture.width % 4 == 0 and texture.height % 4 == 0);
+        found += 1;
+    };
+    try std.testing.expectEqual(quarter_hashes.len, found);
 }
 
 test "recipe entries are internally consistent" {

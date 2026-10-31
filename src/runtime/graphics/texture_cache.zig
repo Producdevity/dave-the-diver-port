@@ -22,9 +22,11 @@ var real_delete: ?Delete = null;
 var get_integer: ?GetInteger = null;
 
 const Pending = struct { name: c_uint, format: Enum, width: c_int, height: c_int };
+const Table = struct { entries: []const format.Entry, data: std.fs.File, divisor: c_int };
+const Replacement = struct { bytes: []const u8, divisor: c_int };
 const Cache = struct {
-    entries: []const format.Entry,
-    data: std.fs.File,
+    half: Table,
+    quarter: ?Table,
     buffer: []u8,
     pending: [32]Pending = undefined,
     pending_count: usize = 0,
@@ -32,19 +34,27 @@ const Cache = struct {
     saved: u64 = 0,
     missed: u64 = 0,
 
-    fn replacement(self: *Cache, upload: []const u8, internal: Enum, width: c_int, height: c_int) ?[]const u8 {
+    fn replacement(self: *Cache, upload: []const u8, internal: Enum, width: c_int, height: c_int) ?Replacement {
         const block = format.glBlock(internal) orelse return null;
-        const entry = format.find(self.entries, std.hash.XxHash64.hash(0, upload)) orelse {
+        const hash = std.hash.XxHash64.hash(0, upload);
+        var table = self.half;
+        var found = format.find(self.half.entries, hash);
+        if (self.quarter) |quarter| if (format.find(quarter.entries, hash)) |entry| {
+            table = quarter;
+            found = entry;
+        };
+        const entry = found orelse {
             self.missed += 1;
             return null;
         };
+        const expected = if (table.divisor == 4) format.quarterSize(entry.*) else format.halfSize(entry.*);
         if (entry.width != width or entry.height != height or entry.block != block.block or
-            entry.srgb != @intFromBool(block.srgb) or entry.size != format.halfSize(entry.*) or entry.size > self.buffer.len)
+            entry.srgb != @intFromBool(block.srgb) or entry.size != expected or entry.size > self.buffer.len)
             return null;
         const bytes = self.buffer[0..entry.size];
         var read: usize = 0;
         while (read < bytes.len) {
-            const count = std.posix.pread(self.data.handle, bytes[read..], entry.offset + read) catch return null;
+            const count = std.posix.pread(table.data.handle, bytes[read..], entry.offset + read) catch return null;
             if (count == 0) return null;
             read += count;
         }
@@ -52,7 +62,7 @@ const Cache = struct {
         self.saved += upload.len - bytes.len;
         if (self.replaced % 100 == 1)
             std.io.getStdErr().writer().print("Texture cache replaced={d} saved_kib={d} missed={d}\n", .{ self.replaced, self.saved >> 10, self.missed }) catch {};
-        return bytes;
+        return .{ .bytes = bytes, .divisor = table.divisor };
     }
 
     fn take(self: *Cache, name: c_uint) ?Pending {
@@ -70,40 +80,49 @@ var mutex: std.Thread.Mutex = .{};
 var opened = false;
 var cache: ?Cache = null;
 
-fn load() ?Cache {
-    var path: [std.fs.max_path_bytes]u8 = undefined;
-    const directory_path = std.fmt.bufPrint(&path, "{s}/../{s}", .{ std.mem.span(dave_android_asset_root()), format.directory }) catch return null;
-    var directory = std.fs.cwd().openDir(directory_path, .{}) catch return null;
-    defer directory.close();
-    const index = directory.openFile(format.index_name, .{}) catch return null;
+fn loadTable(directory: std.fs.Dir, index_name: []const u8, data_name: []const u8, magic: *const [8]u8, divisor: c_int) ?Table {
+    const index = directory.openFile(index_name, .{}) catch return null;
     defer index.close();
     var header: [16]u8 = undefined;
-    if ((index.readAll(&header) catch return null) != header.len or !std.mem.eql(u8, header[0..8], format.magic)) return null;
+    if ((index.readAll(&header) catch return null) != header.len or !std.mem.eql(u8, header[0..8], magic)) return null;
     const count = std.mem.readInt(u32, header[8..12], .little);
     const entries = std.heap.page_allocator.alloc(format.Entry, count) catch return null;
     if ((index.readAll(std.mem.sliceAsBytes(entries)) catch 0) != entries.len * @sizeOf(format.Entry)) {
         std.heap.page_allocator.free(entries);
         return null;
     }
-    var largest: usize = 0;
-    for (entries, 0..) |entry, at| {
-        if (at > 0 and entries[at - 1].hash >= entry.hash) {
-            std.heap.page_allocator.free(entries);
-            return null;
-        }
-        largest = @max(largest, entry.size);
-    }
-    const data = directory.openFile(format.data_name, .{}) catch {
+    for (entries, 0..) |entry, at| if (at > 0 and entries[at - 1].hash >= entry.hash) {
         std.heap.page_allocator.free(entries);
         return null;
+    };
+    const data = directory.openFile(data_name, .{}) catch {
+        std.heap.page_allocator.free(entries);
+        return null;
+    };
+    return .{ .entries = entries, .data = data, .divisor = divisor };
+}
+
+fn load() ?Cache {
+    var path: [std.fs.max_path_bytes]u8 = undefined;
+    const directory_path = std.fmt.bufPrint(&path, "{s}/../{s}", .{ std.mem.span(dave_android_asset_root()), format.directory }) catch return null;
+    var directory = std.fs.cwd().openDir(directory_path, .{}) catch return null;
+    defer directory.close();
+    const half = loadTable(directory, format.index_name, format.data_name, format.magic, 2) orelse return null;
+    const quarter = loadTable(directory, format.quarter_index_name, format.quarter_data_name, format.quarter_magic, 4);
+    var largest: usize = 0;
+    for (half.entries) |entry| largest = @max(largest, entry.size);
+    if (quarter) |table| for (table.entries) |entry| {
+        largest = @max(largest, entry.size);
     };
     const buffer = std.heap.page_allocator.alloc(u8, largest) catch {
-        data.close();
-        std.heap.page_allocator.free(entries);
+        for ([_]?Table{ half, quarter }) |value| if (value) |table| {
+            table.data.close();
+            std.heap.page_allocator.free(table.entries);
+        };
         return null;
     };
-    std.io.getStdErr().writer().print("Texture cache entries={d}\n", .{count}) catch {};
-    return .{ .entries = entries, .data = data, .buffer = buffer };
+    std.io.getStdErr().writer().print("Texture cache entries={d} quarter={d}\n", .{ half.entries.len, if (quarter) |table| table.entries.len else 0 }) catch {};
+    return .{ .half = half, .quarter = quarter, .buffer = buffer };
 }
 
 fn active() ?*Cache {
@@ -153,9 +172,11 @@ fn compressedTexSubImage2D(target: Enum, level: c_int, x: c_int, y: c_int, width
             if (level == 0 and x == 0 and y == 0 and width == pending.width and height == pending.height and
                 internal == pending.format and size > 0 and data != null and clientMemory())
             {
-                if (state.replacement(data.?[0..@intCast(size)], internal, width, height)) |half| {
-                    real_storage.?(target, 1, internal, @divExact(width, 2), @divExact(height, 2));
-                    real_sub_image.?(target, 0, 0, 0, @divExact(width, 2), @divExact(height, 2), internal, @intCast(half.len), half.ptr);
+                if (state.replacement(data.?[0..@intCast(size)], internal, width, height)) |smaller| {
+                    const w = @divExact(width, smaller.divisor);
+                    const h = @divExact(height, smaller.divisor);
+                    real_storage.?(target, 1, internal, w, h);
+                    real_sub_image.?(target, 0, 0, 0, w, h, internal, @intCast(smaller.bytes.len), smaller.bytes.ptr);
                     return;
                 }
             }
@@ -169,8 +190,8 @@ fn compressedTexImage2D(target: Enum, level: c_int, internal: Enum, width: c_int
     if (target == texture_2d and level == 0 and border == 0 and size > 0 and data != null and candidate(internal, width, height)) {
         mutex.lock();
         defer mutex.unlock();
-        if (active()) |state| if (clientMemory()) if (state.replacement(data.?[0..@intCast(size)], internal, width, height)) |half| {
-            real_image.?(target, 0, internal, @divExact(width, 2), @divExact(height, 2), 0, @intCast(half.len), half.ptr);
+        if (active()) |state| if (clientMemory()) if (state.replacement(data.?[0..@intCast(size)], internal, width, height)) |smaller| {
+            real_image.?(target, 0, internal, @divExact(width, smaller.divisor), @divExact(height, smaller.divisor), 0, @intCast(smaller.bytes.len), smaller.bytes.ptr);
             return;
         };
     }

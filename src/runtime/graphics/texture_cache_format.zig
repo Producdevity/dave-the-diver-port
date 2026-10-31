@@ -4,6 +4,9 @@ pub const directory = "texture-cache";
 pub const index_name = "half.index";
 pub const data_name = "half.astc";
 pub const magic = "DDTEXH01";
+pub const quarter_index_name = "quarter.index";
+pub const quarter_data_name = "quarter.astc";
+pub const quarter_magic = "DDTEXQ01";
 
 /// A half-resolution replacement for one streamed ASTC texture, keyed by the XXH64 of Unity's upload.
 pub const Entry = extern struct {
@@ -27,6 +30,10 @@ pub fn imageSize(width: u32, height: u32, block: u32) u64 {
 
 pub fn halfSize(entry: Entry) u64 {
     return imageSize(entry.width / 2, entry.height / 2, entry.block);
+}
+
+pub fn quarterSize(entry: Entry) u64 {
+    return imageSize(entry.width / 4, entry.height / 4, entry.block);
 }
 
 pub fn find(entries: []const Entry, hash: u64) ?*const Entry {
@@ -59,6 +66,7 @@ test "index lookup and sizes" {
     try std.testing.expectEqual(@as(u64, 16), find(&entries, 9).?.offset);
     try std.testing.expect(find(&entries, 4) == null);
     try std.testing.expectEqual(@as(u64, 16), halfSize(entries[1]));
+    try std.testing.expectEqual(@as(u64, 7744), quarterSize(.{ .hash = 1, .offset = 0, .size = 0, .width = 512, .height = 512, .block = 6, .srgb = 1 }));
     try std.testing.expectEqual(@as(u64, 935712), imageSize(2048, 1024, 6));
     try std.testing.expectEqual(@as(u8, 6), glBlock(0x93D4).?.block);
     try std.testing.expect(glBlock(0x93B4).?.srgb == false);
