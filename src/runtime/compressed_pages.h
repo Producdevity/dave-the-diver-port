@@ -2,6 +2,7 @@
 #include "memory/refault_policy.h"
 #include "memory/compressed_hints.h"
 #include "memory/compressed_reads.h"
+#include "memory/page_faults.h"
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
@@ -394,7 +395,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
     }
     static void fault(int signal, siginfo_t* info, void* context) {
         bool owned = false;
-        if (active.load(std::memory_order_acquire) && info->si_code == SEGV_ACCERR) {
+        if (active.load(std::memory_order_acquire) && PageFaults::protection(info)) {
             Guard lock;
             uintptr_t address = reinterpret_cast<uintptr_t>(info->si_addr) & ~uintptr_t(4095);
             size_t i = lower(address);

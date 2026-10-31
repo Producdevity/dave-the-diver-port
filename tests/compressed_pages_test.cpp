@@ -833,6 +833,34 @@ static void pinned_buffers() {
     assert(Store::pages[0].state == 1);
 }
 
+static volatile sig_atomic_t forwarded_faults;
+static void forwarded_fault(int, siginfo_t*, void*) { ++forwarded_faults; }
+static void mapping_error_faults() {
+    struct sigaction previous{};
+    previous.sa_sigaction = forwarded_fault;
+    previous.sa_flags = SA_SIGINFO;
+    sigemptyset(&previous.sa_mask);
+    assert(!sigaction(SIGSEGV, &previous, nullptr));
+    auto* data = allocate(2);
+    std::memset(data, 0x3c, 2 * 4096);
+    uintptr_t addresses[] = {uintptr_t(data), uintptr_t(data + 4096)};
+    assert(Store::install(addresses, 2, eligible));
+    assert(Store::compress(0) && Store::compress(1));
+    struct sigaction handler{};
+    assert(!sigaction(SIGSEGV, nullptr, &handler) && (handler.sa_flags & SA_SIGINFO));
+    siginfo_t info{};
+    info.si_signo = SIGSEGV;
+    info.si_code = SEGV_MAPERR;
+    info.si_addr = data + 100;
+    handler.sa_sigaction(SIGSEGV, &info, nullptr);
+    assert(Store::pages[0].state == 0 && data[100] == 0x3c && !forwarded_faults);
+    info.si_code = SI_TKILL;
+    info.si_addr = data + 4096 + 100;
+    handler.sa_sigaction(SIGSEGV, &info, nullptr);
+    assert(Store::pages[1].state == 1 && forwarded_faults == 1);
+    assert(data[4096 + 100] == 0x3c && Store::pages[1].state == 0);
+}
+
 int main() {
     setvbuf(stdout, nullptr, _IONBF, 0);
     const struct {
@@ -856,6 +884,7 @@ int main() {
         {"negative cached read racing successful compression", negative_read_race<false>},
         {"negative cached read racing rejected compression", negative_read_race<true>},
         {"pinned syscall buffers are restored and kept cold-exempt", pinned_buffers},
+        {"mapping-error protection faults restore pages and user signals are forwarded", mapping_error_faults},
     };
     for (bool deferred : {false, true}) {
         for (auto test : tests) {

@@ -300,6 +300,24 @@ static void run() {
             pauses.size(), compacted, pauses[pauses.size() * 95 / 100], pauses[pauses.size() * 99 / 100],
             pauses.back());
     }
+    size_t cold = 0;
+    while (cold < total_pages && MetadataCompressedCache::pages[cold].state.load() != 1)
+        ++cold;
+    if (cold == total_pages) {
+        assert(MetadataCompressedCache::repack(stop, start));
+        for (cold = 0; cold < total_pages && MetadataCompressedCache::pages[cold].state.load() != 1;)
+            ++cold;
+    }
+    assert(cold < total_pages);
+    struct sigaction handler{};
+    assert(!sigaction(SIGSEGV, nullptr, &handler) && (handler.sa_flags & SA_SIGINFO));
+    siginfo_t info{};
+    info.si_signo = SIGSEGV;
+    info.si_code = SEGV_MAPERR;
+    info.si_addr = fixture + cold * 4096 + 33;
+    handler.sa_sigaction(SIGSEGV, &info, nullptr);
+    assert(MetadataCompressedCache::pages[cold].state.load() == 0);
+    assert(fixture[cold * 4096 + 33] == expected_byte(cold, 33));
     std::thread workers[8];
     for (size_t thread = 0; thread < 8; ++thread)
         workers[thread] = std::thread([thread, total_pages] {

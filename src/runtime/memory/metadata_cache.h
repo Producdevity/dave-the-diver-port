@@ -2,6 +2,7 @@
 #include "page_codec.h"
 #include "metadata_loads.h"
 #include "metadata_lock.h"
+#include "page_faults.h"
 #include "../restore_pages.h"
 #include <algorithm>
 #include <atomic>
@@ -90,7 +91,7 @@ static void chain(int signal, siginfo_t* info, void* context) {
 static void fault(int signal, siginfo_t* info, void* context) {
     const uintptr_t address = reinterpret_cast<uintptr_t>(info->si_addr),
                     base = reinterpret_cast<uintptr_t>(arena);
-    if (!active.load(std::memory_order_acquire) || info->si_code != SEGV_ACCERR || address < base ||
+    if (!active.load(std::memory_order_acquire) || !PageFaults::protection(info) || address < base ||
         address - base >= count * 4096) {
         chain(signal, info, context);
         return;
