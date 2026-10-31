@@ -2,7 +2,7 @@
 #include "../managed/scene_residency.h"
 #include "types.h"
 #include <cmath>
-extern "C" bool dave_navigation_crop(const unsigned char *, size_t, unsigned, unsigned,
+extern "C" bool dave_navigation_crop(const unsigned char *, size_t, unsigned, unsigned, bool,
                                      unsigned char **, size_t *);
 extern "C" void dave_navigation_free(unsigned char *, size_t);
 namespace NavigationResidency {
@@ -85,13 +85,12 @@ static bool open(void *self, void *data, void *info) {
     bool bounded = window(bottom, top);
     std::fprintf(stderr, "Navigation archive bytes=%zu bounded=%d cut_bottom=%d cut_top=%d\n",
                  size_t(length(data)), bounded, bottom, top);
-    if (!bounded)
-        return original_open(self, data, info);
+    // The four 0.5 m grids hold most nodes; loading them at 1 m quarters the GridNode objects.
     {
         unsigned char *bytes = nullptr;
         size_t size = 0;
         if (!dave_navigation_crop(static_cast<unsigned char *>(data) + 32, length(data), bottom,
-                                  top, &bytes, &size))
+                                  top, true, &bytes, &size))
             fail("native navigation conversion");
         auto replacement = api<void *(*)(void *, uintptr_t)>("il2cpp_array_new")(
             type("mscorlib", "System", "Byte"), size);

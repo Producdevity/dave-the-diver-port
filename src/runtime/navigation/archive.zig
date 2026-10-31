@@ -1,7 +1,78 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Entry = struct { name: []const u8, data: []const u8, size: usize, crc: u32, method: std.zip.CompressionMethod };
-const Graph = struct { width: usize, depth: usize, low: usize, high: usize, json: []u8 };
+const Graph = struct { width: usize, depth: usize, low: usize, high: usize, coarse: bool, json: []u8 };
+
+// Grid node records are Penalty, Flags, Int3 position and gridFlags (A* GridNode.SerializeNode).
+const node_bytes = 22;
+// gridFlags: bits 0-7 connect to neighbours (x, z) offsets below, 0x100 walkable before erosion, 0x400 edge.
+const neighbour_x = [8]i8{ 0, 1, 0, -1, 1, 1, -1, -1 };
+const neighbour_z = [8]i8{ -1, 0, 1, 0, -1, 1, 1, -1 };
+
+/// Merges each 2x2 block of 0.5 m grid nodes into one 1 m node. A coarse node is walkable only when all
+/// four fine nodes are, and connects in a direction only if a fine connection crosses that block edge.
+fn coarsen(a: Allocator, fine: []const u8, width: usize, rows: usize) ![]u8 {
+    if (width % 2 != 0 or rows % 2 != 0 or fine.len != 4 + node_bytes * width * rows) return error.InvalidNodes;
+    const cw = width / 2;
+    const cr = rows / 2;
+    const out = try a.alloc(u8, 4 + node_bytes * cw * cr);
+    errdefer a.free(out);
+    std.mem.writeInt(u32, out[0..4], @intCast(cw * cr), .little);
+    const walkable = try a.alloc(bool, cw * cr);
+    defer a.free(walkable);
+    for (0..cr) |cz| for (0..cw) |cx| {
+        var all = true;
+        for (0..2) |dz| for (0..2) |dx| {
+            all = all and (try word(u32, fine, 4 + node_bytes * ((2 * cz + dz) * width + 2 * cx + dx) + 4)) & 1 != 0;
+        };
+        walkable[cz * cw + cx] = all;
+    };
+    for (0..cr) |cz| for (0..cw) |cx| {
+        var penalty: u32 = 0;
+        var position = [3]i64{ 0, 0, 0 };
+        var erosion = true;
+        var edge = false;
+        var crossing: u8 = 0;
+        for (0..2) |dz| for (0..2) |dx| {
+            const at = 4 + node_bytes * ((2 * cz + dz) * width + 2 * cx + dx);
+            penalty = @max(penalty, try word(u32, fine, at));
+            for (0..3) |k| position[k] += try word(i32, fine, at + 8 + 4 * k);
+            const grid = try word(u16, fine, at + 20);
+            erosion = erosion and grid & 0x100 != 0;
+            edge = edge or grid & 0x400 != 0;
+            for (0..8) |d| {
+                if (grid & (@as(u16, 1) << @intCast(d)) == 0) continue;
+                const nx = @as(isize, @intCast(dx)) + neighbour_x[d];
+                const nz = @as(isize, @intCast(dz)) + neighbour_z[d];
+                if (nx >= 0 and nx < 2 and nz >= 0 and nz < 2) continue;
+                const out_x = @divFloor(nx, 2);
+                const out_z = @divFloor(nz, 2);
+                for (0..8) |c| if (neighbour_x[c] == out_x and neighbour_z[c] == out_z) {
+                    crossing |= @as(u8, 1) << @intCast(c);
+                };
+            }
+        };
+        const first = 4 + node_bytes * (2 * cz * width + 2 * cx);
+        const here = walkable[cz * cw + cx];
+        var connections: u16 = 0;
+        if (here) for (0..8) |c| {
+            if (crossing & (@as(u8, 1) << @intCast(c)) == 0) continue;
+            const tx = @as(isize, @intCast(cx)) + neighbour_x[c];
+            const tz = @as(isize, @intCast(cz)) + neighbour_z[c];
+            if (tx < 0 or tz < 0 or tx >= cw or tz >= cr) continue;
+            if (walkable[@as(usize, @intCast(tz)) * cw + @as(usize, @intCast(tx))]) connections |= @as(u16, 1) << @intCast(c);
+        };
+        const grid = (try word(u16, fine, first + 20) & ~@as(u16, 0x5ff)) | connections |
+            (if (erosion) @as(u16, 0x100) else 0) | (if (edge) @as(u16, 0x400) else 0);
+        const flags = (try word(u32, fine, first + 4) & ~@as(u32, 1)) | @intFromBool(here);
+        const target = out[4 + node_bytes * (cz * cw + cx) ..][0..node_bytes];
+        std.mem.writeInt(u32, target[0..4], penalty, .little);
+        std.mem.writeInt(u32, target[4..8], flags, .little);
+        for (0..3) |k| std.mem.writeInt(i32, target[8 + 4 * k ..][0..4], @intCast(@divFloor(position[k], 4)), .little);
+        std.mem.writeInt(u16, target[20..22], grid, .little);
+    };
+    return out;
+}
 fn word(comptime T: type, data: []const u8, offset: usize) !T {
     if (offset > data.len or @sizeOf(T) > data.len - offset) return error.Truncated;
     return std.mem.readInt(T, data[offset..][0..@sizeOf(T)], .little);
@@ -33,7 +104,7 @@ fn dimension(n: f64) !usize {
     if (!std.math.isFinite(n) or n < 1 or n > 2000000 or n != @round(n)) return error.InvalidGraph;
     return @intFromFloat(n);
 }
-fn graph(a: Allocator, bytes: []const u8, bottom: u32, top: u32) !Graph {
+fn graph(a: Allocator, bytes: []const u8, bottom: u32, top: u32, coarse_fine: bool) !Graph {
     var parsed = try std.json.parseFromSlice(std.json.Value, a, bytes, .{ .allocate = .alloc_always });
     defer parsed.deinit();
     const root = &parsed.value;
@@ -49,12 +120,17 @@ fn graph(a: Allocator, bytes: []const u8, bottom: u32, top: u32) !Graph {
     const depth = try dimension(try number(height.*) / node);
     if (width * depth > 2000000) return error.TooLarge;
     const low: usize = @intFromFloat(@as(f64, @floatFromInt(bottom)) / node);
-    const cut_top: usize = @intFromFloat(@as(f64, @floatFromInt(top)) / node);
+    var cut_top: usize = @intFromFloat(@as(f64, @floatFromInt(top)) / node);
     if (low >= depth or cut_top >= depth - low) return error.InvalidWindow;
+    const coarse = coarse_fine and node == 0.5 and width % 2 == 0 and depth - low - cut_top >= 3;
+    // An odd row count loses its top fine row so every coarse node covers a full 2x2 block.
+    if (coarse and (depth - low - cut_top) % 2 != 0) cut_top += 1;
+    const removed_top = @as(f64, @floatFromInt(cut_top)) * node;
     const center_y = try field(try field(root, "center"), "y");
-    center_y.* = .{ .float = try number(center_y.*) + (@as(f64, @floatFromInt(bottom)) - @as(f64, @floatFromInt(top))) / 2 };
-    height.* = .{ .float = try number(height.*) - @as(f64, @floatFromInt(bottom)) - @as(f64, @floatFromInt(top)) };
-    return .{ .width = width, .depth = depth, .low = low, .high = depth - cut_top, .json = try std.json.stringifyAlloc(a, root.*, .{}) };
+    center_y.* = .{ .float = try number(center_y.*) + (@as(f64, @floatFromInt(bottom)) - removed_top) / 2 };
+    height.* = .{ .float = try number(height.*) - @as(f64, @floatFromInt(bottom)) - removed_top };
+    if (coarse) (try field(root, "nodeSize")).* = .{ .float = 1 };
+    return .{ .width = width, .depth = depth, .low = low, .high = depth - cut_top, .coarse = coarse, .json = try std.json.stringifyAlloc(a, root.*, .{}) };
 }
 fn find(entries: []const Entry, name: []const u8) !Entry {
     for (entries) |entry| if (std.mem.eql(u8, entry.name, name)) return entry;
@@ -108,7 +184,10 @@ const Archive = struct {
         return self.data.toOwnedSlice();
     }
 };
-pub fn crop(a: Allocator, source: []const u8, bottom: u32, top: u32) ![]u8 {
+fn nodeCount(g: Graph) usize {
+    return if (g.coarse) (g.width / 2) * ((g.high - g.low) / 2) else g.width * (g.high - g.low);
+}
+pub fn crop(a: Allocator, source: []const u8, bottom: u32, top: u32, coarse_fine: bool) ![]u8 {
     if (source.len > 16 * 1024 * 1024 or bottom > 10000 or top > 10000 or bottom % 5 != 0 or top % 5 != 0) return error.InvalidWindow;
     var input = std.io.fixedBufferStream(source);
     var it = try std.zip.Iterator(@TypeOf(input.seekableStream())).init(input.seekableStream());
@@ -141,10 +220,10 @@ pub fn crop(a: Allocator, source: []const u8, bottom: u32, top: u32) ![]u8 {
         const name = try std.fmt.bufPrint(&name_buf, "graph{d}.json", .{i});
         const bytes = try unpack(a, try find(&entries, name));
         defer a.free(bytes);
-        g.* = try graph(a, bytes, bottom, top);
+        g.* = try graph(a, bytes, bottom, top, coarse_fine);
         graph_count += 1;
         old_total += g.width * g.depth;
-        new_total += g.width * (g.high - g.low);
+        new_total += nodeCount(g.*);
     }
     var archive = Archive{ .data = std.ArrayList(u8).init(a), .central = std.ArrayList(u8).init(a) };
     defer archive.data.deinit();
@@ -153,6 +232,8 @@ pub fn crop(a: Allocator, source: []const u8, bottom: u32, top: u32) ![]u8 {
         const bytes = try unpack(a, entry);
         defer a.free(bytes);
         var output: []const u8 = bytes;
+        var owned: ?[]u8 = null;
+        defer if (owned) |o| a.free(o);
         if (std.mem.eql(u8, entry.name, "node_link2.binary")) {
             if (bytes.len != 4 or try word(u32, bytes, 0) != 0) return error.UnsupportedLinks;
         } else if (std.mem.eql(u8, entry.name, "graph_references.binary")) {
@@ -162,7 +243,8 @@ pub fn crop(a: Allocator, source: []const u8, bottom: u32, top: u32) ![]u8 {
             output = bytes[0 .. 4 * (new_total + 1)];
         } else if (std.mem.startsWith(u8, entry.name, "graph") and entry.name.len > 6 and entry.name[5] >= '0' and entry.name[5] <= '5') {
             const g = graphs[entry.name[5] - '0'];
-            const n = g.width * (g.high - g.low);
+            const rows = g.high - g.low;
+            const n = nodeCount(g);
             const suffix = entry.name[6..];
             if (std.mem.eql(u8, suffix, ".json")) {
                 output = g.json;
@@ -172,10 +254,10 @@ pub fn crop(a: Allocator, source: []const u8, bottom: u32, top: u32) ![]u8 {
                 output = bytes[0 .. 4 * n];
             } else if (std.mem.eql(u8, suffix, "_extra.binary")) {
                 if (bytes.len != 4 + 22 * g.width * g.depth or try word(u32, bytes, 0) != g.width * g.depth) return error.InvalidNodes;
-                const selected = bytes[22 * g.low * g.width ..][0 .. 4 + 22 * n];
-                std.mem.writeInt(u32, selected[0..4], @intCast(n), .little);
-                for ([2]usize{ 0, g.high - g.low - 1 }, 0..) |row, edge| {
-                    if ((edge == 0 and bottom == 0) or (edge == 1 and top == 0)) continue;
+                const selected = bytes[22 * g.low * g.width ..][0 .. 4 + 22 * g.width * rows];
+                std.mem.writeInt(u32, selected[0..4], @intCast(g.width * rows), .little);
+                for ([2]usize{ 0, rows - 1 }, 0..) |row, edge| {
+                    if ((edge == 0 and bottom == 0) or (edge == 1 and g.high == g.depth)) continue;
                     const mask: u16 = if (edge == 0) 0x91 else 0x64;
                     for (0..g.width) |col| {
                         const at = 4 + 22 * (row * g.width + col) + 20;
@@ -184,16 +266,20 @@ pub fn crop(a: Allocator, source: []const u8, bottom: u32, top: u32) ![]u8 {
                     }
                 }
                 output = selected;
+                if (g.coarse) {
+                    owned = try coarsen(a, selected, g.width, rows);
+                    output = owned.?;
+                }
             } else return error.UnsupportedEntry;
         } else if (!std.mem.eql(u8, entry.name, "meta.json")) return error.UnsupportedEntry;
         try archive.add(a, entry.name, output);
     }
     return archive.finish();
 }
-pub export fn dave_navigation_crop(source: [*]const u8, size: usize, bottom: u32, top: u32, output: *?[*]u8, length: *usize) bool {
+pub export fn dave_navigation_crop(source: [*]const u8, size: usize, bottom: u32, top: u32, coarse: bool, output: *?[*]u8, length: *usize) bool {
     output.* = null;
     length.* = 0;
-    const result = crop(std.heap.page_allocator, source[0..size], bottom, top) catch |err| {
+    const result = crop(std.heap.page_allocator, source[0..size], bottom, top, coarse) catch |err| {
         std.debug.print("Navigation conversion failed: {s}\n", .{@errorName(err)});
         return false;
     };
@@ -255,7 +341,7 @@ test "cropping preserves interior nodes, metadata and the source archive" {
     defer a.free(source);
     const original = try a.dupe(u8, source);
     defer a.free(original);
-    const cropped = try crop(a, source, 5, 5);
+    const cropped = try crop(a, source, 5, 5, false);
     defer a.free(cropped);
     try std.testing.expectEqualSlices(u8, original, source);
     for (0..6) |i| {
@@ -299,14 +385,14 @@ test "an uncut archive preserves node bytes and asymmetric cropping shifts the c
     const a = std.testing.allocator;
     const source = try fixture(a, .none);
     defer a.free(source);
-    const uncut = try crop(a, source, 0, 0);
+    const uncut = try crop(a, source, 0, 0, false);
     defer a.free(uncut);
     const before = try fixtureEntry(a, source, "graph0_extra.binary");
     defer a.free(before);
     const after = try fixtureEntry(a, uncut, "graph0_extra.binary");
     defer a.free(after);
     try std.testing.expectEqualSlices(u8, before, after);
-    const cropped = try crop(a, source, 5, 0);
+    const cropped = try crop(a, source, 5, 0, false);
     defer a.free(cropped);
     const json = try fixtureEntry(a, cropped, "graph0.json");
     defer a.free(json);
@@ -321,7 +407,7 @@ test "unsupported graphs and malformed node references are rejected without chan
         defer a.free(source);
         const original = try a.dupe(u8, source);
         defer a.free(original);
-        const result = crop(a, source, 5, 5);
+        const result = crop(a, source, 5, 5, false);
         if (result) |bytes| {
             a.free(bytes);
             return error.InvalidFixtureAccepted;
@@ -330,10 +416,120 @@ test "unsupported graphs and malformed node references are rejected without chan
     }
     const source = try fixture(a, .none);
     defer a.free(source);
-    try std.testing.expectError(error.InvalidWindow, crop(a, source, 1, 0));
-    try std.testing.expectError(error.InvalidWindow, crop(a, source, 20, 0));
-    if (crop(a, source[0 .. source.len - 22], 5, 5)) |bytes| {
+    try std.testing.expectError(error.InvalidWindow, crop(a, source, 1, 0, false));
+    try std.testing.expectError(error.InvalidWindow, crop(a, source, 20, 0, false));
+    if (crop(a, source[0 .. source.len - 22], 5, 5, false)) |bytes| {
         a.free(bytes);
         return error.TruncatedArchiveAccepted;
     } else |_| {}
+}
+fn fineGrid(a: Allocator, width: usize, rows: usize, blocked: ?[2]usize) ![]u8 {
+    const out = try a.alloc(u8, 4 + node_bytes * width * rows);
+    std.mem.writeInt(u32, out[0..4], @intCast(width * rows), .little);
+    for (0..rows) |z| for (0..width) |x| {
+        const at = 4 + node_bytes * (z * width + x);
+        const open = blocked == null or blocked.?[0] != x or blocked.?[1] != z;
+        var grid: u16 = 0x100;
+        if (open) for (0..8) |d| {
+            const nx = @as(isize, @intCast(x)) + neighbour_x[d];
+            const nz = @as(isize, @intCast(z)) + neighbour_z[d];
+            if (nx < 0 or nz < 0 or nx >= width or nz >= rows) continue;
+            if (blocked) |b| if (b[0] == nx and b[1] == nz) continue;
+            grid |= @as(u16, 1) << @intCast(d);
+        };
+        std.mem.writeInt(u32, out[at..][0..4], @intCast(z * width + x), .little);
+        std.mem.writeInt(u32, out[at + 4 ..][0..4], 0x0100_0000 | @as(u32, @intFromBool(open)), .little);
+        std.mem.writeInt(i32, out[at + 8 ..][0..4], @intCast(x * 500), .little);
+        std.mem.writeInt(i32, out[at + 12 ..][0..4], -7000, .little);
+        std.mem.writeInt(i32, out[at + 16 ..][0..4], @intCast(z * 500), .little);
+        std.mem.writeInt(u16, out[at + 20 ..][0..2], grid, .little);
+    };
+    return out;
+}
+test "coarse nodes merge 2x2 blocks, keep blocked cells closed and connect across open edges" {
+    const a = std.testing.allocator;
+    const fine = try fineGrid(a, 4, 4, .{ 2, 2 });
+    defer a.free(fine);
+    const coarse = try coarsen(a, fine, 4, 4);
+    defer a.free(coarse);
+    try std.testing.expectEqual(@as(usize, 4 + 4 * node_bytes), coarse.len);
+    try std.testing.expectEqual(@as(u32, 4), try word(u32, coarse, 0));
+    const node = struct {
+        fn at(i: usize) usize {
+            return 4 + node_bytes * i;
+        }
+    }.at;
+    try std.testing.expectEqual(@as(u32, 5), try word(u32, coarse, node(0)));
+    try std.testing.expectEqual(@as(u32, 0x0100_0001), try word(u32, coarse, node(0) + 4));
+    try std.testing.expectEqual(@as(i32, 250), try word(i32, coarse, node(0) + 8));
+    try std.testing.expectEqual(@as(i32, -7000), try word(i32, coarse, node(0) + 12));
+    try std.testing.expectEqual(@as(i32, 250), try word(i32, coarse, node(0) + 16));
+    // (0,0) reaches +x and +z but not the blocked diagonal block; (1,1) contains the blocked cell.
+    try std.testing.expectEqual(@as(u16, 0x100 | 0x02 | 0x04), try word(u16, coarse, node(0) + 20));
+    try std.testing.expectEqual(@as(u32, 0x0100_0000), try word(u32, coarse, node(3) + 4));
+    try std.testing.expectEqual(@as(u16, 0), try word(u16, coarse, node(3) + 20) & 0xff);
+    try std.testing.expectEqual(@as(u16, 0x08 | 0x40), try word(u16, coarse, node(1) + 20) & 0xff);
+    try std.testing.expectEqual(@as(u16, 0x01 | 0x10), try word(u16, coarse, node(2) + 20) & 0xff);
+    const open = try fineGrid(a, 4, 4, null);
+    defer a.free(open);
+    const full = try coarsen(a, open, 4, 4);
+    defer a.free(full);
+    try std.testing.expectEqual(@as(u16, 0x100 | 0x02 | 0x04 | 0x20), try word(u16, full, node(0) + 20));
+    try std.testing.expectEqual(@as(u16, 0x100 | 0x01 | 0x08 | 0x80), try word(u16, full, node(3) + 20));
+    try std.testing.expectError(error.InvalidNodes, coarsen(a, open, 4, 3));
+}
+test "coarsening an archive halves fine grids, drops an odd top row and keeps other grids" {
+    const a = std.testing.allocator;
+    var archive = Archive{ .data = std.ArrayList(u8).init(a), .central = std.ArrayList(u8).init(a) };
+    defer archive.data.deinit();
+    defer archive.central.deinit();
+    var total: usize = 0;
+    for (0..6) |i| {
+        var name_buf: [40]u8 = undefined;
+        const fine = i < 4;
+        const width: usize = if (fine) 4 else 2;
+        const depth: usize = if (fine) 21 else 11;
+        const json = try std.fmt.allocPrint(a,
+            \\{{"nodeSize":{s},"useJumpPointSearch":false,"rotation":{{"x":-90,"y":270,"z":90}},"unclampedSize":{{"x":2,"y":{s}}},"center":{{"x":7,"y":-10,"z":3}}}}
+        , .{ if (fine) "0.5" else "1", if (fine) "10.5" else "11" });
+        defer a.free(json);
+        try archive.add(a, try std.fmt.bufPrint(&name_buf, "graph{d}.json", .{i}), json);
+        const nodes = try fineGrid(a, width, depth, null);
+        defer a.free(nodes);
+        try archive.add(a, try std.fmt.bufPrint(&name_buf, "graph{d}_extra.binary", .{i}), nodes);
+        const refs = try a.alloc(u8, 4 * width * depth);
+        defer a.free(refs);
+        @memset(refs, 255);
+        try archive.add(a, try std.fmt.bufPrint(&name_buf, "graph{d}_references.binary", .{i}), refs);
+        total += width * depth;
+    }
+    const refs = try a.alloc(u8, 4 * (total + 1));
+    defer a.free(refs);
+    std.mem.writeInt(u32, refs[0..4], @intCast(total), .little);
+    for (0..total) |i| std.mem.writeInt(u32, refs[4 + 4 * i ..][0..4], @intCast(i + 1), .little);
+    try archive.add(a, "graph_references.binary", refs);
+    try archive.add(a, "node_link2.binary", &.{ 0, 0, 0, 0 });
+    try archive.add(a, "meta.json", "{}");
+    const source = try archive.finish();
+    defer a.free(source);
+    const result = crop(a, source, 0, 0, true);
+    if (result) |bytes| {
+        defer a.free(bytes);
+        const nodes = try fixtureEntry(a, bytes, "graph0_extra.binary");
+        defer a.free(nodes);
+        try std.testing.expectEqual(@as(u32, 20), try word(u32, nodes, 0));
+        const coarse_json = try fixtureEntry(a, bytes, "graph0.json");
+        defer a.free(coarse_json);
+        var parsed = try std.json.parseFromSlice(std.json.Value, a, coarse_json, .{});
+        defer parsed.deinit();
+        try std.testing.expectEqual(@as(f64, 1), try number((try field(&parsed.value, "nodeSize")).*));
+        try std.testing.expectEqual(@as(f64, 10), try number((try field(try field(&parsed.value, "unclampedSize"), "y")).*));
+        try std.testing.expectEqual(@as(f64, -10.25), try number((try field(try field(&parsed.value, "center"), "y")).*));
+        const kept = try fixtureEntry(a, bytes, "graph5_extra.binary");
+        defer a.free(kept);
+        try std.testing.expectEqual(@as(u32, 22), try word(u32, kept, 0));
+        const all = try fixtureEntry(a, bytes, "graph_references.binary");
+        defer a.free(all);
+        try std.testing.expectEqual(@as(u32, 4 * 20 + 2 * 22), try word(u32, all, 0));
+    } else |err| return err;
 }
