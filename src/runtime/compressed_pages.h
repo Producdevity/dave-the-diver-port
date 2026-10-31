@@ -54,7 +54,6 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
     static_assert(MaxPages && MaxPages <= UINT32_MAX / 4096);
     static constexpr size_t page_limit = MaxPages;
     inline static CompressedHints<MaxPages> compressed_hints;
-    inline static ReadSnapshot read_snapshot;
     inline static size_t count, capacity, used, live_encoded, payload_pages;
     inline static std::atomic<size_t> constructed_count{0};
     inline static std::atomic<uintptr_t> first_address{0}, last_address{0};
@@ -81,6 +80,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         return *static_cast<DecodedArray*>(memory);
     }
     inline static DecodedArray& decoded_pages = map_decoded();
+    inline static ReadSnapshot<decoded_capacity> read_snapshot;
     inline static uint16_t decoded_index[decoded_slots]{};
     inline static uint64_t generation{};
     inline static unsigned next_decoded{};
@@ -166,6 +166,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
                 decoded_populated = std::min(pass_limit, decoded_populated + 1);
             } else
                 forget_decoded(block);
+            read_snapshot.retire(unsigned(decoded - decoded_pages));
             const auto& page = pages[i];
             if (Codec::decode(payload + page.offset, decoded->bytes, page.length, 4096, page.codec) != 4096)
                 fail();
@@ -178,7 +179,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         }
         decoded->index = i;
         std::memcpy(&value, decoded->bytes + (address - block), sizeof value);
-        read_snapshot.publish(address, decoded->bytes);
+        read_snapshot.publish(address, unsigned(decoded - decoded_pages), decoded_pages[0].bytes, sizeof(DecodedPage));
         return true;
     }
 
@@ -187,7 +188,6 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         if (!active.load(std::memory_order_acquire) || (address & 7))
             return false;
         ReadGuard lock;
-        read_snapshot.reset_admission();
         const auto block = address & ~uintptr_t(4095);
         const auto index = lower(block);
         if (index == count || pages[index].address != block || pages[index].state.load() != 1 ||
@@ -196,6 +196,9 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         auto& page = pages[index];
         char decoded[4096], packed[4160], verified[4096];
         auto* cached = find_decoded(block);
+        // The slot's bytes or the page's version change below.
+        if (cached)
+            read_snapshot.retire(unsigned(cached - decoded_pages));
         if (cached && cached->generation != page.version)
             cached = nullptr;
         if (!cached) {
@@ -305,11 +308,11 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
     };
     // Cached word reads and writes run only on collector threads or with the world stopped, and
     // touch no compressed page while holding the gate, so no signal handler can need it meanwhile.
+    // Holders retire every decoded slot whose bytes or page version they change; other changes take Guard.
     struct ReadGuard {
         ReadGuard() {
             while (gate.test_and_set(std::memory_order_acquire))
                 syscall(SYS_sched_yield);
-            read_snapshot.invalidate();
         }
         ~ReadGuard() { gate.clear(std::memory_order_release); }
     };

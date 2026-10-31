@@ -1,66 +1,79 @@
 #pragma once
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
-#include <cstring>
 
 namespace CompressedPages {
-class ReadSnapshot {
-    static constexpr unsigned words = 512;
-    static constexpr uintptr_t mask = words * sizeof(uint64_t) - 1;
+// Lock-free cached reads. Entries point at decoded slots and stay valid while neither the store
+// epoch (structural changes) nor the slot's sequence (slot reuse or in-place edits) has moved.
+template <size_t Slots> class ReadSnapshot {
+    static constexpr unsigned entries = 512;
+    static_assert(Slots <= 4096);
     std::atomic<uint64_t> epoch{1}, published{0};
-    std::atomic<uintptr_t> line{0};
-    std::atomic<uint64_t> values[words]{};
+    std::atomic<uint64_t> table[entries]{};
+    std::atomic<uint16_t> sequence[Slots]{};
+    const char* base{};
+    size_t stride{};
+
+    static unsigned bucket(uint64_t page) { return unsigned((page * 0x9E3779B97F4A7C15ULL) >> 55) & (entries - 1); }
 
 public:
-    static_assert(std::atomic<uint64_t>::is_always_lock_free);
+    static_assert(std::atomic<uint64_t>::is_always_lock_free && std::atomic<uint16_t>::is_always_lock_free);
 
-    // Every store lock invalidates before accessing mutable state; publication occurs once per lock.
+    // Every store lock invalidates before accessing mutable state.
     void invalidate() {
         epoch.fetch_add(1, std::memory_order_relaxed);
         std::atomic_thread_fence(std::memory_order_release);
     }
 
-    void reset_admission() { line.store(0, std::memory_order_relaxed); }
+    // Called with the gate held, before a decoded slot's bytes change.
+    void retire(unsigned slot) {
+        sequence[slot].fetch_add(1, std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_release);
+    }
 
     bool read(uintptr_t address, uint64_t& value) const {
         if (address & 7)
             return false;
         const auto version = epoch.load(std::memory_order_acquire);
-        if (published.load(std::memory_order_acquire) != version ||
-            line.load(std::memory_order_relaxed) != (address & ~mask))
+        if (published.load(std::memory_order_acquire) != version)
             return false;
-        const auto result = values[(address & mask) / 8].load(std::memory_order_relaxed);
+        const uint64_t page = address >> 12;
+        const auto entry = table[bucket(page)].load(std::memory_order_acquire);
+        if (entry >> 28 != page)
+            return false;
+        const unsigned slot = (entry >> 16) & 0xfff;
+        const auto stamp = uint16_t(entry);
+        if (sequence[slot].load(std::memory_order_acquire) != stamp)
+            return false;
+        const auto result =
+            __atomic_load_n(reinterpret_cast<const uint64_t*>(base + slot * stride + (address & 4095)), __ATOMIC_RELAXED);
         std::atomic_thread_fence(std::memory_order_acquire);
-        if (epoch.load(std::memory_order_relaxed) != version)
+        if (epoch.load(std::memory_order_relaxed) != version || sequence[slot].load(std::memory_order_relaxed) != stamp)
             return false;
         value = result;
         return true;
     }
 
-    void publish(uintptr_t address, const char* page) {
-        if (address & 7)
-            return;
-        const auto target = address & ~mask;
-        // Isolated descriptor lookups should not copy an entire page.
-        if (line.load(std::memory_order_relaxed) != target) {
-            line.store(target, std::memory_order_relaxed);
-            published.store(0, std::memory_order_release);
-            return;
+    // Called with the gate held once `slot` holds the current bytes of `address`'s page.
+    void publish(uintptr_t address, unsigned slot, const char* first, size_t step) {
+        const auto version = epoch.load(std::memory_order_relaxed);
+        if (published.load(std::memory_order_relaxed) != version) {
+            for (auto& entry : table)
+                entry.store(0, std::memory_order_relaxed);
+            base = first;
+            stride = step;
+            published.store(version, std::memory_order_release);
         }
-        const auto offset = (address & 4095) & ~mask;
-        for (unsigned i = 0; i < words; ++i) {
-            uint64_t value;
-            std::memcpy(&value, page + offset + i * 8, sizeof value);
-            values[i].store(value, std::memory_order_relaxed);
-        }
-        published.store(epoch.load(std::memory_order_relaxed), std::memory_order_release);
+        const uint64_t page = address >> 12;
+        table[bucket(page)].store(page << 28 | uint64_t(slot) << 16 | sequence[slot].load(std::memory_order_relaxed),
+                                  std::memory_order_release);
     }
 
     void clear() {
         published.store(0, std::memory_order_release);
-        line.store(0, std::memory_order_relaxed);
-        for (auto& value : values)
-            value.store(0, std::memory_order_relaxed);
+        for (auto& entry : table)
+            entry.store(0, std::memory_order_relaxed);
     }
 };
 } // namespace CompressedPages
