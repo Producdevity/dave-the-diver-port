@@ -39,7 +39,8 @@ static void testTrustStore(JNIEnv* jni) {
         bundle << text;
         assert(bundle.good());
     };
-    writeBundle("# fixture roots\n" + one + "\n" + two);
+    writeBundle("##\n## Bundle of CA Root Certificates\n##\n\nTrust Fixture One\n=================\n" + one +
+                "\n-----BEGIN TRUSTED CERTIFICATE-----\nAAAA\n-----END TRUSTED CERTIFICATE-----\n\nTrust Fixture Two\n=================\n" + two);
     assert(setenv("SSL_CERT_FILE", (root / "trust-bundle.pem").c_str(), 1) == 0);
     const auto type = jni->FindClass("javax/net/ssl/TrustManagerFactory");
     const auto algorithm = jni->GetStaticMethodID(type, "getDefaultAlgorithm", "()Ljava/lang/String;");
@@ -96,16 +97,20 @@ static void testTrustStore(JNIEnv* jni) {
     auto manager_copy = reinterpret_cast<jobjectArray>(jni->CallObjectMethod(factory, get_managers));
     assert(jni->IsSameObject(jni->GetObjectArrayElement(manager_copy, 0), manager));
     auto uninitialized = jni->CallStaticObjectMethod(type, create, jni->NewStringUTF("PKIX"));
+    auto acceptedIssuers = [&](jobject target) {
+        jni->CallVoidMethod(target, initialize, nullptr);
+        assert(!jni->ExceptionCheck());
+        auto list = reinterpret_cast<jobjectArray>(jni->CallObjectMethod(target, get_managers));
+        assert(list && jni->GetArrayLength(list) == 1 && !jni->ExceptionCheck());
+        auto accepted = jni->CallObjectMethod(jni->GetObjectArrayElement(list, 0), get_issuers);
+        return jni->GetArrayLength(reinterpret_cast<jobjectArray>(accepted));
+    };
     assert(setenv("SSL_CERT_FILE", (root / "absent-trust-file.pem").c_str(), 1) == 0);
-    jni->CallVoidMethod(uninitialized, initialize, nullptr);
-    expectException("java/security/KeyStoreException");
+    assert(acceptedIssuers(uninitialized) == 0);
     assert(setenv("SSL_CERT_FILE", (root / "trust-bundle.pem").c_str(), 1) == 0);
-    for (const std::string& invalid : {std::string(), one + "-----BEGIN CERTIFICATE-----\n", one + "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n", one + "-----BEGIN TRUSTED CERTIFICATE-----\nAAAA\n-----END TRUSTED CERTIFICATE-----\n"}) {
+    for (const std::string& invalid : {std::string(), one + "-----BEGIN CERTIFICATE-----\n", one + "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"}) {
         writeBundle(invalid);
-        jni->CallVoidMethod(uninitialized, initialize, nullptr);
-        expectException("java/security/KeyStoreException");
-        assert(!jni->CallObjectMethod(uninitialized, get_managers));
-        expectException("java/lang/IllegalStateException");
+        assert(acceptedIssuers(uninitialized) == 0);
     }
     auto store = std::make_shared<KeyStore>();
     store->clazz = jnivm::ENV::FromJNIEnv(jni)->GetClass("java/security/KeyStore");
@@ -116,5 +121,5 @@ static void testTrustStore(JNIEnv* jni) {
     else assert(unsetenv("SSL_CERT_FILE") == 0);
     assert(!jni->ExceptionCheck());
     jni->PopLocalFrame(nullptr);
-    puts("PASS firmware trust certificates match OpenSSL DER, preserve arrays, reject malformed/missing stores and invalid factory state");
+    puts("PASS firmware trust certificates match OpenSSL DER, preserve arrays, skip bundle text, degrade unusable stores to no roots and reject invalid factory state");
 }

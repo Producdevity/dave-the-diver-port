@@ -67,10 +67,9 @@ static std::vector<std::vector<jbyte>> readTrustBundle(const std::string& path, 
     while (std::getline(lines, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         if (pem.empty()) {
-            const auto first = line.find_first_not_of(" \t");
-            if (first == std::string::npos || line[first] == '#') continue;
-            if (line != "-----BEGIN CERTIFICATE-----") throw std::runtime_error("Unsupported CA bundle content");
-            pem = line + '\n';
+            // RFC 7468 allows explanatory text between blocks (curl and Mozilla bundles name each root);
+            // other block types such as TRUSTED CERTIFICATE carry no plain certificate.
+            if (line == "-----BEGIN CERTIFICATE-----") pem = line + '\n';
         } else {
             if (line != "-----END CERTIFICATE-----" && line.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=") != std::string::npos)
                 throw std::runtime_error("Malformed CA certificate block");
@@ -114,23 +113,25 @@ public:
 
 static void initializeTrustFactory(jnivm::ENV* env, TrustManagerFactory* self, std::shared_ptr<KeyStore> store) {
     if (store) { javaError(env, "java/security/KeyStoreException", "Custom KeyStore is unsupported"); return; }
+    auto manager = std::make_shared<X509TrustManager>();
+    manager->clazz = env->GetClass("javax/net/ssl/X509TrustManager");
     try {
         TrustCrypto crypto;
         auto path = defaultTrustBundle(crypto);
-        auto roots = readTrustBundle(path, crypto);
-        auto manager = std::make_shared<X509TrustManager>();
-        manager->clazz = env->GetClass("javax/net/ssl/X509TrustManager");
-        for (auto& bytes : roots) {
+        for (auto& bytes : readTrustBundle(path, crypto)) {
             auto certificate = std::make_shared<X509Certificate>(std::move(bytes));
             certificate->clazz = env->GetClass("java/security/cert/X509Certificate");
             manager->issuers.push_back(std::move(certificate));
         }
         std::fprintf(stderr, "TLS trust bundle %s: %zu certificates\n", path.c_str(), manager->issuers.size());
-        std::lock_guard<std::mutex> lock(self->mutex);
-        self->manager = std::move(manager);
     } catch (const std::exception& error) {
-        javaError(env, "java/security/KeyStoreException", error.what());
+        // Android's init(null) always succeeds, and Unity's job threads leave a pending exception uncleared,
+        // which makes their next JNI call fail; an unusable bundle therefore trusts no roots instead.
+        manager->issuers.clear();
+        std::fprintf(stderr, "TLS trust bundle unavailable: %s; HTTPS has no trusted roots\n", error.what());
     }
+    std::lock_guard<std::mutex> lock(self->mutex);
+    self->manager = std::move(manager);
 }
 
 static void registerTrustStore(jnivm::ENV* env) {
