@@ -123,6 +123,7 @@ inline bool prepare_navigation() {
     if (!collect_pending)
         return true;
     collect_pending = false;
+    api<void (*)(int)>("il2cpp_gc_collect")(0);
     navigation_collection = SceneObjects::retain(
         call(method(type("UnityEngine.CoreModule", "UnityEngine", "Resources"), "UnloadUnusedAssets", 0), nullptr));
     if (!navigation_collection)
@@ -162,6 +163,7 @@ inline void poll(unsigned frame) {
     }
     if (collect_pending) {
         collect_pending = false;
+        api<void (*)(int)>("il2cpp_gc_collect")(0);
         call(method(type("UnityEngine.CoreModule", "UnityEngine", "Resources"), "UnloadUnusedAssets", 0), nullptr);
     }
     if (leases.empty())

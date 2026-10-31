@@ -368,6 +368,7 @@ static void poll(unsigned frame) {
         if (!changing_scene())
             return;
         template_collection_pending = false;
+        api<void (*)(int)>("il2cpp_gc_collect")(0);
         template_collection = SceneObjects::retain(
             call(method(type("UnityEngine.CoreModule", "UnityEngine", "Resources"), "UnloadUnusedAssets", 0),
                  nullptr));
