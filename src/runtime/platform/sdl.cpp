@@ -260,11 +260,13 @@ static EGLSurface createWindowSurface(EGLDisplay d, EGLConfig c, EGLNativeWindow
         translated.push_back(item[1]);
     }
     translated.push_back(EGL_NONE);
-    const bool direct = direct_attributes &&
+    const bool direct = !asyncPresentationEnabled() && direct_attributes &&
         ((colorspace == EGL_GL_COLORSPACE_SRGB_KHR && framebuffer_encoding == GL_SRGB) ||
          (colorspace == EGL_GL_COLORSPACE_LINEAR_KHR && framebuffer_encoding == GL_LINEAR));
-    if (direct)
+    if (direct) {
         while (!presenters.empty()) destroyPresenter(presenters.begin()->first);
+        stopAsyncPresentation();
+    }
     auto created = direct ? directSurfaceToken() : native<decltype(&eglCreatePbufferSurface)>("eglCreatePbufferSurface")(d, c, translated.data());
     if (!created) return EGL_NO_SURFACE;
     if (!window_surface_lease.acquire()) fail("guest surface acquisition race");
@@ -342,6 +344,8 @@ static EGLBoolean swapBuffers(EGLDisplay d, EGLSurface s) {
         if (++direct_frames <= 3) std::fprintf(stderr, "Presented direct guest swap=%zu encoding=%x SDL=%p current=%p context=%p\n", direct_frames, framebuffer_encoding, surface, native<decltype(&eglGetCurrentSurface)>("eglGetCurrentSurface")(EGL_DRAW), native<decltype(&eglGetCurrentContext)>("eglGetCurrentContext")());
         return EGL_TRUE;
     }
+    if (asyncPresentationEnabled())
+        return presentSurfaceAsync(s, guest_width, guest_height, guest_colorspace == EGL_GL_COLORSPACE_SRGB_KHR, guest_interval) ? EGL_TRUE : EGL_FALSE;
     const auto presented = presentSurface(s, guest_width, guest_height, guest_colorspace == EGL_GL_COLORSPACE_SRGB_KHR, guest_interval, true);
     if (presented) dave_frame_presented();
     return presented ? EGL_TRUE : EGL_FALSE;
@@ -414,6 +418,7 @@ static EGLBoolean destroyContext(EGLDisplay d, EGLContext context) {
     std::lock_guard<std::mutex> lock(surface_mutex);
     if (d != display) { error = EGL_BAD_DISPLAY; return EGL_FALSE; }
     destroyPresenter(context);
+    if (async_presentation && async_presentation->guest == context) stopAsyncPresentation();
     const auto result = native<decltype(&eglDestroyContext)>("eglDestroyContext")(d, context);
     std::fprintf(stderr, "Guest EGL destroy context=%p result=%u\n", context, result);
     return result;
@@ -511,6 +516,7 @@ extern "C" void dave_graphics_shutdown() {
     }
     shutdownInput();
     while (!presenters.empty()) destroyPresenter(presenters.begin()->first);
+    stopAsyncPresentation();
     host_SDL_GL_MakeCurrent(nullptr, nullptr);
     host_SDL_GL_DeleteContext(bootstrap_context);
     host_SDL_DestroyWindow(window);
