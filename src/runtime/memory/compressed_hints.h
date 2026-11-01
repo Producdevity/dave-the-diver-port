@@ -44,6 +44,7 @@ public:
         count.store(value - 1, std::memory_order_release);
         return true;
     }
+    const std::atomic<uint32_t>* data() const { return counts; }
     size_t count() const {
         size_t total = 0;
         for (const auto& value : counts)

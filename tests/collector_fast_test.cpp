@@ -304,8 +304,17 @@ int main() {
     assert(dave_gc_fast.hits == misses);
     assert(probe(Descriptor, uintptr_t(data + 9 * 512 + 2)) == expected(9, 2));
     assert(dave_gc_fast.hits == misses + 1);
-    // Uncompressed pages and unaligned words never come from the snapshot.
+    // Uncompressed pages and unaligned words never come from the snapshot; a word outside every
+    // compressed page set loads directly.
+    const auto direct = dave_gc_fast.direct;
+    const auto outside = static_cast<uint64_t*>(
+        mmap(nullptr, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+    outside[3] = 0x1234;
+    assert(probe(Scan, uintptr_t(outside + 3)) == 0x1234);
+    assert(dave_gc_fast.direct == direct + 1);
+    // Inside the store range a never-compressed page loads directly unless its hint bucket is shared.
     assert(probe(Load, uintptr_t(data + 50 * 512 + 9)) == expected(50, 9));
+    assert(dave_gc_fast.direct == direct + 1 + !Store::compressed_hints.possible(uintptr_t(data + 50 * 512)));
     const auto unaligned = reinterpret_cast<uintptr_t>(data + 5 * 512 + 8) + 4;
     uint64_t want;
     std::memcpy(&want, reinterpret_cast<const char*>(data + 50 * 512 + 8) + 4, 8);

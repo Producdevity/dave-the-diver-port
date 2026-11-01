@@ -29,10 +29,25 @@ template <class Store> struct ReadThroughCollector : ManagedHeap::CollectorHook 
     }
     static void configure_fast_path() {
         const auto layout = Store::read_snapshot.layout();
-        dave_gc_fast = {&collecting, layout.epoch, layout.published, layout.table, layout.sequence,
-                        Store::decoded_pages[0].bytes, sizeof(typename Store::DecodedPage), 0};
+        dave_gc_fast = {&collecting,
+                        layout.epoch,
+                        layout.published,
+                        layout.table,
+                        layout.sequence,
+                        Store::decoded_pages[0].bytes,
+                        sizeof(typename Store::DecodedPage),
+                        0,
+                        &Store::active,
+                        &Store::first_address,
+                        &Store::last_address,
+                        Store::compressed_hints.data(),
+                        decltype(Store::compressed_hints)::bucket_count - 1,
+                        &MetadataCompressedCache::active,
+                        &MetadataCompressedCache::arena,
+                        &MetadataCompressedCache::count,
+                        0};
     }
-    inline static uint64_t pass_started_ns, pass_decodes, pass_reads, pass_fast;
+    inline static uint64_t pass_started_ns, pass_decodes, pass_reads, pass_fast, pass_direct;
     inline static size_t pass_cache;
     static void event(unsigned value) {
         if (value == 0) {
@@ -44,6 +59,7 @@ template <class Store> struct ReadThroughCollector : ManagedHeap::CollectorHook 
             pass_decodes = Store::decodes.load(std::memory_order_relaxed);
             pass_reads = reads.load(std::memory_order_relaxed);
             pass_fast = dave_gc_fast.hits;
+            pass_direct = dave_gc_fast.direct;
             pass_cache = Store::pass_limit;
         }
         ManagedHeap::CollectorHook::event(value);
@@ -54,12 +70,13 @@ template <class Store> struct ReadThroughCollector : ManagedHeap::CollectorHook 
                 MetadataCompressedCache::clear_cached_words();
             const auto now = Store::monotonic_ns();
             std::fprintf(stderr,
-                         "Collector pass ms=%llu decodes=%llu cached_reads=%llu fast_hits=%llu cache_pages=%zu "
-                         "at=%llu.%03llu\n",
+                         "Collector pass ms=%llu decodes=%llu cached_reads=%llu fast_hits=%llu direct=%llu "
+                         "cache_pages=%zu at=%llu.%03llu\n",
                          static_cast<unsigned long long>((now - pass_started_ns) / 1000000),
                          static_cast<unsigned long long>(Store::decodes.load(std::memory_order_relaxed) - pass_decodes),
                          static_cast<unsigned long long>(reads.load(std::memory_order_relaxed) - pass_reads),
-                         static_cast<unsigned long long>(dave_gc_fast.hits - pass_fast), pass_cache,
+                         static_cast<unsigned long long>(dave_gc_fast.hits - pass_fast),
+                         static_cast<unsigned long long>(dave_gc_fast.direct - pass_direct), pass_cache,
                          static_cast<unsigned long long>(now / 1000000000),
                          static_cast<unsigned long long>(now / 1000000 % 1000));
         }

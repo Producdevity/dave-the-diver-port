@@ -21,6 +21,16 @@ struct DaveGcFast {
     const char* base;
     uint64_t stride;
     uint64_t hits;
+    // Words that are provably not compressed load directly; anything else takes the C++ path.
+    const std::atomic<bool>* store_active;
+    const std::atomic<uintptr_t>* store_first;
+    const std::atomic<uintptr_t>* store_last;
+    const std::atomic<uint32_t>* hints;
+    uint64_t hint_mask;
+    const std::atomic<bool>* metadata_active;
+    char* const* metadata_arena;
+    const std::atomic<size_t>* metadata_pages;
+    uint64_t direct;
 };
 __attribute__((visibility("hidden"))) DaveGcFast dave_gc_fast{};
 __attribute__((visibility("hidden"))) uintptr_t dave_gc_load_return = 0, dave_gc_scan_return = 0,
@@ -34,7 +44,9 @@ void dave_gc_descriptor_trampoline();
 void dave_metadata_compare_trampoline();
 }
 static_assert(offsetof(DaveGcFast, epoch) == 8 && offsetof(DaveGcFast, table) == 24 &&
-              offsetof(DaveGcFast, base) == 40 && offsetof(DaveGcFast, hits) == 56);
+              offsetof(DaveGcFast, base) == 40 && offsetof(DaveGcFast, hits) == 56 &&
+              offsetof(DaveGcFast, store_active) == 64 && offsetof(DaveGcFast, hint_mask) == 96 &&
+              offsetof(DaveGcFast, metadata_pages) == 120 && offsetof(DaveGcFast, direct) == 128);
 asm(R"ARM(.text
 .macro DAVE_GC_FAST name, address, target, resume
     stp x0, x1, [sp, #-48]!
@@ -66,14 +78,14 @@ asm(R"ARM(.text
     add x4, x4, x3, lsl #3
     ldar x4, [x4]
     eor x3, x2, x4, lsr #28
-    cbnz x3, .Lslow_\name
+    cbnz x3, .Lmiss_\name
     ubfx x3, x4, #16, #12
     and x4, x4, #0xffff
     ldr x2, [x16, #32]
     add x2, x2, x3, lsl #1
     ldarh w5, [x2]
     eor x5, x5, x4
-    cbnz x5, .Lslow_\name
+    cbnz x5, .Lmiss_\name
     ldr x5, [x16, #40]
     ldr x17, [x16, #48]
     madd x5, x3, x17, x5
@@ -90,6 +102,47 @@ asm(R"ARM(.text
     add x5, x5, #1
     str x5, [x16, #56]
     b .Lvalue_\name
+.Lmiss_\name:
+    ldr x0, [x16, #64]
+    ldarb w0, [x0]
+    cbz w0, .Lmetadata_\name
+    and x1, \address, #0xfffffffffffff000
+    ldr x0, [x16, #72]
+    ldar x2, [x0]
+    sub x3, x1, x2
+    tbnz x3, #63, .Lmetadata_\name
+    ldr x0, [x16, #80]
+    ldar x2, [x0]
+    sub x3, x2, x1
+    tbnz x3, #63, .Lmetadata_\name
+    lsr x2, x1, #12
+    eor x3, x2, x2, lsr #16
+    eor x3, x3, x2, lsr #32
+    ldr x4, [x16, #96]
+    and x3, x3, x4
+    ldr x4, [x16, #88]
+    add x4, x4, x3, lsl #2
+    ldar w4, [x4]
+    cbnz w4, .Lslow_\name
+.Lmetadata_\name:
+    ldr x0, [x16, #104]
+    cbz x0, .Ldirect_\name
+    ldarb w0, [x0]
+    cbz w0, .Ldirect_\name
+    ldr x0, [x16, #112]
+    ldr x0, [x0]
+    sub x3, \address, x0
+    tbnz x3, #63, .Ldirect_\name
+    ldr x0, [x16, #120]
+    ldar x4, [x0]
+    lsl x4, x4, #12
+    sub x4, x4, x3
+    sub x4, x4, #1
+    tbz x4, #63, .Lslow_\name
+.Ldirect_\name:
+    ldr x5, [x16, #128]
+    add x5, x5, #1
+    str x5, [x16, #128]
 .Lplain_\name:
     ldr x17, [\address]
 .Lvalue_\name:
