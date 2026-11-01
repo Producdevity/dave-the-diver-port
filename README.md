@@ -78,6 +78,11 @@ builds the SDL/EGL backend and controller/surface tests. SDL2 and EGL are loaded
 from the firmware and are not bundled.
 The Khronos header directory must contain `EGL/`, `GLES3/` and `KHR/`.
 `jni-library` builds the bridge, renderer loop and startup adapters from source.
+On SDL's KMSDRM backend frames are presented from a separate thread so the render
+thread does not wait for the previous page flip; `DAVE_PRESENT_THREAD=0` presents
+directly and `DAVE_PRESENT_THREAD=1` uses the thread on other backends.
+`DAVE_FRAME_STATS=1` logs frame-interval percentiles every 10 s and each frame
+that takes 250 ms or longer.
 
 `tools/zig.sh build managed-tests` builds native ARM64 tests for checked hooks
 and managed API failure handling.
