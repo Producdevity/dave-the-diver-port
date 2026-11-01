@@ -186,7 +186,7 @@ static void storage() {
         storage_pages += Store::references[i] != 0;
     auto expected =
         ssize_t(count * 4096) -
-        ssize_t(storage_pages * 4096 + count * (sizeof(Store::Page) + 2 * sizeof(unsigned)) +
+        ssize_t(storage_pages * 4096 + count * (sizeof(Store::Page) + sizeof(uintptr_t) + 2 * sizeof(unsigned)) +
                 sizeof(Store::compressed_hints) + sizeof(Store::read_snapshot));
     assert(Store::saving() == expected);
     {

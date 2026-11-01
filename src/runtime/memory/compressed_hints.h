@@ -10,7 +10,7 @@ constexpr size_t compressed_hint_buckets(size_t pages) {
         count <<= 1;
     return count;
 }
-// Writers hold Store's gate; a zero bucket only bypasses the cached read.
+// Writers hold Store's gate; a zero bucket only bypasses cached reads and writes.
 template <size_t MaxPages> class CompressedHints {
     std::atomic<uint32_t> counts[compressed_hint_buckets(MaxPages)]{};
 public:

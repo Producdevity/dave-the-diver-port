@@ -49,6 +49,8 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         uint64_t tags[8]{};
     };
     inline static Page* pages;
+    // Sorted copy of pages[].address: lower() touches 8-byte instead of sizeof(Page) strides.
+    inline static uintptr_t* page_addresses;
     inline static unsigned* references;
     inline static unsigned* order;
     inline static char* payload;
@@ -189,8 +191,11 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
     static bool write_cached_word(uintptr_t address, uint64_t value) {
         if (!active.load(std::memory_order_acquire) || (address & 7))
             return false;
-        ReadGuard lock;
         const auto block = address & ~uintptr_t(4095);
+        if (block < first_address.load(std::memory_order_acquire) ||
+            block > last_address.load(std::memory_order_acquire) || !compressed_hints.possible(block))
+            return false;
+        ReadGuard lock;
         auto* cached = find_decoded(block);
         const size_t index = cached && cached->index < count && pages[cached->index].address == block
                                  ? cached->index
@@ -330,7 +335,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         size_t a = 0, b = count;
         while (a < b) {
             size_t m = a + (b - a) / 2;
-            if (pages[m].address < address)
+            if (page_addresses[m] < address)
                 a = m + 1;
             else
                 b = m;
@@ -434,17 +439,20 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         eligible = valid;
         pages = static_cast<Page*>(mmap(nullptr, page_limit * sizeof(Page), PROT_READ | PROT_WRITE,
                                         MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+        page_addresses = static_cast<uintptr_t*>(mmap(nullptr, page_limit * sizeof(uintptr_t),
+                                                      PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
         references = static_cast<unsigned*>(mmap(nullptr, page_limit * sizeof(unsigned),
                                                  PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
         order = static_cast<unsigned*>(mmap(nullptr, page_limit * sizeof(unsigned), PROT_READ | PROT_WRITE,
                                             MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
         payload = static_cast<char*>(mmap(nullptr, capacity, PROT_READ | PROT_WRITE,
                                           MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0));
-        if (pages == MAP_FAILED || references == MAP_FAILED || order == MAP_FAILED || payload == MAP_FAILED)
+        if (pages == MAP_FAILED || page_addresses == MAP_FAILED || references == MAP_FAILED || order == MAP_FAILED ||
+            payload == MAP_FAILED)
             return false;
         for (size_t i = 0; i < n; ++i) {
             new (pages + i) Page();
-            pages[i].address = addresses[i];
+            pages[i].address = page_addresses[i] = addresses[i];
             pages[i].protection = PROT_NONE;
             pages[i].restored_ns = restored;
         }
@@ -509,7 +517,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
                 return;
             auto& a = pages[to];
             auto& b = pages[from];
-            a.address = b.address;
+            a.address = page_addresses[to] = b.address;
             a.offset = b.offset;
             a.length = b.length;
             a.codec = b.codec;
@@ -529,7 +537,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
                 --incoming;
             } else {
                 auto& page = pages[--destination];
-                page.address = addresses[--incoming];
+                page.address = page_addresses[destination] = addresses[--incoming];
                 page.offset = 0;
                 page.length = 0;
                 page.codec = 0;
@@ -857,7 +865,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
             storage += references[i] != 0;
         const size_t decoded_bytes = (decoded_populated * sizeof(DecodedPage) + 4095) & ~size_t(4095);
         return ssize_t(cold * 4096) -
-               ssize_t(storage * 4096 + count * (sizeof(Page) + 2 * sizeof(unsigned)) + decoded_bytes +
+               ssize_t(storage * 4096 + count * (sizeof(Page) + sizeof(uintptr_t) + 2 * sizeof(unsigned)) + decoded_bytes +
                        refault_policy.storage_bytes() + sizeof compressed_hints + sizeof read_snapshot);
     }
 };
