@@ -53,13 +53,13 @@ inline bool loading_checkpoint(bool changing, bool recently_loading, unsigned lo
     return changing || (recently_loading && available < 96UL * 1024);
 }
 
-// Loader checkpoints run before allocation-heavy steps. They grow and repack below the same
-// headroom as the background coordinator; above it they would only stall the loader.
+// Loads run reclamation before allocation-heavy steps. A full metadata repack stops the world for
+// 0.5-1 s, so loads repack only once a region load (40-70 MiB) could reach the 64 MiB guard.
 struct LoadingReclaim {
     bool grow, repack;
 };
 inline LoadingReclaim loading_reclaim(unsigned long available) {
-    return {available < 144UL * 1024, available < 160UL * 1024};
+    return {available < 144UL * 1024, available < 136UL * 1024};
 }
 
 inline size_t metadata_target(unsigned long available, bool recovering) {
@@ -134,7 +134,8 @@ template <class Backend> class Coordinator {
             return;
         if (changing) {
             recovering = false;
-            if (available >= 96UL * 1024 && now - last_metadata < std::chrono::seconds(2))
+            if (!loading_reclaim(available).repack ||
+                (available >= 96UL * 1024 && now - last_metadata < std::chrono::seconds(2)))
                 return;
             last_metadata = now;
             next_metadata = {};

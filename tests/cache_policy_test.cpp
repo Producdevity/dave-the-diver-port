@@ -199,14 +199,27 @@ static void loading_tail_reclamation() {
     assert(MemoryCache::loading_checkpoint(true, window.active(1030), 159 * 1024));
 }
 
+static void loading_repack_headroom() {
+    Backend backend;
+    backend.metadata = backend.managed = true;
+    MemoryCache::Coordinator<Backend> policy(backend);
+    MemoryCache::Scene scene{true, true, false, false, 1};
+    policy.poll(600, scene, 170 * 1024, time(20000));
+    assert(backend.full == 0 && backend.growth == 0);
+    policy.poll(606, scene, 140 * 1024, time(20200));
+    assert(backend.full == 0 && backend.growth == 1);
+    policy.poll(612, scene, 135 * 1024, time(20400));
+    assert(backend.full == 1);
+}
+
 static void loading_reclaim_headroom() {
-    const auto low = MemoryCache::loading_reclaim(143 * 1024);
+    const auto low = MemoryCache::loading_reclaim(136 * 1024 - 1);
     assert(low.grow && low.repack);
-    const auto middle = MemoryCache::loading_reclaim(144 * 1024);
-    assert(!middle.grow && middle.repack);
-    const auto edge = MemoryCache::loading_reclaim(160 * 1024 - 1);
-    assert(!edge.grow && edge.repack);
-    const auto high = MemoryCache::loading_reclaim(160 * 1024);
+    const auto middle = MemoryCache::loading_reclaim(136 * 1024);
+    assert(middle.grow && !middle.repack);
+    const auto edge = MemoryCache::loading_reclaim(144 * 1024 - 1);
+    assert(edge.grow && !edge.repack);
+    const auto high = MemoryCache::loading_reclaim(144 * 1024);
     assert(!high.grow && !high.repack);
 }
 
@@ -230,6 +243,7 @@ int main() {
     partial_sweep_backoff();
     loading_tail_reclamation();
     loading_reclaim_headroom();
+    loading_repack_headroom();
     exhausted_recovery_backoff();
     std::puts("PASS cache startup, collector ordering, loading growth, checkpoint headroom and bounded pressure recovery");
 }
