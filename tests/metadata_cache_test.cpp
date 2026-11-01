@@ -446,8 +446,82 @@ static void test_recent_pages() {
     std::puts("PASS bounded recent metadata residency, repeated reclamation, eviction, writes and concurrent faults");
 }
 
+static uint64_t expected_word(size_t page, size_t offset) {
+    uint64_t value = 0;
+    for (size_t i = 0; i < 8; ++i)
+        value |= uint64_t(static_cast<unsigned char>(expected_byte(page, offset + i))) << (8 * i);
+    return value;
+}
+static void test_cached_words() {
+    using namespace MetadataCompressedCache;
+    constexpr size_t total = word_slots + 76;
+    auto* memory = static_cast<char*>(mmap(nullptr, total * 4096, PROT_READ | PROT_WRITE,
+                                          MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+    assert(memory != MAP_FAILED);
+    for (size_t i = 0; i < total * 4096; ++i)
+        memory[i] = expected_byte(i / 4096, i % 4096);
+    assert(install({true, false, false, false, 0}, memory, total * 4096, stop, start));
+    const auto at = [&](size_t page, size_t offset) { return uintptr_t(memory + page * 4096 + offset); };
+    uint64_t value = 0;
+    for (size_t round = 0; round < 2; ++round)
+        for (size_t i = 0; i < total; ++i) {
+            const size_t offset = 8 * (i % 512);
+            assert(read_cached_word(at(i, offset), value) && value == expected_word(i, offset));
+        }
+    // Pages i and i + word_slots share a page slot; the second round finds its words in their entries
+    // except for rare entry collisions.
+    const auto decodes = word_decodes.load();
+    assert(decodes >= total && decodes < total + 16);
+    for (size_t i = 76; i < word_slots; ++i)
+        assert(read_cached_word(at(i, 16), value) && value == expected_word(i, 16));
+    assert(word_decodes.load() == decodes);
+    assert(!read_cached_word(at(0, 4093), value));
+    assert(!read_cached_word(at(total, 0), value));
+    assert(memory[100 * 4096 + 7] == expected_byte(100, 7));
+    assert(pages[100].state.load() == 0 && !read_cached_word(at(100, 800), value));
+    memory[100 * 4096 + 800] = 0x5a;
+    assert(repack(stop, start));
+    assert(pages[100].state.load() == 1);
+    assert(read_cached_word(at(100, 800), value) && (value & 255) == 0x5a);
+    assert(word_decodes.load() == decodes + 1);
+    clear_cached_words();
+    assert(read_cached_word(at(100, 800), value) && (value & 255) == 0x5a);
+    assert(word_decodes.load() == decodes + 1);
+    assert(read_cached_word(at(200, 8), value) && value == expected_word(200, 8));
+    assert(word_decodes.load() == decodes + 2);
+    std::atomic<bool> reading{true};
+    std::thread readers[4];
+    for (size_t thread = 0; thread < 4; ++thread)
+        readers[thread] = std::thread([&, thread] {
+            uint64_t word = 0;
+            while (reading.load())
+                for (size_t i = 300 + thread; i < 500; i += 4) {
+                    const size_t offset = 8 * (i % 512);
+                    if (read_cached_word(at(i, offset), word))
+                        assert(word == expected_word(i, offset));
+                }
+        });
+    for (size_t i = 300; i < 500; ++i)
+        assert(memory[i * 4096 + 9] == expected_byte(i, 9));
+    reading.store(false);
+    for (auto& thread : readers)
+        thread.join();
+    for (size_t i = 300; i < 500; ++i)
+        assert(pages[i].state.load() == 0 && !read_cached_word(at(i, 8 * (i % 512)), value));
+    std::puts("PASS metadata cached words across slot collisions, restoration, repacking, clearing and concurrent faults");
+}
 int main() {
     test_signal_lock();
+    const auto words_child = fork();
+    assert(words_child >= 0);
+    if (!words_child) {
+        test_cached_words();
+        std::fflush(stdout);
+        _exit(0);
+    }
+    int words_status = 0;
+    assert(waitpid(words_child, &words_status, 0) == words_child && WIFEXITED(words_status) &&
+           WEXITSTATUS(words_status) == 0);
     const auto hot_child = fork();
     assert(hot_child >= 0);
     if (!hot_child) {

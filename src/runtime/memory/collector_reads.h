@@ -59,6 +59,7 @@ template <class Store> struct ReadThroughCollector : ManagedHeap::CollectorHook 
             MetadataCompressedCache::clear_cached_words();
     }
     inline static uint64_t pass_started_ns, pass_decodes, pass_reads, pass_fast, pass_direct;
+    inline static uint64_t metadata_reads, metadata_decodes;
     inline static size_t pass_cache;
     static void event(unsigned value) {
         if (value == 0) {
@@ -79,16 +80,25 @@ template <class Store> struct ReadThroughCollector : ManagedHeap::CollectorHook 
             // same frame; the decoded pages are released by the next frame's release_retained().
             retained.store(true, std::memory_order_release);
             const auto now = Store::monotonic_ns();
+            // Metadata word counts cover the previous liveness walk and this pass.
+            const struct {
+                uint64_t reads, decodes;
+            } words{MetadataCompressedCache::word_reads.load(std::memory_order_relaxed),
+                    MetadataCompressedCache::word_decodes.load(std::memory_order_relaxed)};
             std::fprintf(stderr,
                          "Collector pass ms=%llu decodes=%llu cached_reads=%llu fast_hits=%llu direct=%llu "
-                         "cache_pages=%zu at=%llu.%03llu\n",
+                         "cache_pages=%zu metadata_reads=%llu metadata_decodes=%llu at=%llu.%03llu\n",
                          static_cast<unsigned long long>((now - pass_started_ns) / 1000000),
                          static_cast<unsigned long long>(Store::decodes.load(std::memory_order_relaxed) - pass_decodes),
                          static_cast<unsigned long long>(reads.load(std::memory_order_relaxed) - pass_reads),
                          static_cast<unsigned long long>(dave_gc_fast.hits - pass_fast),
                          static_cast<unsigned long long>(dave_gc_fast.direct - pass_direct), pass_cache,
+                         static_cast<unsigned long long>(words.reads - metadata_reads),
+                         static_cast<unsigned long long>(words.decodes - metadata_decodes),
                          static_cast<unsigned long long>(now / 1000000000),
                          static_cast<unsigned long long>(now / 1000000 % 1000));
+            metadata_reads = words.reads;
+            metadata_decodes = words.decodes;
         }
     }
     static bool install(uintptr_t module, Restore restore_pages) {

@@ -615,27 +615,68 @@ static bool repack_concurrent(size_t limit, uint64_t budget_ns, RepackStep& resu
 }
 
 namespace MetadataCompressedCache {
-struct DecodedWordPage {
-    uintptr_t address = 0;
-    uint64_t version = 0;
-    alignas(8) char bytes[4096]{};
-};
-static DecodedWordPage word_pages[64];
-static unsigned next_word_page;
+// Decoded copies live in anonymous mappings: Boehm scans the module's .bss as a root.
+inline constexpr size_t word_slots = 1024, word_entries = 32768;
 static std::atomic<uint64_t> word_reads{0}, word_decodes{0};
+struct WordTag {
+    size_t page = 0;
+    uint64_t version = 0;
+};
+// Liveness walks read a few words of thousands of pages; single words outlive the page slots.
+// Entries are read without the packer lock; the sequence is odd while one is rewritten.
+struct WordEntry {
+    std::atomic<uint64_t> sequence, address, version, value;
+};
+static WordTag word_tags[word_slots];
+static char* word_bytes;
+static std::atomic<WordEntry*> words{nullptr};
+static bool words_used;
+static WordEntry& word_entry(WordEntry* table, uintptr_t address) {
+    return table[(address >> 3) * 0x9E3779B97F4A7C15ULL >> (64 - __builtin_ctzll(word_entries))];
+}
+// Page versions only grow, so a version read after state 1 was compressed at that version.
+static bool cached_word(const WordEntry& entry, uintptr_t address, const Page& page, uint64_t& value) {
+    const auto sequence = entry.sequence.load(std::memory_order_acquire);
+    if ((sequence & 1) || entry.address.load(std::memory_order_relaxed) != address)
+        return false;
+    const auto version = entry.version.load(std::memory_order_relaxed),
+               cached = entry.value.load(std::memory_order_relaxed);
+    std::atomic_thread_fence(std::memory_order_acquire);
+    if (entry.sequence.load(std::memory_order_relaxed) != sequence ||
+        __atomic_load_n(&page.version, __ATOMIC_ACQUIRE) != version)
+        return false;
+    value = cached;
+    word_reads.fetch_add(1, std::memory_order_relaxed);
+    return true;
+}
 static void clear_cached_words() {
     PackerGuard lock;
-    std::memset(word_pages, 0, sizeof word_pages);
-    next_word_page = 0;
+    if (!words_used)
+        return;
+    std::memset(word_tags, 0, sizeof word_tags);
+    if (madvise(word_bytes, word_slots * 4096, MADV_DONTNEED))
+        failed();
+    words_used = false;
 }
 static bool read_cached_word(uintptr_t address, uint64_t& value) {
     if (!active.load(std::memory_order_acquire))
         return false;
     const auto begin = uintptr_t(arena);
     if (address < begin || address - begin >= count.load(std::memory_order_acquire) * 4096 ||
-        (address & 4095) > 4088)
+        (address & 4095) > 4088 || pages[(address - begin) / 4096].state.load(std::memory_order_acquire) != 1)
         return false;
+    if (auto* table = words.load(std::memory_order_acquire);
+        table && cached_word(word_entry(table, address), address, pages[(address - begin) / 4096], value))
+        return true;
     PackerGuard lock;
+    if (!word_bytes) {
+        void* bytes = mmap(nullptr, word_slots * 4096 + word_entries * sizeof(WordEntry), PROT_READ | PROT_WRITE,
+                           MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+        if (bytes == MAP_FAILED)
+            return false;
+        word_bytes = static_cast<char*>(bytes);
+        words.store(reinterpret_cast<WordEntry*>(word_bytes + word_slots * 4096), std::memory_order_release);
+    }
     packing.store(true, std::memory_order_release);
     while (decoders.load(std::memory_order_acquire))
         syscall(SYS_sched_yield);
@@ -643,24 +684,29 @@ static bool read_cached_word(uintptr_t address, uint64_t& value) {
     const auto index = (address - begin) / 4096;
     const auto& page = pages[index];
     if (page.state.load(std::memory_order_acquire) == 1) {
-        const auto block = address & ~uintptr_t(4095);
-        DecodedWordPage* decoded = nullptr;
-        for (auto& entry : word_pages)
-            if (entry.address == block && entry.version == page.version) {
-                decoded = &entry;
-                break;
-            }
-        if (!decoded) {
-            decoded = &word_pages[next_word_page++ % 64];
-            if (MetadataPageCodec::decode(encoded + page.offset, page.length, decoded->bytes, page.codec) !=
-                4096)
-                failed();
-            decoded->address = block;
-            decoded->version = page.version;
-            ++word_decodes;
+        auto& entry = word_entry(words.load(std::memory_order_relaxed), address);
+        if (cached_word(entry, address, page, value)) {
+            packing.store(false, std::memory_order_release);
+            return true;
         }
-        std::memcpy(&value, decoded->bytes + (address - block), sizeof value);
-        ++word_reads;
+        auto& tag = word_tags[index % word_slots];
+        char* decoded = word_bytes + index % word_slots * 4096;
+        if (tag.page != index + 1 || tag.version != page.version) {
+            if (MetadataPageCodec::decode(encoded + page.offset, page.length, decoded, page.codec) != 4096)
+                failed();
+            tag = {index + 1, page.version};
+            words_used = true;
+            word_decodes.fetch_add(1, std::memory_order_relaxed);
+        }
+        std::memcpy(&value, decoded + (address & 4095), sizeof value);
+        const auto sequence = entry.sequence.load(std::memory_order_relaxed);
+        entry.sequence.store(sequence + 1, std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_release);
+        entry.address.store(address, std::memory_order_relaxed);
+        entry.version.store(page.version, std::memory_order_relaxed);
+        entry.value.store(value, std::memory_order_relaxed);
+        entry.sequence.store(sequence + 2, std::memory_order_release);
+        word_reads.fetch_add(1, std::memory_order_relaxed);
         read = true;
     }
     packing.store(false, std::memory_order_release);
