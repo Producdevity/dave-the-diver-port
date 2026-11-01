@@ -15,7 +15,10 @@
 #include <cstdio>
 #include <limits>
 #include <pthread.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
 #include <time.h>
+#include <unistd.h>
 #include <atomic>
 
 #include "heap_growth.h"
@@ -191,6 +194,8 @@ static pthread_t worker_thread;
 static bool worker_started;
 static void* cache_worker(void*) {
     pthread_setname_np(pthread_self(), "DaveMetadata");
+    // Unity's main thread is CPU-bound in gameplay; reclamation yields contended cores to it.
+    setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), 5);
     unsigned tick = 0;
     unsigned long available = 0;
     size_t managed_cursor = 0;
