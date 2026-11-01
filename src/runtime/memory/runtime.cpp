@@ -392,6 +392,10 @@ bool loading() {
     return scene.changing || coordinator.loading(current_frame);
 }
 
+unsigned long available_kib() {
+    return available_memory();
+}
+
 bool reclaim_loading() {
     worker_loading.store(true, std::memory_order_release);
     Store::set_refault_pressure(true);
@@ -399,9 +403,13 @@ bool reclaim_loading() {
         return true;
     if (Managed::api<bool (*)()>("il2cpp_gc_is_disabled")() || !ManagedHeap::CollectorHook::allowed())
         return false;
-    backend.grow_managed();
-    backend.repack_metadata();
-    trim_free_heap(available_memory());
+    const auto available = available_memory();
+    const auto reclaim = MemoryCache::loading_reclaim(available);
+    if (reclaim.grow)
+        backend.grow_managed();
+    if (reclaim.repack)
+        backend.repack_metadata();
+    trim_free_heap(available);
     return true;
 }
 } // namespace MemoryRuntime

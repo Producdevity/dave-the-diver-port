@@ -72,6 +72,7 @@ extern "C" void dave_jni_render(ManagedLookup lookup, void (*ready)(unsigned)) {
     };
     NavigationResidency::install(lookup);
     NavigationResidency::memory_checkpoint = MemoryRuntime::reclaim_loading;
+    NavigationResidency::available_kib = MemoryRuntime::available_kib;
     NavigationNativeData::install(lookup);
     NavigationUpdateWindow::install(lookup);
     SceneWindow::after_operation = [] { NavigationResidency::restore(false); };

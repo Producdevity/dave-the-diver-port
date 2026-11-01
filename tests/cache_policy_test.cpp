@@ -199,6 +199,17 @@ static void loading_tail_reclamation() {
     assert(MemoryCache::loading_checkpoint(true, window.active(1030), 159 * 1024));
 }
 
+static void loading_reclaim_headroom() {
+    const auto low = MemoryCache::loading_reclaim(143 * 1024);
+    assert(low.grow && low.repack);
+    const auto middle = MemoryCache::loading_reclaim(144 * 1024);
+    assert(!middle.grow && middle.repack);
+    const auto edge = MemoryCache::loading_reclaim(160 * 1024 - 1);
+    assert(!edge.grow && edge.repack);
+    const auto high = MemoryCache::loading_reclaim(160 * 1024);
+    assert(!high.grow && !high.repack);
+}
+
 static void reset_window() {
     MemoryCache::LoadingWindow window;
     window.observe(true, 1, 1000);
@@ -218,6 +229,7 @@ int main() {
     partial_empty_sweeps();
     partial_sweep_backoff();
     loading_tail_reclamation();
+    loading_reclaim_headroom();
     exhausted_recovery_backoff();
-    std::puts("PASS cache startup, collector ordering, loading growth and bounded pressure recovery");
+    std::puts("PASS cache startup, collector ordering, loading growth, checkpoint headroom and bounded pressure recovery");
 }

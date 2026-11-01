@@ -53,6 +53,15 @@ inline bool loading_checkpoint(bool changing, bool recently_loading, unsigned lo
     return changing || (recently_loading && available < 96UL * 1024);
 }
 
+// Loader checkpoints run before allocation-heavy steps. They grow and repack below the same
+// headroom as the background coordinator; above it they would only stall the loader.
+struct LoadingReclaim {
+    bool grow, repack;
+};
+inline LoadingReclaim loading_reclaim(unsigned long available) {
+    return {available < 144UL * 1024, available < 160UL * 1024};
+}
+
 inline size_t metadata_target(unsigned long available, bool recovering) {
     if (available < 96UL * 1024)
         return 72UL * 1024 * 1024;

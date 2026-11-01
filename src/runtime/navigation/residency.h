@@ -11,6 +11,7 @@ static bool restoring;
 static std::vector<unsigned char> original_archive;
 static thread_local bool replacing;
 inline bool (*memory_checkpoint)();
+inline unsigned long (*available_kib)();
 static void (*original_clear)(void *, void *);
 static void clear(void *self, void *info) {
     original_clear(self, info);
@@ -21,11 +22,17 @@ static void clear(void *self, void *info) {
         fail("navigation old graphs retained");
     auto used = api<size_t (*)()>("il2cpp_gc_get_used_size");
     auto before = used();
-    api<void (*)(int)>("il2cpp_gc_collect")(0);
+    // Retired graphs hold 2-8 MiB; with this much headroom the next ordinary collection takes them
+    // instead of a multi-second full collection at every region change.
+    const auto available = available_kib ? available_kib() : 0;
+    const bool collect = available < 128 * 1024;
+    if (collect)
+        api<void (*)(int)>("il2cpp_gc_collect")(0);
     const auto after = used();
     const bool ready = !memory_checkpoint || memory_checkpoint();
-    std::fprintf(stderr, "Navigation retired graphs collected used_before=%zu used_after=%zu cache_ready=%d\n",
-                 before, after, ready);
+    std::fprintf(stderr,
+                 "Navigation retired graphs collected=%d available_kib=%lu used_before=%zu used_after=%zu cache_ready=%d\n",
+                 collect, available, before, after, ready);
 }
 static bool (*original_open)(void *, void *, void *);
 static void (*original_deserialize)(void *, void *, void *);
