@@ -11,8 +11,28 @@ struct Lease {
 inline bool collect_pending;
 inline bool (*memory_checkpoint)();
 inline std::vector<Lease> leases;
+inline unsigned long (*available_kib)();
+inline bool deferred_logged;
+inline unsigned long available() { return available_kib ? available_kib() : 0; }
 inline void *unbox(void *o) { return AssetLeases::unbox(o); }
 inline bool boolean(void *o) { return *static_cast<bool *>(unbox(o)); }
+// Released terrain sources are freed only by a full collection plus UnloadUnusedAssets, a 4-5 s
+// main-thread pass over the compressed heap on the Miyoo Flip. In gameplay with this much headroom
+// they wait for memory to run lower or for the next scene change, which collects anyway.
+inline constexpr unsigned long defer_minimum_kib = 112UL * 1024;
+inline bool defer_collection(const char *where) {
+    auto loader = SceneWindow::scene_loader();
+    if (!loader || boolean(call(method(klass(loader), "get_IsChangingScene", 0), loader)))
+        return false;
+    const auto value = available();
+    if (value < defer_minimum_kib)
+        return false;
+    if (!deferred_logged)
+        std::fprintf(stderr, "Terrain dependency collection deferred where=%s available_kib=%lu leases=%zu\n", where,
+                     value, leases.size());
+    deferred_logged = true;
+    return true;
+}
 inline void inspect(void *handle, void *bundle_type, void *manager, std::vector<uintptr_t> &bundles,
                     std::vector<void *> &visited, unsigned depth = 0) {
     if (depth > 32 || visited.size() > 2048)
@@ -105,7 +125,7 @@ inline void before_canvas_collection() {
     acquire();
     collect_pending = false;
 }
-inline uintptr_t navigation_collection;
+inline uintptr_t navigation_collection, poll_collection;
 inline bool prepare_navigation() {
     if (navigation_collection) {
         auto operation = SceneObjects::target(navigation_collection);
@@ -115,14 +135,17 @@ inline bool prepare_navigation() {
             return false;
         SceneObjects::release(navigation_collection);
         navigation_collection = 0;
+        std::fprintf(stderr, "Terrain dependency collection complete where=navigation available_kib=%lu\n", available());
         return true;
     }
     if (memory_checkpoint && !memory_checkpoint())
         return false;
     acquire();
-    if (!collect_pending)
+    if (!collect_pending || defer_collection("navigation"))
         return true;
     collect_pending = false;
+    deferred_logged = false;
+    std::fprintf(stderr, "Terrain dependency collection starts where=navigation available_kib=%lu\n", available());
     api<void (*)(int)>("il2cpp_gc_collect")(0);
     navigation_collection = SceneObjects::retain(
         call(method(type("UnityEngine.CoreModule", "UnityEngine", "Resources"), "UnloadUnusedAssets", 0), nullptr));
@@ -161,10 +184,20 @@ inline void poll(unsigned frame) {
             }
         }
     }
-    if (collect_pending) {
+    if (poll_collection && boolean(call(method(klass(SceneObjects::target(poll_collection)), "get_isDone", 0),
+                                        SceneObjects::target(poll_collection)))) {
+        SceneObjects::release(poll_collection);
+        poll_collection = 0;
+        std::fprintf(stderr, "Terrain dependency collection complete frame=%u available_kib=%lu\n", frame, available());
+    }
+    if (collect_pending && !poll_collection && !defer_collection("poll")) {
         collect_pending = false;
+        deferred_logged = false;
+        std::fprintf(stderr, "Terrain dependency collection starts where=poll frame=%u available_kib=%lu leases=%zu\n",
+                     frame, available(), leases.size());
         api<void (*)(int)>("il2cpp_gc_collect")(0);
-        call(method(type("UnityEngine.CoreModule", "UnityEngine", "Resources"), "UnloadUnusedAssets", 0), nullptr);
+        poll_collection = SceneObjects::retain(
+            call(method(type("UnityEngine.CoreModule", "UnityEngine", "Resources"), "UnloadUnusedAssets", 0), nullptr));
     }
     if (leases.empty())
         return;

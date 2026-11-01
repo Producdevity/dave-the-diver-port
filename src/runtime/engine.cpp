@@ -66,6 +66,7 @@ extern "C" void dave_jni_render(ManagedLookup lookup, void (*ready)(unsigned)) {
     InstanceDependencies::install(lookup);
     TerrainDependencies::install();
     TerrainDependencies::memory_checkpoint = MemoryRuntime::reclaim_loading;
+    TerrainDependencies::available_kib = MemoryRuntime::available_kib;
     InstanceDependencies::before_cleanup = MemoryRuntime::reclaim_loading;
     SceneResidency::install(lookup, true);
     SceneWindow::enable();
