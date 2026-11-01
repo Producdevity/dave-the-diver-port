@@ -299,10 +299,7 @@ static void asyncPresentationLoop(AsyncPresentation* p) {
     }
     checkPresentation("presentation thread textures");
     // The render thread copies into these textures from its own context.
-    auto created = gpu.glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
-    gpu.glFlush();
-    gpu.glWaitSync(created, 0, GL_TIMEOUT_IGNORED);
-    gpu.glDeleteSync(created);
+    gpu.glFinish();
     {
         std::lock_guard<std::mutex> lock(p->mutex);
         p->ready = true;
