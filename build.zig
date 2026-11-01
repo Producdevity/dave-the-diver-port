@@ -350,6 +350,7 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(navigation_tests).step);
     const navigation_buffer_tests = b.addTest(.{ .root_source_file = b.path("src/runtime/navigation/buffers.zig"), .target = b.graph.host });
     navigation_buffer_tests.linkLibC();
+    addPageCodecSources(navigation_buffer_tests, false);
     test_step.dependOn(&b.addRunArtifact(navigation_buffer_tests).step);
     const jni_tests = b.addTest(.{ .root_source_file = b.path("tests/jni_test.zig"), .target = b.graph.host });
     jni_tests.root_module.addImport("jni", b.createModule(.{ .root_source_file = b.path("src/runtime/jni.zig") }));
@@ -369,6 +370,7 @@ pub fn build(b: *std.Build) void {
     device_tests.dependOn(&b.addInstallArtifact(native_navigation_tests, .{}).step);
     const native_navigation_buffer_tests = b.addTest(.{ .name = "navigation-buffers-test", .root_source_file = b.path("src/runtime/navigation/buffers.zig"), .target = target, .optimize = .ReleaseSafe });
     native_navigation_buffer_tests.linkLibC();
+    addPageCodecSources(native_navigation_buffer_tests, false);
     device_tests.dependOn(&b.addInstallArtifact(native_navigation_buffer_tests, .{}).step);
     const navigation_lifecycle_tests = b.addExecutable(.{ .name = "navigation-lifecycle-test", .target = target, .optimize = .ReleaseSafe });
     navigation_lifecycle_tests.addCSourceFile(.{ .file = b.path("tests/navigation_lifecycle_test.cpp"), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });

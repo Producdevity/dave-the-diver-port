@@ -1,23 +1,26 @@
 const std = @import("std");
 const a = std.heap.c_allocator;
+// zstd from the page codecs; std.compress.zlib took ~25 ms per graph on the main thread.
+extern fn ZSTD_compressBound(size: usize) usize;
+extern fn ZSTD_compress(dst: [*]u8, capacity: usize, src: [*]const u8, size: usize, level: c_int) usize;
+extern fn ZSTD_decompress(dst: [*]u8, capacity: usize, src: [*]const u8, size: usize) usize;
+extern fn ZSTD_isError(code: usize) c_uint;
 pub export fn dave_buffer_pack(data: [*]const u8, size: usize, result: *?[*]u8, length: *usize) bool {
     result.* = null;
     length.* = 0;
     if (size > 32 * 1024 * 1024) return false;
-    var out = std.ArrayList(u8).init(a);
-    defer out.deinit();
-    var input = std.io.fixedBufferStream(data[0..size]);
-    std.compress.zlib.compress(input.reader(), out.writer(), .{ .level = .fast }) catch return false;
-    const owned = out.toOwnedSlice() catch return false;
+    const scratch = a.alloc(u8, ZSTD_compressBound(size)) catch return false;
+    defer a.free(scratch);
+    const written = ZSTD_compress(scratch.ptr, scratch.len, data, size, 1);
+    if (ZSTD_isError(written) != 0) return false;
+    const owned = a.dupe(u8, scratch[0..written]) catch return false;
     result.* = owned.ptr;
     length.* = owned.len;
     return true;
 }
 pub export fn dave_buffer_unpack(data: [*]const u8, size: usize, result: [*]u8, length: usize) bool {
-    var input = std.io.fixedBufferStream(data[0..size]);
-    var output = std.io.fixedBufferStream(result[0..length]);
-    std.compress.zlib.decompress(input.reader(), output.writer()) catch return false;
-    return output.pos == length and input.pos == size;
+    const written = ZSTD_decompress(result, length, data, size);
+    return ZSTD_isError(written) == 0 and written == length;
 }
 pub export fn dave_buffer_free(data: [*]u8, size: usize) void {
     a.free(data[0..size]);
