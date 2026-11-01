@@ -24,6 +24,7 @@
 #include "ui/mission.h"
 #include "ui/harpoon.h"
 #include "ui/hud_scale.h"
+#include "managed/time_settings.h"
 #include "memory/runtime.h"
 #include "memory/cache_policy.h"
 #include "memory/unity.h"
@@ -128,6 +129,7 @@ extern "C" void dave_jni_render(ManagedLookup lookup, void (*ready)(unsigned)) {
             PauseUI::poll(frame);
             if (frame % 30 == 0) PhoneViewport::poll();
             HudScale::poll(frame);
+            TimeSettings::poll(frame);
         }
         void stop_renderer() {
             MemoryRuntime::shutdown();
