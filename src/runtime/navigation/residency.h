@@ -1,6 +1,7 @@
 #pragma once
 #include "../managed/scene_residency.h"
 #include "types.h"
+#include <chrono>
 #include <cmath>
 extern "C" bool dave_navigation_crop(const unsigned char *, size_t, unsigned, unsigned, bool,
                                      unsigned char **, size_t *);
@@ -96,9 +97,11 @@ static bool open(void *self, void *data, void *info) {
     {
         unsigned char *bytes = nullptr;
         size_t size = 0;
+        const auto started = std::chrono::steady_clock::now();
         if (!dave_navigation_crop(static_cast<unsigned char *>(data) + 32, length(data), bottom,
                                   top, true, &bytes, &size))
             fail("native navigation conversion");
+        const auto cropped = std::chrono::steady_clock::now();
         auto replacement = api<void *(*)(void *, uintptr_t)>("il2cpp_array_new")(
             type("mscorlib", "System", "Byte"), size);
         auto held = SceneObjects::retain(replacement);
@@ -106,8 +109,11 @@ static bool open(void *self, void *data, void *info) {
         dave_navigation_free(bytes, size);
         bool result = original_open(self, replacement, info);
         SceneObjects::release(held);
-        std::fprintf(stderr, "Navigation native cropped original=%zu replacement=%zu opened=%d\n",
-                     size_t(length(data)), size, result);
+        const auto opened = std::chrono::steady_clock::now();
+        std::fprintf(stderr, "Navigation native cropped original=%zu replacement=%zu opened=%d crop_ms=%lld open_ms=%lld\n",
+                     size_t(length(data)), size, result,
+                     static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(cropped - started).count()),
+                     static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(opened - cropped).count()));
         return result;
     }
 }

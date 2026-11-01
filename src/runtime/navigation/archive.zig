@@ -140,29 +140,27 @@ const Archive = struct {
     data: std.ArrayList(u8),
     central: std.ArrayList(u8),
     count: u16 = 0,
-    fn add(self: *Archive, a: Allocator, name: []const u8, data: []const u8) !void {
-        var compressed = std.ArrayList(u8).init(a);
-        defer compressed.deinit();
-        var input = std.io.fixedBufferStream(data);
-        try std.compress.flate.compress(input.reader(), compressed.writer(), .{ .level = .fast });
+    // Stored, not deflated: the A* serializer reads the archive once, right after the crop.
+    fn add(self: *Archive, name: []const u8, data: []const u8) !void {
+        const method: std.zip.CompressionMethod = .store;
         const offset: u32 = @intCast(self.data.items.len);
         const crc = std.hash.Crc32.hash(data);
         var local = std.mem.zeroes(std.zip.LocalFileHeader);
         local.signature = std.zip.local_file_header_sig;
         local.version_needed_to_extract = 20;
-        local.compression_method = .deflate;
+        local.compression_method = method;
         local.crc32 = crc;
-        local.compressed_size = @intCast(compressed.items.len);
+        local.compressed_size = @intCast(data.len);
         local.uncompressed_size = @intCast(data.len);
         local.filename_len = @intCast(name.len);
         try self.data.writer().writeStructEndian(local, .little);
         try self.data.appendSlice(name);
-        try self.data.appendSlice(compressed.items);
+        try self.data.appendSlice(data);
         var central = std.mem.zeroes(std.zip.CentralDirectoryFileHeader);
         central.signature = std.zip.central_file_header_sig;
         central.version_made_by = 20;
         central.version_needed_to_extract = 20;
-        central.compression_method = .deflate;
+        central.compression_method = method;
         central.crc32 = crc;
         central.compressed_size = local.compressed_size;
         central.uncompressed_size = local.uncompressed_size;
@@ -272,7 +270,7 @@ pub fn crop(a: Allocator, source: []const u8, bottom: u32, top: u32, coarse_fine
                 }
             } else return error.UnsupportedEntry;
         } else if (!std.mem.eql(u8, entry.name, "meta.json")) return error.UnsupportedEntry;
-        try archive.add(a, entry.name, output);
+        try archive.add(entry.name, output);
     }
     return archive.finish();
 }
@@ -302,7 +300,7 @@ fn fixture(a: Allocator, fault: FixtureFault) ![]u8 {
             \\{{"nodeSize":1,"useJumpPointSearch":false,"rotation":{{"x":-90,"y":270,"z":{d}}},"unclampedSize":{{"x":2,"y":20}},"center":{{"x":7,"y":-10,"z":3}},"custom":"preserved"}}
         , .{@as(u32, if (fault == .graph_rotation) 0 else 90)});
         defer a.free(json);
-        try archive.add(a, try std.fmt.bufPrint(&name_buf, "graph{d}.json", .{i}), json);
+        try archive.add(try std.fmt.bufPrint(&name_buf, "graph{d}.json", .{i}), json);
         var nodes: [4 + 40 * 22]u8 = undefined;
         std.mem.writeInt(u32, nodes[0..4], if (fault == .node_count) 39 else 40, .little);
         for (0..40) |n| {
@@ -310,18 +308,18 @@ fn fixture(a: Allocator, fault: FixtureFault) ![]u8 {
             for (0..20) |k| nodes[at + k] = @truncate(n * 31 + k * 7 + i);
             std.mem.writeInt(u16, nodes[at..][20..22], 0x2ff, .little);
         }
-        try archive.add(a, try std.fmt.bufPrint(&name_buf, "graph{d}_extra.binary", .{i}), &nodes);
+        try archive.add(try std.fmt.bufPrint(&name_buf, "graph{d}_extra.binary", .{i}), &nodes);
         var refs = [_]u8{255} ** (40 * 4);
         if (fault == .cross_link) refs[0] = 0;
-        try archive.add(a, try std.fmt.bufPrint(&name_buf, "graph{d}_references.binary", .{i}), &refs);
+        try archive.add(try std.fmt.bufPrint(&name_buf, "graph{d}_references.binary", .{i}), &refs);
     }
     var refs: [4 * 241]u8 = undefined;
     std.mem.writeInt(u32, refs[0..4], 240, .little);
     for (0..240) |i| std.mem.writeInt(u32, refs[4 + 4 * i ..][0..4], @intCast(i + 1), .little);
     if (fault == .node_reference) std.mem.writeInt(u32, refs[4..8], 2, .little);
-    try archive.add(a, "graph_references.binary", &refs);
-    try archive.add(a, "node_link2.binary", &.{ 0, 0, 0, 0 });
-    try archive.add(a, if (fault == .duplicate) "node_link2.binary" else "meta.json", "{\"version\":\"fixture\"}");
+    try archive.add("graph_references.binary", &refs);
+    try archive.add("node_link2.binary", &.{ 0, 0, 0, 0 });
+    try archive.add(if (fault == .duplicate) "node_link2.binary" else "meta.json", "{\"version\":\"fixture\"}");
     return archive.finish();
 }
 fn fixtureEntry(a: Allocator, source: []const u8, name: []const u8) ![]u8 {
@@ -493,23 +491,23 @@ test "coarsening an archive halves fine grids, drops an odd top row and keeps ot
             \\{{"nodeSize":{s},"useJumpPointSearch":false,"rotation":{{"x":-90,"y":270,"z":90}},"unclampedSize":{{"x":2,"y":{s}}},"center":{{"x":7,"y":-10,"z":3}}}}
         , .{ if (fine) "0.5" else "1", if (fine) "10.5" else "11" });
         defer a.free(json);
-        try archive.add(a, try std.fmt.bufPrint(&name_buf, "graph{d}.json", .{i}), json);
+        try archive.add(try std.fmt.bufPrint(&name_buf, "graph{d}.json", .{i}), json);
         const nodes = try fineGrid(a, width, depth, null);
         defer a.free(nodes);
-        try archive.add(a, try std.fmt.bufPrint(&name_buf, "graph{d}_extra.binary", .{i}), nodes);
+        try archive.add(try std.fmt.bufPrint(&name_buf, "graph{d}_extra.binary", .{i}), nodes);
         const refs = try a.alloc(u8, 4 * width * depth);
         defer a.free(refs);
         @memset(refs, 255);
-        try archive.add(a, try std.fmt.bufPrint(&name_buf, "graph{d}_references.binary", .{i}), refs);
+        try archive.add(try std.fmt.bufPrint(&name_buf, "graph{d}_references.binary", .{i}), refs);
         total += width * depth;
     }
     const refs = try a.alloc(u8, 4 * (total + 1));
     defer a.free(refs);
     std.mem.writeInt(u32, refs[0..4], @intCast(total), .little);
     for (0..total) |i| std.mem.writeInt(u32, refs[4 + 4 * i ..][0..4], @intCast(i + 1), .little);
-    try archive.add(a, "graph_references.binary", refs);
-    try archive.add(a, "node_link2.binary", &.{ 0, 0, 0, 0 });
-    try archive.add(a, "meta.json", "{}");
+    try archive.add("graph_references.binary", refs);
+    try archive.add("node_link2.binary", &.{ 0, 0, 0, 0 });
+    try archive.add("meta.json", "{}");
     const source = try archive.finish();
     defer a.free(source);
     const result = crop(a, source, 0, 0, true);
