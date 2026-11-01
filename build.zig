@@ -365,6 +365,7 @@ pub fn build(b: *std.Build) void {
 
     const device_tests = b.step("device-tests", "Build native ARM64 runtime tests");
     const native_navigation_tests = b.addTest(.{ .name = "navigation-archive-test", .root_source_file = b.path("src/runtime/navigation/archive.zig"), .target = target, .optimize = .ReleaseSafe });
+    native_navigation_tests.linkLibC();
     device_tests.dependOn(&b.addInstallArtifact(native_navigation_tests, .{}).step);
     const native_navigation_buffer_tests = b.addTest(.{ .name = "navigation-buffers-test", .root_source_file = b.path("src/runtime/navigation/buffers.zig"), .target = target, .optimize = .ReleaseSafe });
     native_navigation_buffer_tests.linkLibC();

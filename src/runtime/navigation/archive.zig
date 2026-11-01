@@ -77,10 +77,60 @@ fn word(comptime T: type, data: []const u8, offset: usize) !T {
     if (offset > data.len or @sizeOf(T) > data.len - offset) return error.Truncated;
     return std.mem.readInt(T, data[offset..][0..@sizeOf(T)], .little);
 }
+// zlib's z_stream on Linux AArch64; the host library inflates the crop's ~10 MiB about 5x faster
+// than std.compress.flate.
+const ZStream = extern struct {
+    next_in: ?[*]const u8 = null,
+    avail_in: c_uint = 0,
+    total_in: c_ulong = 0,
+    next_out: ?[*]u8 = null,
+    avail_out: c_uint = 0,
+    total_out: c_ulong = 0,
+    msg: ?[*:0]const u8 = null,
+    state: ?*anyopaque = null,
+    zalloc: ?*anyopaque = null,
+    zfree: ?*anyopaque = null,
+    @"opaque": ?*anyopaque = null,
+    data_type: c_int = 0,
+    adler: c_ulong = 0,
+    reserved: c_ulong = 0,
+};
+const Zlib = struct {
+    inflateInit2_: *const fn (*ZStream, c_int, [*:0]const u8, c_int) callconv(.c) c_int,
+    inflate: *const fn (*ZStream, c_int) callconv(.c) c_int,
+    inflateEnd: *const fn (*ZStream) callconv(.c) c_int,
+    crc32: *const fn (c_ulong, [*]const u8, c_uint) callconv(.c) c_ulong,
+};
+var zlib: ?Zlib = null;
+var zlib_once = std.once(loadZlib);
+fn loadZlib() void {
+    if (@import("builtin").os.tag != .linux or @import("builtin").cpu.arch != .aarch64) return;
+    var library = std.DynLib.open("libz.so.1") catch return;
+    var result: Zlib = undefined;
+    inline for (.{ "inflateInit2_", "inflate", "inflateEnd", "crc32" }) |name| {
+        @field(result, name) = library.lookup(@TypeOf(@field(result, name)), name) orelse {
+            library.close();
+            return;
+        };
+    }
+    zlib = result;
+}
+fn inflateHost(z: Zlib, entry: Entry, output: []u8) !void {
+    var stream = ZStream{ .next_in = entry.data.ptr, .avail_in = @intCast(entry.data.len), .next_out = output.ptr, .avail_out = @intCast(output.len) };
+    if (z.inflateInit2_(&stream, -15, "1.2.11", @sizeOf(ZStream)) != 0) return error.Inflate;
+    defer _ = z.inflateEnd(&stream);
+    if (z.inflate(&stream, 4) != 1 or stream.total_out != output.len) return error.BadCrc;
+    if (z.crc32(0, output.ptr, @intCast(output.len)) != entry.crc) return error.BadCrc;
+}
 fn unpack(a: Allocator, entry: Entry) ![]u8 {
     if (entry.size > 16 * 1024 * 1024) return error.TooLarge;
     const output = try a.alloc(u8, entry.size);
     errdefer a.free(output);
+    zlib_once.call();
+    if (entry.method == .deflate and entry.size > 0) if (zlib) |z| {
+        try inflateHost(z, entry, output);
+        return output;
+    };
     var input = std.io.fixedBufferStream(entry.data);
     var out = std.io.fixedBufferStream(output);
     const crc = try std.zip.decompress(entry.method, entry.size, input.reader(), out.writer());
@@ -530,4 +580,22 @@ test "coarsening an archive halves fine grids, drops an odd top row and keeps ot
         defer a.free(all);
         try std.testing.expectEqual(@as(u32, 4 * 20 + 2 * 22), try word(u32, all, 0));
     } else |err| return err;
+}
+test "deflated entries inflate and reject a wrong checksum" {
+    const a = std.testing.allocator;
+    var plain: [70000]u8 = undefined;
+    for (&plain, 0..) |*byte, i| byte.* = @truncate(i *% 2654435761 >> 13 ^ i / 7);
+    var packed_bytes = std.ArrayList(u8).init(a);
+    defer packed_bytes.deinit();
+    var input = std.io.fixedBufferStream(&plain);
+    try std.compress.flate.compress(input.reader(), packed_bytes.writer(), .{});
+    const entry = Entry{ .name = "graph0_extra.binary", .data = packed_bytes.items, .size = plain.len, .crc = std.hash.Crc32.hash(&plain), .method = .deflate };
+    const output = try unpack(a, entry);
+    defer a.free(output);
+    try std.testing.expectEqualSlices(u8, &plain, output);
+    if (@import("builtin").os.tag == .linux and @import("builtin").cpu.arch == .aarch64 and @import("builtin").link_libc)
+        try std.testing.expect(zlib != null);
+    var wrong = entry;
+    wrong.crc ^= 1;
+    try std.testing.expectError(error.BadCrc, unpack(a, wrong));
 }
