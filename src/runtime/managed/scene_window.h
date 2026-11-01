@@ -8,6 +8,7 @@ inline bool enabled;
 inline bool (*before_navigation)();
 inline bool (*before_load)();
 inline void (*after_operation)();
+inline void (*on_request)(int, bool);
 inline unsigned cache_seen;
 inline uintptr_t pending;
 inline int pending_id;
@@ -97,6 +98,8 @@ static void start(void* layer, bool load, unsigned frame) {
     call(signature(mono, "StartCoroutine", {"IEnumerator"}), loader, start_args);
     std::fprintf(stderr, "Scene window request id=%d name=%s load=%d frame=%u\n", identity,
                  SceneResidency::text(read(layer, "SceneName")).c_str(), load, frame);
+    if (on_request)
+        on_request(identity, load);
 }
 static void poll(unsigned frame) {
     if (!enabled || !poll_cadence.due(frame, std::chrono::steady_clock::now()))

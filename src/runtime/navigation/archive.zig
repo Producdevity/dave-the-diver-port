@@ -339,6 +339,66 @@ pub export fn dave_navigation_free(data: [*]u8, size: usize) void {
     std.heap.page_allocator.free(data[0..size]);
 }
 
+// One crop prepared on a worker for the region change in flight; the next open takes it only when
+// its window matches, so a stale prediction falls back to the synchronous crop.
+const Prepared = struct {
+    thread: std.Thread,
+    source: []u8,
+    bottom: u32,
+    top: u32,
+    coarse: bool,
+    result: ?[]u8 = null,
+};
+var prepared: ?*Prepared = null;
+fn runPrepared(job: *Prepared) void {
+    // Unity's main thread is CPU-bound in gameplay; the crop yields contended cores to it.
+    _ = std.os.linux.syscall3(.setpriority, 0, 0, 5);
+    job.result = crop(std.heap.page_allocator, job.source, job.bottom, job.top, job.coarse) catch null;
+}
+fn finishPrepared() ?*Prepared {
+    const job = prepared orelse return null;
+    prepared = null;
+    job.thread.join();
+    std.heap.page_allocator.free(job.source);
+    return job;
+}
+pub export fn dave_navigation_crop_begin(source: [*]const u8, size: usize, bottom: u32, top: u32, coarse: bool) bool {
+    dave_navigation_crop_discard();
+    const a = std.heap.page_allocator;
+    const job = a.create(Prepared) catch return false;
+    job.* = .{ .thread = undefined, .source = a.dupe(u8, source[0..size]) catch {
+        a.destroy(job);
+        return false;
+    }, .bottom = bottom, .top = top, .coarse = coarse };
+    job.thread = std.Thread.spawn(.{}, runPrepared, .{job}) catch {
+        a.free(job.source);
+        a.destroy(job);
+        return false;
+    };
+    job.thread.setName("DaveNavigation") catch {};
+    prepared = job;
+    return true;
+}
+pub export fn dave_navigation_crop_take(bottom: u32, top: u32, coarse: bool, output: *?[*]u8, length: *usize) bool {
+    output.* = null;
+    length.* = 0;
+    const job = finishPrepared() orelse return false;
+    defer std.heap.page_allocator.destroy(job);
+    const result = job.result orelse return false;
+    if (job.bottom != bottom or job.top != top or job.coarse != coarse) {
+        std.heap.page_allocator.free(result);
+        return false;
+    }
+    output.* = result.ptr;
+    length.* = result.len;
+    return true;
+}
+pub export fn dave_navigation_crop_discard() void {
+    const job = finishPrepared() orelse return;
+    if (job.result) |result| std.heap.page_allocator.free(result);
+    std.heap.page_allocator.destroy(job);
+}
+
 const FixtureFault = enum { none, graph_rotation, node_count, node_reference, cross_link, duplicate };
 fn fixture(a: Allocator, fault: FixtureFault) ![]u8 {
     var archive = Archive{ .data = std.ArrayList(u8).init(a), .central = std.ArrayList(u8).init(a) };
@@ -598,4 +658,27 @@ test "deflated entries inflate and reject a wrong checksum" {
     var wrong = entry;
     wrong.crc ^= 1;
     try std.testing.expectError(error.BadCrc, unpack(a, wrong));
+}
+
+test "a prepared crop matches the synchronous crop and is taken only for its window" {
+    const a = std.testing.allocator;
+    const source = try fixture(a, .none);
+    defer a.free(source);
+    const expected = try crop(a, source, 5, 0, false);
+    defer a.free(expected);
+    var output: ?[*]u8 = null;
+    var length: usize = 0;
+    try std.testing.expect(!dave_navigation_crop_take(5, 0, false, &output, &length));
+    try std.testing.expect(dave_navigation_crop_begin(source.ptr, source.len, 5, 0, false));
+    try std.testing.expect(dave_navigation_crop_take(5, 0, false, &output, &length));
+    try std.testing.expectEqualSlices(u8, expected, output.?[0..length]);
+    dave_navigation_free(output.?, length);
+    try std.testing.expect(!dave_navigation_crop_take(5, 0, false, &output, &length));
+    try std.testing.expect(dave_navigation_crop_begin(source.ptr, source.len, 5, 0, false));
+    try std.testing.expect(!dave_navigation_crop_take(0, 5, false, &output, &length));
+    try std.testing.expect(output == null and length == 0);
+    try std.testing.expect(dave_navigation_crop_begin(source.ptr, source.len, 5, 0, false));
+    try std.testing.expect(dave_navigation_crop_begin(source.ptr, source.len, 0, 5, false));
+    dave_navigation_crop_discard();
+    try std.testing.expect(!dave_navigation_crop_take(0, 5, false, &output, &length));
 }

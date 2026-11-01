@@ -78,6 +78,7 @@ extern "C" void dave_jni_render(ManagedLookup lookup, void (*ready)(unsigned)) {
     NavigationNativeData::install(lookup);
     NavigationUpdateWindow::install(lookup);
     SceneWindow::after_operation = [] { NavigationResidency::restore(false); };
+    SceneWindow::on_request = NavigationResidency::prepare;
     configureInputRegistry(lookup);
     VolumeRegistry::install(lookup);
     Typography::install(lookup);

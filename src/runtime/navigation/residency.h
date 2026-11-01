@@ -6,6 +6,9 @@
 extern "C" bool dave_navigation_crop(const unsigned char *, size_t, unsigned, unsigned, bool,
                                      unsigned char **, size_t *);
 extern "C" void dave_navigation_free(unsigned char *, size_t);
+extern "C" bool dave_navigation_crop_begin(const unsigned char *, size_t, unsigned, unsigned, bool);
+extern "C" bool dave_navigation_crop_take(unsigned, unsigned, bool, unsigned char **, size_t *);
+extern "C" void dave_navigation_crop_discard();
 namespace NavigationResidency {
 using namespace SceneObjects;
 static bool restoring;
@@ -37,7 +40,8 @@ static void clear(void *self, void *info) {
 }
 static bool (*original_open)(void *, void *, void *);
 static void (*original_deserialize)(void *, void *, void *);
-static bool window(int &bottom, int &top) {
+// changed_id names a layer whose pending load or unload is assumed complete.
+static bool window(int &bottom, int &top, int changed_id = 0, bool changed_loaded = false) {
     if (!SceneResidency::initial_cache)
         return false;
     auto source = SceneObjects::target(SceneResidency::initial_cache);
@@ -61,6 +65,10 @@ static bool window(int &bottom, int &top) {
             layer, field(layer, "IsSceneLoaded"), &loaded);
         api<void (*)(void *, void *, void *)>("il2cpp_field_get_value")(
             layer, field(layer, "PreloadAndNotUnloadable"), &required);
+        int id = 0;
+        api<void (*)(void *, void *, void *)>("il2cpp_field_get_value")(layer, field(layer, "SceneID"), &id);
+        if (changed_id && id == changed_id)
+            loaded = changed_loaded;
         auto high = scalar(layer, "TopYCoord"), low = scalar(layer, "BottomYCoord");
         if (!std::isfinite(high) || !std::isfinite(low) || low > high)
             fail("navigation region bounds");
@@ -71,9 +79,10 @@ static bool window(int &bottom, int &top) {
             keep_bottom = std::min(keep_bottom, low);
             ++retained;
         }
-        std::fprintf(stderr, "Navigation region name=%s top=%g bottom=%g retained=%d\n",
-                     SceneResidency::text(read(layer, "SceneName")).c_str(), high, low,
-                     loaded || required);
+        if (!changed_id)
+            std::fprintf(stderr, "Navigation region name=%s top=%g bottom=%g retained=%d\n",
+                         SceneResidency::text(read(layer, "SceneName")).c_str(), high, low,
+                         loaded || required);
     }
     SceneObjects::release(held);
     if (!retained || retained == count)
@@ -98,8 +107,11 @@ static bool open(void *self, void *data, void *info) {
         unsigned char *bytes = nullptr;
         size_t size = 0;
         const auto started = std::chrono::steady_clock::now();
-        if (!dave_navigation_crop(static_cast<unsigned char *>(data) + 32, length(data), bottom,
-                                  top, true, &bytes, &size))
+        const bool prepared = replacing && dave_navigation_crop_take(bottom, top, true, &bytes, &size);
+        if (!replacing)
+            dave_navigation_crop_discard();
+        if (!prepared && !dave_navigation_crop(static_cast<unsigned char *>(data) + 32, length(data), bottom,
+                                               top, true, &bytes, &size))
             fail("native navigation conversion");
         const auto cropped = std::chrono::steady_clock::now();
         auto replacement = api<void *(*)(void *, uintptr_t)>("il2cpp_array_new")(
@@ -110,8 +122,8 @@ static bool open(void *self, void *data, void *info) {
         bool result = original_open(self, replacement, info);
         SceneObjects::release(held);
         const auto opened = std::chrono::steady_clock::now();
-        std::fprintf(stderr, "Navigation native cropped original=%zu replacement=%zu opened=%d crop_ms=%lld open_ms=%lld\n",
-                     size_t(length(data)), size, result,
+        std::fprintf(stderr, "Navigation native cropped original=%zu replacement=%zu opened=%d prepared=%d crop_ms=%lld open_ms=%lld\n",
+                     size_t(length(data)), size, result, prepared,
                      static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(cropped - started).count()),
                      static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(opened - cropped).count()));
         return result;
@@ -126,6 +138,21 @@ static void deserialize(void *self, void *context, void *info) {
     std::fprintf(stderr, "Navigation graph width=%d depth=%d node=%g center=%g,%g,%g packed=%d\n", width, depth,
                  *reinterpret_cast<float *>(b + 140), *reinterpret_cast<float *>(b + 120),
                  *reinterpret_cast<float *>(b + 124), *reinterpret_cast<float *>(b + 128), packed);
+}
+// The crop inflates ~10 MiB; with less headroom than this it waits for the reload instead of
+// overlapping Unity's region load.
+static constexpr unsigned long prepare_minimum_kib = 160UL * 1024;
+static void prepare(int id, bool load) {
+    if (original_archive.empty() || !available_kib)
+        return;
+    const auto available = available_kib();
+    int bottom = 0, top = 0;
+    if (available >= prepare_minimum_kib)
+        window(bottom, top, id, load);
+    const bool started = available >= prepare_minimum_kib &&
+                         dave_navigation_crop_begin(original_archive.data(), original_archive.size(), bottom, top, true);
+    std::fprintf(stderr, "Navigation crop prepared=%d id=%d load=%d cut_bottom=%d cut_top=%d available_kib=%lu\n",
+                 started, id, load, bottom, top, available);
 }
 static void restore(bool full = true) {
     if (!original_open || restoring)
