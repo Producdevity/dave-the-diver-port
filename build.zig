@@ -524,6 +524,7 @@ pub fn build(b: *std.Build) void {
         .optimize = .ReleaseSafe,
     });
     native_jni_tests.root_module.addImport("jni", b.createModule(.{ .root_source_file = b.path("src/runtime/jni.zig") }));
+    native_jni_tests.linkLibC();
     device_tests.dependOn(&b.addInstallArtifact(native_jni_tests, .{}).step);
     const native_bundle_tests = b.addTest(.{
         .name = "bundle-test",
