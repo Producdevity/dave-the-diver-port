@@ -332,6 +332,7 @@ void install(Managed::Lookup lookup) {
 
 void poll(unsigned frame) {
     current_frame = frame;
+    Collector::release_retained();
     if (frame < 30)
         return;
     static unsigned long available = std::numeric_limits<unsigned long>::max();

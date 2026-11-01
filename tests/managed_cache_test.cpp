@@ -156,6 +156,7 @@ void managed_fixture() {
         assert(decode_count == 16384);
     Collector::event(4);
     assert(callbacks == 3 && Collector::allowed());
+    Collector::release_retained();
     for (const auto& entry : Store::decoded_pages) {
         assert(!entry.address);
         for (char byte : entry.bytes)

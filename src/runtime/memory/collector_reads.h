@@ -47,6 +47,16 @@ template <class Store> struct ReadThroughCollector : ManagedHeap::CollectorHook 
                         &MetadataCompressedCache::count,
                         0};
     }
+    inline static std::atomic<bool> retained{false};
+    static void release_retained() {
+        if (!retained.load(std::memory_order_acquire) || collecting.load(std::memory_order_acquire))
+            return;
+        retained.store(false, std::memory_order_release);
+        if (Store::active.load())
+            Store::clear_cached_words();
+        if (MetadataCompressedCache::active.load())
+            MetadataCompressedCache::clear_cached_words();
+    }
     inline static uint64_t pass_started_ns, pass_decodes, pass_reads, pass_fast, pass_direct;
     inline static size_t pass_cache;
     static void event(unsigned value) {
@@ -64,10 +74,9 @@ template <class Store> struct ReadThroughCollector : ManagedHeap::CollectorHook 
         }
         ManagedHeap::CollectorHook::event(value);
         if (value == 4) {
-            if (Store::active.load())
-                Store::clear_cached_words();
-            if (MetadataCompressedCache::active.load())
-                MetadataCompressedCache::clear_cached_words();
+            // Unity walks object liveness over the same pages right after its collections, in the
+            // same frame; the decoded pages are released by the next frame's release_retained().
+            retained.store(true, std::memory_order_release);
             const auto now = Store::monotonic_ns();
             std::fprintf(stderr,
                          "Collector pass ms=%llu decodes=%llu cached_reads=%llu fast_hits=%llu direct=%llu "
