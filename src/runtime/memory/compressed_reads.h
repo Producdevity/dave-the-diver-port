@@ -8,7 +8,9 @@ namespace CompressedPages {
 // epoch (structural changes) nor the slot's sequence (slot reuse or in-place edits) has moved.
 template <size_t Slots> class ReadSnapshot {
     static constexpr unsigned entries = 512;
-    static_assert(Slots <= 4096);
+    // Entries pack the page number (36 bits), the slot (14 bits) and the low 14 bits of its sequence.
+    static constexpr uint64_t stamp_mask = 0x3fff;
+    static_assert(Slots <= 16384);
     std::atomic<uint64_t> epoch{1}, published{0};
     std::atomic<uint64_t> table[entries]{};
     std::atomic<uint16_t> sequence[Slots]{};
@@ -42,14 +44,15 @@ public:
         const auto entry = table[bucket(page)].load(std::memory_order_acquire);
         if (entry >> 28 != page)
             return false;
-        const unsigned slot = (entry >> 16) & 0xfff;
-        const auto stamp = uint16_t(entry);
-        if (sequence[slot].load(std::memory_order_acquire) != stamp)
+        const unsigned slot = (entry >> 14) & stamp_mask;
+        const auto stamp = entry & stamp_mask;
+        if ((sequence[slot].load(std::memory_order_acquire) & stamp_mask) != stamp)
             return false;
         const auto result =
             __atomic_load_n(reinterpret_cast<const uint64_t*>(base + slot * stride + (address & 4095)), __ATOMIC_RELAXED);
         std::atomic_thread_fence(std::memory_order_acquire);
-        if (epoch.load(std::memory_order_relaxed) != version || sequence[slot].load(std::memory_order_relaxed) != stamp)
+        if (epoch.load(std::memory_order_relaxed) != version ||
+            (sequence[slot].load(std::memory_order_relaxed) & stamp_mask) != stamp)
             return false;
         value = result;
         return true;
@@ -66,7 +69,7 @@ public:
             published.store(version, std::memory_order_release);
         }
         const uint64_t page = address >> 12;
-        table[bucket(page)].store(page << 28 | uint64_t(slot) << 16 | sequence[slot].load(std::memory_order_relaxed),
+        table[bucket(page)].store(page << 28 | uint64_t(slot) << 14 | (sequence[slot].load(std::memory_order_relaxed) & stamp_mask),
                                   std::memory_order_release);
     }
 

@@ -71,7 +71,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         char bytes[4096]{};
     };
     // A collection revisits pages in heap-graph order; a small cache decodes each page many times.
-    static constexpr size_t decoded_capacity = 4096, decoded_slots = 2 * decoded_capacity;
+    static constexpr size_t decoded_capacity = 16384, decoded_slots = 2 * decoded_capacity;
     using DecodedArray = DecodedPage[decoded_capacity];
     static DecodedArray& map_decoded() {
         void* memory = mmap(nullptr, sizeof(DecodedArray), PROT_READ | PROT_WRITE,
@@ -92,7 +92,8 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
     inline static std::atomic<uint64_t> decodes{0};
     // Collections touch runs of adjacent pages; a multiplicative hash keeps probe chains short.
     static unsigned decoded_hash(uintptr_t address) {
-        return static_cast<unsigned>(((address >> 12) * 0x9E3779B97F4A7C15ULL) >> 51) & (decoded_slots - 1);
+        static_assert((decoded_slots & (decoded_slots - 1)) == 0);
+        return static_cast<unsigned>(((address >> 12) * 0x9E3779B97F4A7C15ULL) >> (64 - __builtin_ctzll(decoded_slots)));
     }
     static DecodedPage* find_decoded(uintptr_t address) {
         auto slot = decoded_hash(address);

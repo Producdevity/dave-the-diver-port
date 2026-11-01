@@ -79,11 +79,12 @@ asm(R"ARM(.text
     ldar x4, [x4]
     eor x3, x2, x4, lsr #28
     cbnz x3, .Lmiss_\name
-    ubfx x3, x4, #16, #12
-    and x4, x4, #0xffff
+    ubfx x3, x4, #14, #14
+    and x4, x4, #0x3fff
     ldr x2, [x16, #32]
     add x2, x2, x3, lsl #1
     ldarh w5, [x2]
+    and x5, x5, #0x3fff
     eor x5, x5, x4
     cbnz x5, .Lmiss_\name
     ldr x5, [x16, #40]
@@ -96,6 +97,7 @@ asm(R"ARM(.text
     eor x5, x5, x1
     cbnz x5, .Lslow_\name
     ldrh w5, [x2]
+    and x5, x5, #0x3fff
     eor x5, x5, x4
     cbnz x5, .Lslow_\name
     ldr x5, [x16, #56]

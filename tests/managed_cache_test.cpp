@@ -150,7 +150,10 @@ void managed_fixture() {
     std::printf("Interleaved descriptors: cache_slots=%zu reads=16384 decodes=%llu elapsed_ms=%.3f\n",
                 sizeof(Store::decoded_pages) / sizeof(Store::decoded_pages[0]),
                 (unsigned long long)decode_count, ms);
-    if (sizeof(Store::decoded_pages) / sizeof(Store::decoded_pages[0]) >= 32)
+    const size_t slots = sizeof(Store::decoded_pages) / sizeof(Store::decoded_pages[0]);
+    if (slots >= count)
+        assert(decode_count == 0);
+    else if (slots >= 32)
         assert(decode_count == 32);
     else
         assert(decode_count == 16384);
