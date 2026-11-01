@@ -190,18 +190,19 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
             return false;
         ReadGuard lock;
         const auto block = address & ~uintptr_t(4095);
-        const auto index = lower(block);
+        auto* cached = find_decoded(block);
+        const size_t index = cached && cached->index < count && pages[cached->index].address == block
+                                 ? cached->index
+                                 : lower(block);
         if (index == count || pages[index].address != block || pages[index].state.load() != 1 ||
             pages[index].protection != (PROT_READ | PROT_WRITE) || address - block > 4088)
             return false;
         auto& page = pages[index];
         char decoded[4096], packed[4160], verified[4096];
-        auto* cached = find_decoded(block);
-        // The slot's bytes or the page's version change below.
-        if (cached)
+        if (cached && cached->generation != page.version) {
             read_snapshot.retire(unsigned(cached - decoded_pages));
-        if (cached && cached->generation != page.version)
             cached = nullptr;
+        }
         if (!cached) {
             if (Codec::decode(payload + page.offset, decoded, page.length, 4096, page.codec) != 4096)
                 fail();
@@ -211,12 +212,19 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         std::memcpy(&previous, (cached ? cached->bytes : decoded) + address - block, 8);
         if (previous == value)
             return true;
+        // The slot's bytes or the page's version change below.
+        if (cached)
+            read_snapshot.retire(unsigned(cached - decoded_pages));
         if (!((previous ^ value) & ~uint64_t(1))) {
             const auto word = (address - block) / 8;
             page.tags[word / 64] ^= uint64_t(1) << (word % 64);
             page.cold_checked = false;
-            if (cached)
+            if (cached) {
                 std::memcpy(cached->bytes + address - block, &value, 8);
+                // Liveness marks every object header; keep its page readable without a lock.
+                read_snapshot.publish(address, unsigned(cached - decoded_pages), decoded_pages[0].bytes,
+                                      sizeof(DecodedPage));
+            }
             ++tagged_word_writes;
             return true;
         }
