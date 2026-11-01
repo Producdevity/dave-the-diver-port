@@ -25,6 +25,7 @@
 #include "ui/harpoon.h"
 #include "ui/hud_scale.h"
 #include "managed/time_settings.h"
+#include "managed/spine_visibility.h"
 #include "memory/runtime.h"
 #include "memory/cache_policy.h"
 #include "memory/unity.h"
@@ -92,6 +93,7 @@ extern "C" void dave_jni_render(ManagedLookup lookup, void (*ready)(unsigned)) {
     };
     FishResidency::install(lookup, prepared_root.c_str());
     FishAsyncSpawn::install(lookup);
+    SpineVisibility::install(lookup);
     SceneEffects::install(lookup, prepared_root.c_str());
     RestaurantUI::install(lookup);
     MissionUI::install(lookup);
