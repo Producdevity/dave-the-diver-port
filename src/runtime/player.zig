@@ -80,6 +80,9 @@ pub fn run(data_directory: []const u8) !void {
     const assets = try std.fs.path.joinZ(allocator, &.{ data_directory, "assets" });
     defer allocator.free(assets);
     if (c.setenv("DAVE_ASSET_ROOT", assets, 1) != 0) return error.AssetEnvironment;
+    // Mono's managed collator made Unity's startup input binding resolution freeze for ~11 s on
+    // Cortex-A55 cores; IL2CPP's native comparison is ordinal with case folding.
+    if (c.setenv("MONO_DISABLE_MANAGED_COLLATION", "yes", 0) != 0) return error.CollationEnvironment;
     const set = try dl.libraries.Set.create(allocator, .{ .lookup = lookup }, &.{ "libc.so", "libm.so", "libdl.so", "liblog.so", "libandroid.so", "libz.so", "libEGL.so", "libGLESv2.so", "libmediandk.so" });
     for ([_][]const u8{ "libmain.so", "libil2cpp.so", "libunity.so" }) |name| {
         const path = try std.fs.path.join(allocator, &.{ library_directory, name });
