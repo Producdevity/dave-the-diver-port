@@ -72,8 +72,8 @@ asm(R"ARM(.text
     movk x3, #0x79b9, lsl #32
     movk x3, #0x9e37, lsl #48
     mul x3, x2, x3
-    lsr x3, x3, #55
-    and x3, x3, #511
+    lsr x3, x3, #52
+    and x3, x3, #4095
     ldr x4, [x16, #24]
     add x4, x4, x3, lsl #3
     ldar x4, [x4]

@@ -28,6 +28,7 @@ template <class Store> struct ReadThroughCollector : ManagedHeap::CollectorHook 
         return value;
     }
     static void configure_fast_path() {
+        static_assert(decltype(Store::read_snapshot)::table_entries == 4096, "collector_loads.h hashes 4096 entries");
         const auto layout = Store::read_snapshot.layout();
         dave_gc_fast = {&collecting,
                         layout.epoch,

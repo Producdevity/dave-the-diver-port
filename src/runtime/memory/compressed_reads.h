@@ -7,7 +7,7 @@ namespace CompressedPages {
 // Lock-free cached reads. Entries point at decoded slots and stay valid while neither the store
 // epoch (structural changes) nor the slot's sequence (slot reuse or in-place edits) has moved.
 template <size_t Slots> class ReadSnapshot {
-    static constexpr unsigned entries = 512;
+    static constexpr unsigned entries = 4096;
     // Entries pack the page number (36 bits), the slot (14 bits) and the low 14 bits of its sequence.
     static constexpr uint64_t stamp_mask = 0x3fff;
     static_assert(Slots <= 16384);
@@ -17,7 +17,7 @@ template <size_t Slots> class ReadSnapshot {
     const char* base{};
     size_t stride{};
 
-    static unsigned bucket(uint64_t page) { return unsigned((page * 0x9E3779B97F4A7C15ULL) >> 55) & (entries - 1); }
+    static unsigned bucket(uint64_t page) { return unsigned((page * 0x9E3779B97F4A7C15ULL) >> 52) & (entries - 1); }
 
 public:
     static_assert(std::atomic<uint64_t>::is_always_lock_free && std::atomic<uint16_t>::is_always_lock_free);
