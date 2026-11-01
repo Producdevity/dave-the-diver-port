@@ -7,7 +7,22 @@
 #include <cstdlib>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <atomic>
+#include <cstddef>
 extern "C" {
+// Lock-free snapshot hit path of ReadSnapshot::read() for the collector loads; misses, unaligned
+// words and an unconfigured descriptor take the register-preserving C++ path.
+struct DaveGcFast {
+    const std::atomic<bool>* collecting;
+    const std::atomic<uint64_t>* epoch;
+    const std::atomic<uint64_t>* published;
+    const std::atomic<uint64_t>* table;
+    const std::atomic<uint16_t>* sequence;
+    const char* base;
+    uint64_t stride;
+    uint64_t hits;
+};
+__attribute__((visibility("hidden"))) DaveGcFast dave_gc_fast{};
 __attribute__((visibility("hidden"))) uintptr_t dave_gc_load_return = 0, dave_gc_scan_return = 0,
                                                 dave_gc_descriptor_return = 0,
                                                 dave_metadata_compare_return = 0;
@@ -18,11 +33,83 @@ void dave_gc_scan_trampoline();
 void dave_gc_descriptor_trampoline();
 void dave_metadata_compare_trampoline();
 }
+static_assert(offsetof(DaveGcFast, epoch) == 8 && offsetof(DaveGcFast, table) == 24 &&
+              offsetof(DaveGcFast, base) == 40 && offsetof(DaveGcFast, hits) == 56);
 asm(R"ARM(.text
+.macro DAVE_GC_FAST name, address, target, resume
+    stp x0, x1, [sp, #-48]!
+    stp x2, x3, [sp, #16]
+    stp x4, x5, [sp, #32]
+    adrp x16, dave_gc_fast
+    add x16, x16, :lo12:dave_gc_fast
+    ldr x0, [x16, #0]
+    cbz x0, .Lslow_\name
+    ldarb w0, [x0]
+    cbz w0, .Lplain_\name
+    and x1, \address, #7
+    cbnz x1, .Lslow_\name
+    ldr x0, [x16, #8]
+    ldar x1, [x0]
+    ldr x2, [x16, #16]
+    ldar x2, [x2]
+    eor x2, x2, x1
+    cbnz x2, .Lslow_\name
+    lsr x2, \address, #12
+    movz x3, #0x7c15
+    movk x3, #0x7f4a, lsl #16
+    movk x3, #0x79b9, lsl #32
+    movk x3, #0x9e37, lsl #48
+    mul x3, x2, x3
+    lsr x3, x3, #55
+    and x3, x3, #511
+    ldr x4, [x16, #24]
+    add x4, x4, x3, lsl #3
+    ldar x4, [x4]
+    eor x3, x2, x4, lsr #28
+    cbnz x3, .Lslow_\name
+    ubfx x3, x4, #16, #12
+    and x4, x4, #0xffff
+    ldr x2, [x16, #32]
+    add x2, x2, x3, lsl #1
+    ldarh w5, [x2]
+    eor x5, x5, x4
+    cbnz x5, .Lslow_\name
+    ldr x5, [x16, #40]
+    ldr x17, [x16, #48]
+    madd x5, x3, x17, x5
+    and x17, \address, #4095
+    ldr x17, [x5, x17]
+    dmb ishld
+    ldr x5, [x0]
+    eor x5, x5, x1
+    cbnz x5, .Lslow_\name
+    ldrh w5, [x2]
+    eor x5, x5, x4
+    cbnz x5, .Lslow_\name
+    ldr x5, [x16, #56]
+    add x5, x5, #1
+    str x5, [x16, #56]
+    b .Lvalue_\name
+.Lplain_\name:
+    ldr x17, [\address]
+.Lvalue_\name:
+    ldp x4, x5, [sp, #32]
+    ldp x2, x3, [sp, #16]
+    ldp x0, x1, [sp], #48
+    mov \target, x17
+    adrp x16, \resume
+    ldr x16, [x16, :lo12:\resume]
+    br x16
+.Lslow_\name:
+    ldp x4, x5, [sp, #32]
+    ldp x2, x3, [sp, #16]
+    ldp x0, x1, [sp], #48
+.endm
 .global dave_gc_load_trampoline
 .hidden dave_gc_load_trampoline
 .type dave_gc_load_trampoline, %function
 dave_gc_load_trampoline:
+DAVE_GC_FAST load, x23, x10, dave_gc_load_return
 sub sp, sp, #688
 stp x0, x1, [sp, #0]
 stp x2, x3, [sp, #16]
@@ -161,6 +248,7 @@ br x16
 .hidden dave_gc_scan_trampoline
 .type dave_gc_scan_trampoline, %function
 dave_gc_scan_trampoline:
+DAVE_GC_FAST scan, x23, x24, dave_gc_scan_return
 sub sp, sp, #688
 stp x0, x1, [sp, #0]
 stp x2, x3, [sp, #16]
@@ -231,6 +319,7 @@ br x16
 .hidden dave_gc_descriptor_trampoline
 .type dave_gc_descriptor_trampoline, %function
 dave_gc_descriptor_trampoline:
+DAVE_GC_FAST descriptor, x8, x8, dave_gc_descriptor_return
 sub sp, sp, #688
 stp x0, x1, [sp, #0]
 stp x2, x3, [sp, #16]

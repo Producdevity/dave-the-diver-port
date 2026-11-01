@@ -27,7 +27,13 @@ template <class Store> struct ReadThroughCollector : ManagedHeap::CollectorHook 
         asm volatile("ldr %0, [%1]" : "=r"(value) : "r"(address) : "memory");
         return value;
     }
-    inline static uint64_t pass_started_ns, pass_decodes, pass_reads;
+    static void configure_fast_path() {
+        const auto layout = Store::read_snapshot.layout();
+        dave_gc_fast = {&collecting, layout.epoch, layout.published, layout.table, layout.sequence,
+                        Store::decoded_pages[0].bytes, sizeof(typename Store::DecodedPage), 0};
+    }
+    inline static uint64_t pass_started_ns, pass_decodes, pass_reads, pass_fast;
+    inline static size_t pass_cache;
     static void event(unsigned value) {
         if (value == 0) {
             if (Store::active.load())
@@ -37,6 +43,8 @@ template <class Store> struct ReadThroughCollector : ManagedHeap::CollectorHook 
             pass_started_ns = Store::monotonic_ns();
             pass_decodes = Store::decodes.load(std::memory_order_relaxed);
             pass_reads = reads.load(std::memory_order_relaxed);
+            pass_fast = dave_gc_fast.hits;
+            pass_cache = Store::pass_limit;
         }
         ManagedHeap::CollectorHook::event(value);
         if (value == 4) {
@@ -44,10 +52,16 @@ template <class Store> struct ReadThroughCollector : ManagedHeap::CollectorHook 
                 Store::clear_cached_words();
             if (MetadataCompressedCache::active.load())
                 MetadataCompressedCache::clear_cached_words();
-            std::fprintf(stderr, "Collector pass ms=%llu decodes=%llu cached_reads=%llu\n",
-                         static_cast<unsigned long long>((Store::monotonic_ns() - pass_started_ns) / 1000000),
+            const auto now = Store::monotonic_ns();
+            std::fprintf(stderr,
+                         "Collector pass ms=%llu decodes=%llu cached_reads=%llu fast_hits=%llu cache_pages=%zu "
+                         "at=%llu.%03llu\n",
+                         static_cast<unsigned long long>((now - pass_started_ns) / 1000000),
                          static_cast<unsigned long long>(Store::decodes.load(std::memory_order_relaxed) - pass_decodes),
-                         static_cast<unsigned long long>(reads.load(std::memory_order_relaxed) - pass_reads));
+                         static_cast<unsigned long long>(reads.load(std::memory_order_relaxed) - pass_reads),
+                         static_cast<unsigned long long>(dave_gc_fast.hits - pass_fast), pass_cache,
+                         static_cast<unsigned long long>(now / 1000000000),
+                         static_cast<unsigned long long>(now / 1000000 % 1000));
         }
     }
     static bool install(uintptr_t module, Restore restore_pages) {
@@ -65,6 +79,7 @@ template <class Store> struct ReadThroughCollector : ManagedHeap::CollectorHook 
         if (*slot != ManagedHeap::CollectorHook::event)
             return false;
         *slot = event;
+        configure_fast_path();
         CollectorLoadHooks::install(module + 0x5c42bb8, module + 0x5c42c0c, read_word,
                                     CollectorLoadHooks::reserved_gap(module), module + 0x5c42bc8,
                                     module + 0x5bf00a8, read_comparison);

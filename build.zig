@@ -47,7 +47,7 @@ pub fn build(b: *std.Build) void {
         metadata_cache_tests.linkSystemLibrary("pthread");
         codec_test_step.dependOn(&b.addInstallArtifact(metadata_cache_tests, .{}).step);
     }
-    inline for (.{ "managed-cache-test", "metadata-loads-test", "type-queries-test" }, .{ "tests/managed_cache_test.cpp", "tests/metadata_loads_test.cpp", "tests/type_queries_test.cpp" }) |name, file| {
+    inline for (.{ "managed-cache-test", "metadata-loads-test", "type-queries-test", "collector-fast-test" }, .{ "tests/managed_cache_test.cpp", "tests/metadata_loads_test.cpp", "tests/type_queries_test.cpp", "tests/collector_fast_test.cpp" }) |name, file| {
         const executable = b.addExecutable(.{ .name = name, .target = target, .optimize = .ReleaseSafe });
         executable.addCSourceFile(.{ .file = b.path(file), .flags = &.{ "-std=c++17", "-O2", "-UNDEBUG", "-fno-sanitize=undefined" } });
         addPageCodecSources(executable, true);

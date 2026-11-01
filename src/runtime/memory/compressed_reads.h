@@ -70,6 +70,16 @@ public:
                                   std::memory_order_release);
     }
 
+    // Addresses read by the collector load trampolines' lock-free hit path, which repeats read().
+    struct Layout {
+        const std::atomic<uint64_t>* epoch;
+        const std::atomic<uint64_t>* published;
+        const std::atomic<uint64_t>* table;
+        const std::atomic<uint16_t>* sequence;
+    };
+    static constexpr unsigned table_entries = entries;
+    Layout layout() const { return {&epoch, &published, table, sequence}; }
+
     void clear() {
         published.store(0, std::memory_order_release);
         for (auto& entry : table)
