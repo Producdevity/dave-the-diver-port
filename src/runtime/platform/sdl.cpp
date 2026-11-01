@@ -51,6 +51,8 @@ static EGLSurface directSurfaceToken() { return reinterpret_cast<EGLSurface>(&di
 static EGLSurface nativeSurface(EGLSurface target) {
     return target == directSurfaceToken() ? surface : target;
 }
+extern "C" void dave_frame_presented();
+extern "C" void dave_frame_swap_begin(int interval);
 static int guest_width = 0, guest_height = 0, guest_interval = 1;
 static EGLint guest_colorspace = EGL_GL_COLORSPACE_LINEAR_KHR;
 
@@ -320,6 +322,7 @@ static EGLBoolean swapBuffers(EGLDisplay d, EGLSurface s) {
             if (host_SDL_GL_SetSwapInterval(guest_interval)) fail("direct swap interval");
             direct_interval = guest_interval;
         }
+        dave_frame_swap_begin(guest_interval);
         auto swap_window = reinterpret_cast<int (*)(SDL_Window*)>(dlsym(sdl, "SDL_GL_SwapWindowWithResult"));
         if (swap_window) {
             if (swap_window(window)) fail("direct SDL swap");
@@ -335,10 +338,13 @@ static EGLBoolean swapBuffers(EGLDisplay d, EGLSurface s) {
             surface = current_surface;
         }
         ++presented_frames;
+        dave_frame_presented();
         if (++direct_frames <= 3) std::fprintf(stderr, "Presented direct guest swap=%zu encoding=%x SDL=%p current=%p context=%p\n", direct_frames, framebuffer_encoding, surface, native<decltype(&eglGetCurrentSurface)>("eglGetCurrentSurface")(EGL_DRAW), native<decltype(&eglGetCurrentContext)>("eglGetCurrentContext")());
         return EGL_TRUE;
     }
-    return presentSurface(s, guest_width, guest_height, guest_colorspace == EGL_GL_COLORSPACE_SRGB_KHR, guest_interval, true) ? EGL_TRUE : EGL_FALSE;
+    const auto presented = presentSurface(s, guest_width, guest_height, guest_colorspace == EGL_GL_COLORSPACE_SRGB_KHR, guest_interval, true);
+    if (presented) dave_frame_presented();
+    return presented ? EGL_TRUE : EGL_FALSE;
 }
 static EGLBoolean swapInterval(EGLDisplay d, EGLint interval) {
     std::lock_guard<std::mutex> lock(surface_mutex);

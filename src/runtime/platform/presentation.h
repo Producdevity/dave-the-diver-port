@@ -206,6 +206,7 @@ static bool presentSurface(EGLSurface guest_surface, int width, int height, bool
             if (host_SDL_GL_SetSwapInterval(interval)) fail("presentation swap interval");
             presenter.interval = interval;
         }
+        dave_frame_swap_begin(interval);
         auto swap_window = reinterpret_cast<int (*)(SDL_Window*)>(dlsym(sdl, "SDL_GL_SwapWindowWithResult"));
         if (swap_window) {
             if (swap_window(window)) fail("SDL_GL_SwapWindowWithResult");
