@@ -368,6 +368,9 @@ pub fn build(b: *std.Build) void {
     const native_navigation_tests = b.addTest(.{ .name = "navigation-archive-test", .root_source_file = b.path("src/runtime/navigation/archive.zig"), .target = target, .optimize = .ReleaseSafe });
     native_navigation_tests.linkLibC();
     device_tests.dependOn(&b.addInstallArtifact(native_navigation_tests, .{}).step);
+    const depth_clear_tests = b.addTest(.{ .name = "depth-clear-test", .root_source_file = b.path("src/runtime/graphics/depth_clear.zig"), .target = target, .optimize = .ReleaseSafe });
+    depth_clear_tests.linkLibC();
+    device_tests.dependOn(&b.addInstallArtifact(depth_clear_tests, .{}).step);
     const native_navigation_buffer_tests = b.addTest(.{ .name = "navigation-buffers-test", .root_source_file = b.path("src/runtime/navigation/buffers.zig"), .target = target, .optimize = .ReleaseSafe });
     native_navigation_buffer_tests.linkLibC();
     addPageCodecSources(native_navigation_buffer_tests, false);

@@ -526,6 +526,7 @@ extern "C" void dave_graphics_shutdown() {
 }
 extern "C" void* dave_texture_cache_lookup(const char* name, void* real, void* (*resolve)(const char*));
 extern "C" void* dave_render_target_lookup(const char* name, void* real, void* (*resolve)(const char*));
+extern "C" void* dave_depth_clear_lookup(const char* name, void* real, void* (*resolve)(const char*));
 static void* resolveGL(const char* name) { return reinterpret_cast<void*>(host_SDL_GL_GetProcAddress(name)); }
 extern "C" void* dave_graphics_lookup(const char* name) {
     if (!name) return nullptr;
@@ -545,7 +546,8 @@ extern "C" void* dave_graphics_lookup(const char* name) {
     if (!std::strncmp(name, "gl", 2)) {
         void* address = reinterpret_cast<void*>(host_SDL_GL_GetProcAddress(name));
         if (auto initialized = dave_render_target_lookup(name, address, resolveGL)) address = initialized;
-        if (auto cached = dave_texture_cache_lookup(name, address, resolveGL)) return cached;
+        if (auto cached = dave_texture_cache_lookup(name, address, resolveGL)) address = cached;
+        if (auto elided = dave_depth_clear_lookup(name, address, resolveGL)) return elided;
         return address;
     }
     return nullptr;
