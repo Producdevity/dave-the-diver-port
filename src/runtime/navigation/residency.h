@@ -39,9 +39,16 @@ static void clear(void *self, void *info) {
                  collect, available, before, after, ready);
 }
 static bool (*original_open)(void *, void *, void *);
+// Cuts of the graphs currently loaded. A window that cuts at least as much is already covered by
+// them, so its reload would only drop graphs the dive may still return to.
+static bool applied_valid;
+static int applied_bottom, applied_top;
+static bool covered(int bottom, int top) { return applied_valid && bottom >= applied_bottom && top >= applied_top; }
 static void (*original_deserialize)(void *, void *, void *);
-// changed_id names a layer whose pending load or unload is assumed complete.
-static bool window(int &bottom, int &top, int changed_id = 0, bool changed_loaded = false) {
+// changed_id names a layer whose pending load or unload is assumed complete. With predict and a
+// single resident region the window also keeps the region below it: a dive descends into it next,
+// and the graphs are then already in place at that crossing instead of being rebuilt.
+static bool window(int &bottom, int &top, int changed_id = 0, bool changed_loaded = false, bool predict = false) {
     if (!SceneResidency::initial_cache)
         return false;
     auto source = SceneObjects::target(SceneResidency::initial_cache);
@@ -51,6 +58,7 @@ static bool window(int &bottom, int &top, int changed_id = 0, bool changed_loade
     float full_top = -INFINITY, full_bottom = INFINITY, keep_top = -INFINITY,
           keep_bottom = INFINITY;
     int retained = 0;
+    std::vector<std::pair<float, float>> others;
     auto scalar = [](void *object, const char *name) {
         float result = 0;
         api<void (*)(void *, void *, void *)>("il2cpp_field_get_value")(object, field(object, name),
@@ -78,6 +86,8 @@ static bool window(int &bottom, int &top, int changed_id = 0, bool changed_loade
             keep_top = std::max(keep_top, high);
             keep_bottom = std::min(keep_bottom, low);
             ++retained;
+        } else {
+            others.push_back({high, low});
         }
         if (!changed_id)
             std::fprintf(stderr, "Navigation region name=%s top=%g bottom=%g retained=%d\n",
@@ -87,19 +97,27 @@ static bool window(int &bottom, int &top, int changed_id = 0, bool changed_loade
     SceneObjects::release(held);
     if (!retained || retained == count)
         return false;
+    if (predict && retained == 1)
+        for (auto [high, low] : others)
+            if (std::fabs(high - keep_bottom) < 1.f) {
+                keep_bottom = std::min(keep_bottom, low);
+                break;
+            }
     top = std::max(0, int(std::floor((full_top - keep_top - 10.f) / 5.f)) * 5);
     bottom = std::max(0, int(std::floor((keep_bottom - full_bottom - 10.f) / 5.f)) * 5);
     return top || bottom;
 }
 static bool open(void *self, void *data, void *info) {
-    if (restoring)
+    if (restoring) {
+        applied_valid = false;
         return original_open(self, data, info);
+    }
     if (!replacing) {
         auto bytes = static_cast<unsigned char *>(data) + 32;
         original_archive.assign(bytes, bytes + length(data));
     }
     int bottom = 0, top = 0;
-    bool bounded = window(bottom, top);
+    bool bounded = window(bottom, top, 0, false, true);
     std::fprintf(stderr, "Navigation archive bytes=%zu bounded=%d cut_bottom=%d cut_top=%d\n",
                  size_t(length(data)), bounded, bottom, top);
     // The four 0.5 m grids hold most nodes; loading them at 1 m quarters the GridNode objects.
@@ -121,6 +139,9 @@ static bool open(void *self, void *data, void *info) {
         dave_navigation_free(bytes, size);
         bool result = original_open(self, replacement, info);
         SceneObjects::release(held);
+        applied_valid = result;
+        applied_bottom = bottom;
+        applied_top = top;
         const auto opened = std::chrono::steady_clock::now();
         std::fprintf(stderr, "Navigation native cropped original=%zu replacement=%zu opened=%d prepared=%d crop_ms=%lld open_ms=%lld\n",
                      size_t(length(data)), size, result, prepared,
@@ -147,8 +168,14 @@ static void prepare(int id, bool load) {
         return;
     const auto available = available_kib();
     int bottom = 0, top = 0;
-    if (available >= prepare_minimum_kib)
+    if (available >= prepare_minimum_kib) {
         window(bottom, top, id, load);
+        if (covered(bottom, top)) {
+            std::fprintf(stderr, "Navigation crop covered id=%d load=%d\n", id, load);
+            return;
+        }
+        window(bottom, top, id, load, true);
+    }
     const bool started = available >= prepare_minimum_kib &&
                          dave_navigation_crop_begin(original_archive.data(), original_archive.size(), bottom, top, true);
     std::fprintf(stderr, "Navigation crop prepared=%d id=%d load=%d cut_bottom=%d cut_top=%d available_kib=%lu\n",
@@ -157,6 +184,16 @@ static void prepare(int id, bool load) {
 static void restore(bool full = true) {
     if (!original_open || restoring)
         fail("navigation restore scope");
+    if (!full && applied_valid) {
+        int bottom = 0, top = 0;
+        window(bottom, top);
+        if (covered(bottom, top)) {
+            dave_navigation_crop_discard();
+            std::fprintf(stderr, "Navigation reload skipped covered cut_bottom=%d/%d cut_top=%d/%d\n", bottom, applied_bottom,
+                         top, applied_top);
+            return;
+        }
+    }
     void *data = nullptr;
     uintptr_t held = 0;
     {
