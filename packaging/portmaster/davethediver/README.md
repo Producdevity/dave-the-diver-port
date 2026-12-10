@@ -1,18 +1,24 @@
 # DAVE THE DIVER
 
-Under development; stable 30 FPS and full gameplay coverage remain unverified.
+Runs the Android version of DAVE THE DIVER natively. This is an unfinished pre-release.
 
-Place the complete Android 1.0.41 ARM64 APK set in `davethediver/apk`. Keep the
-original APK names and files after setup; Android services still read them.
-Setup needs about 4 GB of additional storage and runs through PortMaster's
-patcher. Interrupted preparation can be retried. Game files are not included. Saves belong in
-`davethediver/savedata`.
+## Game files
+
+You need the complete APK set of Android version 1.0.41 (nine files). Other versions don't work. Copy all of them to `davethediver/apk` and don't rename them. Keep them there after setup, the game still reads from them.
+
+The first launch prepares the game and needs about 4 GB of extra space. If it fails, check `setup.log`.
+
+How to copy the APKs from your phone: https://github.com/Producdevity/dave-the-diver-port#install
+
+Saves are in `davethediver/savedata`.
+
+## Tested on
 
 | Firmware | Device | Status |
 | --- | --- | --- |
-| Spruce 4.3.4 | Miyoo Flip, 640×480 | Title and intro rendered in development; gameplay untested |
-| ROCKNIX | — | Untested |
-| muOS | — | Untested |
-| dArkOS | — | Untested |
-| KNULLI | RG40XX-H, 640×480 | Underwater tutorial and movement verified; about 23 FPS |
-| AmberELEC | — | Untested |
+| Spruce | Miyoo Flip | Playable, 18 to 30 FPS |
+| KNULLI | RG40XX-H | Playable, 18 to 27 FPS, long loading times |
+| AmberELEC | R36S | Reaches the title screen |
+| muOS | | Not tested |
+| ROCKNIX | | Not tested |
+| dArkOS | | Not tested |
