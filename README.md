@@ -4,7 +4,7 @@ Runs the Android version of DAVE THE DIVER natively on Linux ARM64 handhelds thr
 
 **This is not finished.** You can dive, catch fish and run the restaurant, but it's slow in places and it only works with one version of the game. I don't have the time to continue working on it right now, so the source is here for anyone who wants to pick it up.
 
-No game files are included. You need your own copy of the Android game.
+No game files are included. You need your own copy of the Android game, which is a one-time purchase on Google Play.
 
 <p align="center">
 <img src="docs/images/boat.png" alt="The boat on a Miyoo Flip" width="270">
@@ -15,8 +15,7 @@ No game files are included. You need your own copy of the Android game.
 ## Read this first
 
 - **Only Android version 1.0.41 (version code 171) works.** Setup refuses every other version. Google Play was already on 1.0.49 when I wrote this (December 2026), so a fresh install from the Play Store will not work. You need a phone that still has 1.0.41 on it.
-- **The Android game is a free trial with a one-time purchase.** The port has no Google Play billing and doesn't touch the game's ownership check, so expect it to behave like the trial, even if you bought the game. I haven't played past the early game.
-- Cloud saves, achievements and the store don't work. Video playback isn't finished.
+- Achievements and the in-game store don't work. Video playback isn't finished. I haven't played past the early game.
 
 ## How it runs
 
