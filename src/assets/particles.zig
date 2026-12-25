@@ -12,7 +12,7 @@ fn word(comptime offset: usize, comptime before: u32, comptime after: u32) bundl
     };
 }
 
-// Finite UI bursts retain headroom above their maximum emission count.
+// Finite UI bursts keep headroom above their maximum emission count.
 pub const changes = [_]bundle.Change{
     word(1173008, 1000, 200),
     word(1223008, 1000, 64),

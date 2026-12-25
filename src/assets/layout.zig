@@ -125,7 +125,7 @@ pub const phone_hash = hash: {
     _ = std.fmt.hexToBytes(&bytes, "074b9c653c6f47e9a0543df15b000e1056fd0fec29ed9b68e77e6a8bf5e3fcf1") catch unreachable;
     break :hash bytes;
 };
-// The shared app cell uses the existing Roboto preset and its language overrides.
+// Uses the existing Roboto preset and its language overrides.
 pub const phone_changes = [_]bundle.Change{
     word(245608, 0x3f4ccccd, 0x3f666666),
     word(245612, 0x3f19999a, 0x3f800000),
@@ -303,7 +303,7 @@ fn number(comptime offset: u64, comptime before: f32, comptime after: f32) bundl
     return word(offset, @bitCast(before), @bitCast(after));
 }
 
-// Android 1.0.41 results prefab: readable record labels and a two-line ingredients heading.
+// Record labels and a two-line ingredients heading in the Android 1.0.41 results prefab.
 pub const results_changes = [_]bundle.Change{
     number(733844, 16.0, 24.0),
     number(733848, 16.0, 24.0),

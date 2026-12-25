@@ -11,8 +11,8 @@ extern fn dave_texture_codec_finish(codec: *anyopaque) void;
 const partial = format.directory ++ ".partial";
 const queue_capacity = 4;
 
-/// Controller glyph atlases (Xbox, PlayStation, Switch): 100-texel glyphs drawn at 9-23 px without mipmaps,
-/// so they are stored at quarter resolution to keep bilinear minification near 1-2x.
+/// Controller glyph atlases (Xbox, PlayStation, Switch): 100-texel glyphs drawn at 9-23 px without
+/// mipmaps, which bilinear filtering only handles well at quarter resolution.
 pub const quarter_hashes = [_]u64{ 0xe9b46eb33933db6f, 0x96cbc14fc798c408, 0x95cffa6cd99e9443 };
 
 fn indexPresent(directory: std.fs.Dir, name: []const u8, magic: *const [8]u8) bool {
@@ -30,8 +30,6 @@ pub fn present(directory: std.fs.Dir) bool {
         indexPresent(directory, format.quarter_index_name, format.quarter_magic);
 }
 
-/// Writes half-resolution copies of the recipe's bilinear ASTC textures found unchanged under `source`,
-/// then quarter-resolution copies of the controller glyph atlases.
 pub fn prepare(allocator: std.mem.Allocator, source: std.fs.Dir, output: std.fs.Dir) !void {
     if (!indexPresent(output, format.index_name, format.magic)) try prepareHalf(allocator, source, output);
     if (!indexPresent(output, format.quarter_index_name, format.quarter_magic)) try prepareQuarter(allocator, source, output);
@@ -76,7 +74,7 @@ fn prepareQuarter(allocator: std.mem.Allocator, source: std.fs.Dir, output: std.
     try std.io.getStdOut().writer().print("Prepared {d} quarter-resolution glyph atlases\n", .{entries.items.len});
 }
 
-/// Reads a recipe texture's ASTC blocks; null when its bundle range is missing or changed.
+/// Null when the texture's bundle range is missing or changed.
 fn readTexture(allocator: std.mem.Allocator, source: std.fs.Dir, bundle: recipe.Bundle, texture: recipe.Texture) !?[]u8 {
     const file = source.openFile(bundle.path, .{}) catch |err| switch (err) {
         error.FileNotFound => return null,
@@ -337,7 +335,7 @@ fn buildTables() void {
     }
 }
 
-/// 2x2 box filter; colour is weighted by alpha so transparent texels do not darken sprite edges.
+/// 2x2 box filter, weighted by alpha so transparent texels do not darken sprite edges.
 pub fn downscale(input: []const u8, width: u32, height: u32, srgb: bool, output: []u8) void {
     tables_once.call();
     const half_width = width / 2;

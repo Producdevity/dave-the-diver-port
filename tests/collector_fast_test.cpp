@@ -33,8 +33,8 @@ static uint64_t expected(size_t page, size_t word) {
 }
 
 // Runs one trampoline the way the patched collector site does: x16/x17 pushed, the address in the
-// site's base register, every other register and NZCV holding a known pattern. Afterwards all of
-// x0-x28, q0-q31 and NZCV are stored to `probe_registers` (x16/x17 are restored by the site stub).
+// site's base register, every other register and NZCV holding a known pattern. x0-x28, q0-q31 and
+// NZCV end up in `probe_registers`.
 extern "C" {
 uint64_t probe_registers[29 + 64 + 1];
 uint64_t* probe_output = probe_registers;
@@ -281,8 +281,8 @@ int main() {
     dave_gc_scan_return = uintptr_t(&probe_scan_return);
     dave_gc_descriptor_return = uintptr_t(&probe_descriptor_return);
 
-    // Unconfigured: every read takes the C++ path, which leaves compressed pages compressed only
-    // while collecting; outside a collection plain loads restore through the fault handler.
+    // Unconfigured, so every read takes the C++ path. Outside a collection, plain loads restore
+    // through the fault handler.
     assert(probe(Load, uintptr_t(data + 40 * 512 + 3)) == expected(40, 3));
     Collector::configure_fast_path();
     assert(dave_gc_fast.hits == 0);
@@ -290,7 +290,7 @@ int main() {
     Collector::event(0);
     const auto compressed = uintptr_t(data + 5 * 512 + 7);
     assert(Store::pages[5].state.load() == 1);
-    // A first read publishes the decoded page; repeated reads of that page hit the fast path.
+    // The first read publishes the decoded page.
     assert(probe(Load, compressed) == expected(5, 7));
     const auto first = dave_gc_fast.hits;
     for (Kind kind : {Load, Scan, Descriptor})
@@ -298,21 +298,19 @@ int main() {
             assert(probe(kind, uintptr_t(data + 5 * 512 + word)) == expected(5, word));
     assert(dave_gc_fast.hits == first + 12);
     assert(Store::pages[5].state.load() == 1);
-    // Another compressed page misses the snapshot until its first slow read.
     const auto misses = dave_gc_fast.hits;
     assert(probe(Scan, uintptr_t(data + 9 * 512 + 1)) == expected(9, 1));
     assert(dave_gc_fast.hits == misses);
     assert(probe(Descriptor, uintptr_t(data + 9 * 512 + 2)) == expected(9, 2));
     assert(dave_gc_fast.hits == misses + 1);
-    // Uncompressed pages and unaligned words never come from the snapshot; a word outside every
-    // compressed page set loads directly.
+    // Words outside every compressed page set load directly.
     const auto direct = dave_gc_fast.direct;
     const auto outside = static_cast<uint64_t*>(
         mmap(nullptr, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
     outside[3] = 0x1234;
     assert(probe(Scan, uintptr_t(outside + 3)) == 0x1234);
     assert(dave_gc_fast.direct == direct + 1);
-    // Inside the store range a never-compressed page loads directly unless its hint bucket is shared.
+    // A never-compressed page loads directly unless its hint bucket is shared.
     assert(probe(Load, uintptr_t(data + 50 * 512 + 9)) == expected(50, 9));
     assert(dave_gc_fast.direct == direct + 1 + !Store::compressed_hints.possible(uintptr_t(data + 50 * 512)));
     const auto unaligned = reinterpret_cast<uintptr_t>(data + 5 * 512 + 8) + 4;
@@ -327,7 +325,7 @@ int main() {
     assert(probe(Load, compressed) == expected(5, 7));
     assert(dave_gc_fast.hits == before + 1);
     Collector::event(4);
-    // Outside a collection the trampolines load directly; the page fault restores the page.
+    // Outside a collection the page fault restores the page.
     const auto plain = dave_gc_fast.hits;
     assert(probe(Load, uintptr_t(data + 6 * 512 + 4)) == expected(6, 4));
     assert(dave_gc_fast.hits == plain);

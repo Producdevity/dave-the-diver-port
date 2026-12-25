@@ -468,8 +468,8 @@ static void test_cached_words() {
             const size_t offset = 8 * (i % 512);
             assert(read_cached_word(at(i, offset), value) && value == expected_word(i, offset));
         }
-    // Pages i and i + word_slots share a page slot; the second round finds its words in their entries
-    // except for rare entry collisions.
+    // Pages i and i + word_slots share a page slot; the second round finds their words except for
+    // rare entry collisions.
     const auto decodes = word_decodes.load();
     assert(decodes >= total && decodes < total + 16);
     for (size_t i = 76; i < word_slots; ++i)
