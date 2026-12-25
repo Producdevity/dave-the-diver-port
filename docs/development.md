@@ -33,7 +33,7 @@ dave-setup --install apk gamedata
 dave-setup --check gamedata
 ```
 
-The first form also accepts an extracted `assets/` and `lib/arm64-v8a/`. `--install` is what the port uses: it replaces the old data only when the new data is complete, and can be run again after an interruption. `--check` tells you if the data is complete.
+The first form also accepts an extracted `assets/` and `lib/arm64-v8a/`. The port uses `--install`. It replaces the old data only when the new data is complete, and can be run again after an interruption. `--check` fails if the data is incomplete.
 
 Setup also writes `texture-cache/` with half-resolution copies of large textures, which the player uploads instead of the originals.
 
@@ -52,6 +52,6 @@ tools/zig.sh build test fmt-check
 python3 tests/setup_test.py <host-dave-setup>
 ```
 
-These run on your computer. The other suites are ARM64 programs that you copy to a device: `device-tests`, `player-tests`, `managed-tests`, `memory-cache-tests`, `android-services-tests` and `graphics-tests`. The trust store tests need OpenSSL.
+These run on your computer. Other suites, such as `device-tests`, `player-tests`, `managed-tests`, `memory-cache-tests`, `android-services-tests` and `graphics-tests`, are ARM64 programs that you copy to a device. `tools/zig.sh build --list-steps` lists all of them. The trust store tests need OpenSSL.
 
-The tests cover the loader and runtime. They don't tell you if the game plays well.
+The tests cover the loader and runtime, not gameplay.

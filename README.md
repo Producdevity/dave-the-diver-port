@@ -91,7 +91,7 @@ If you have Python 3.11 or newer, `python3 tools/pull-apks.py PHONE_SERIAL dave-
 3. Copy all nine APKs to `ports/davethediver/apk/`. Create the `apk` folder if it isn't there.
 4. Start DAVE THE DIVER from Ports. The first launch unpacks and converts the game, which takes a while. Keep the device charged and let it finish.
 
-Leave the APKs where they are after setup, the game still reads from them. If setup fails, the reason is in `ports/davethediver/setup.log`. `UnsupportedGameVersion` means the APKs are not 1.0.41.
+Leave the APKs where they are after setup. The game still reads from them. If setup fails, the reason is in `ports/davethediver/setup.log`. `UnsupportedGameVersion` means the APKs are not 1.0.41.
 
 Saves are in `ports/davethediver/savedata`.
 
