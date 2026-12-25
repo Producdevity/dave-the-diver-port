@@ -10,6 +10,7 @@ const Resolve = *const fn ([*:0]const u8) callconv(.c) ?*anyopaque;
 
 const framebuffer: Enum = 0x8D40;
 const draw_framebuffer: Enum = 0x8CA9;
+const draw_framebuffer_binding: Enum = 0x8CA6;
 const color_attachment0: Enum = 0x8CE0;
 const depth_attachment: Enum = 0x8D00;
 const stencil_attachment: Enum = 0x8D20;
@@ -185,7 +186,7 @@ fn eligible(mask: c_uint) bool {
 
 fn clear(mask: c_uint) callconv(.c) void {
     var bound: c_int = 0;
-    if (mask & depth_buffer_bit != 0) gl.get_integer(0x8CA6, &bound); // DRAW_FRAMEBUFFER_BINDING
+    if (mask & depth_buffer_bit != 0) gl.get_integer(draw_framebuffer_binding, &bound);
     const target: c_uint = if (bound != 0) depthTexture() else 0;
     if (target == 0) return real.clear.?(mask);
     if (!eligible(mask)) {
