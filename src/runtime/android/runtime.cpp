@@ -441,7 +441,7 @@ extern "C" void *dave_jni_vm() {
     player_class->HookInstanceFunction(env.get(), "initializeGoogleAr", []() -> jboolean { return JNI_FALSE; });
     // Linux has no Android GameManager service; Unity treats its absence as unsupported.
     player_class->HookInstanceFunction(env.get(), "shouldSetGameState", []() -> jboolean { return JNI_FALSE; });
-    // Frontend process launches have no Android calling package; Unity's UaaL check returns false.
+    // Launchers have no Android calling package; Unity's UaaL check returns false.
     player_class->HookInstanceFunction(env.get(), "isUaaLUseCase", []() -> jboolean { return JNI_FALSE; });
     player_class->HookInstanceFunction(env.get(), "toggleGyroscopeSensor", &toggleGyroscopeSensor);
     player_class->HookInstanceFunction(env.get(), "loadLibrary", [](std::shared_ptr<jnivm::String> name) -> jboolean {

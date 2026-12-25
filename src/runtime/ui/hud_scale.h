@@ -5,8 +5,8 @@
 #include <cmath>
 #include <unordered_map>
 
-// The dive HUD canvas matches a 2340-wide phone layout, so at 640x480 its weapon counters render
-// at 4 px while the depth gauge and mission list cover a third of the screen.
+// The dive HUD canvas matches a 2340-wide phone layout, so at 640x480 its weapon counters render at
+// 4 px while the depth gauge and mission list cover a third of the screen.
 namespace HudScale {
 using namespace Managed;
 struct Target {

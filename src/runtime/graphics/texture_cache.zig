@@ -209,7 +209,6 @@ fn deleteTextures(count: c_int, names: [*]const c_uint) callconv(.c) void {
     real_delete.?(count, names);
 }
 
-/// Wraps the GL entry points Unity uses for texture storage; returns null for other names.
 export fn dave_texture_cache_lookup(name: [*:0]const u8, real: ?*anyopaque, resolve: Resolve) ?*anyopaque {
     const address = real orelse return null;
     const symbol = std.mem.span(name);

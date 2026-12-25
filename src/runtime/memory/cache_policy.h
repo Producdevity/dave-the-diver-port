@@ -53,8 +53,8 @@ inline bool loading_checkpoint(bool changing, bool recently_loading, unsigned lo
     return changing || (recently_loading && available < 96UL * 1024);
 }
 
-// Loads run reclamation before allocation-heavy steps. A full metadata repack stops the world for
-// 0.5-1 s, so loads repack only once a region load (40-70 MiB) could reach the 64 MiB guard.
+// A full metadata repack stops the world for 0.5-1 s, so loads repack only once a region load
+// (40-70 MiB) could reach the 64 MiB guard.
 struct LoadingReclaim {
     bool grow, repack;
 };

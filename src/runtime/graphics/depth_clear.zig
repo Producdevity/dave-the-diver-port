@@ -1,10 +1,9 @@
 const std = @import("std");
 
-// URP clears its 1024x1024 main-light shadow map every frame even when no caster draws into it.
-// On the single-core Mali-G31 that depth-only clear and store costs 4-5 ms of GPU time per
-// frame. When the texture still holds the result of the previous identical clear-only pass, the
-// clear is withheld; it is replayed with its original state before any draw or other write that
-// follows in the same pass. DAVE_DEPTH_CLEAR_ELISION=0 disables it.
+// URP clears its 1024x1024 main-light shadow map every frame, even when no caster draws into it,
+// which costs 4-5 ms of GPU time on the single-core Mali-G31. When the texture still holds an
+// identical clear, the clear is withheld and replayed before any draw or write that follows in the
+// same pass. DAVE_DEPTH_CLEAR_ELISION=0 disables this.
 
 const Enum = c_uint;
 const Resolve = *const fn ([*:0]const u8) callconv(.c) ?*anyopaque;
@@ -65,8 +64,8 @@ var gl: Gl = undefined;
 var real: Real = .{};
 var resolved = false;
 
-// Depth textures known to hold nothing but a full clear to `depth`. URP's shadow maps come from
-// a render-texture pool and alternate between textures from frame to frame.
+// Depth textures known to hold nothing but a full clear to `depth`. URP's shadow maps come from a
+// pool and alternate from frame to frame.
 const Clean = struct { texture: c_uint = 0, depth: f32 = 0 };
 var mutex: std.Thread.Mutex = .{};
 var clean: [8]Clean = .{Clean{}} ** 8;
@@ -158,7 +157,7 @@ fn replay() void {
     pass.cleared = true;
 }
 
-// Any write to the tracked texture: replay a withheld clear first, then it is no longer clean.
+// Any write replays a withheld clear first; the texture is then no longer clean.
 fn write() void {
     if (pass.texture == 0) return;
     if (pass.pending) replay();
@@ -214,7 +213,6 @@ fn clear(mask: c_uint) callconv(.c) void {
             std.io.getStdErr().writer().print("Depth clear elided count={d} texture={d}\n", .{ elided, target }) catch {};
         return;
     }
-    // A full clear supersedes any withheld one.
     pass.pending = false;
     real.clear.?(mask);
     pass.cleared = true;
@@ -260,8 +258,7 @@ fn blitFramebuffer(sx0: c_int, sy0: c_int, sx1: c_int, sy1: c_int, dx0: c_int, d
     real.blit_framebuffer.?(sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1, mask, filter);
 }
 
-// Invalidation only permits the driver to drop contents, so a clean texture keeps them: its depth
-// entry is dropped from the list and any other attachments are still invalidated.
+// Invalidation only permits the driver to drop contents, so a clean texture can keep them.
 fn invalidateFramebuffer(target: Enum, count: c_int, attachments: [*]const Enum) callconv(.c) void {
     const list = attachments[0..@intCast(@max(count, 0))];
     if (target == 0x8CA8) {
@@ -351,7 +348,6 @@ const wrappers = .{
     .{ "glDeleteTextures", "delete_textures", &deleteTextures },
 };
 
-/// Wraps the GL entry points that bind, clear, draw into or respecify depth targets; null for others.
 export fn dave_depth_clear_lookup(name: [*:0]const u8, address: ?*anyopaque, resolve: Resolve) ?*anyopaque {
     const function = address orelse return null;
     const symbol = std.mem.span(name);
@@ -444,7 +440,7 @@ const Fake = struct {
     fn invalidateFake(_: Enum, _: c_int, _: [*]const Enum) callconv(.c) void {}
     fn texImageFake(_: Enum, _: c_int, _: c_int, _: c_int, _: c_int, _: c_int, _: Enum, _: Enum, _: ?*const anyopaque) callconv(.c) void {}
 
-    // A shadow pass on fbo 3 (depth texture 7) followed by the scene on fbo 5 (colour + depth 9).
+    // A shadow pass on fbo 3 (depth texture 7), then the scene on fbo 5 (colour + depth 9).
     fn frame(casters: u32) void {
         bindFramebuffer(framebuffer, 3);
         clear(depth_buffer_bit);
@@ -470,7 +466,6 @@ test "a repeated clear-only shadow pass is elided and the texture stays clean" {
     Fake.frame(0);
     Fake.frame(0);
     try std.testing.expectEqual(@as(u64, 2), elided);
-    // Only the scene clears reach the driver after the first frame.
     try std.testing.expectEqual(@as(usize, 4), Fake.clears.items.len);
     for (Fake.clears.items[2..]) |c| try std.testing.expectEqual(@as(c_uint, 5), c.fbo);
 }
@@ -498,7 +493,6 @@ test "a withheld clear is replayed with its original state before the first cast
     Fake.clear_value = 1;
     Fake.mask = 1;
     Fake.scissor = 0;
-    // After a caster frame the next clear must reach the driver again.
     const before = Fake.clears.items.len;
     bindFramebuffer(framebuffer, 5);
     bindFramebuffer(framebuffer, 3);

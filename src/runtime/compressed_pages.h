@@ -72,7 +72,8 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         size_t index{};
         char bytes[4096]{};
     };
-    // A collection revisits pages in heap-graph order; a small cache decodes each page many times.
+    // A collection revisits pages in heap-graph order, so a small cache decodes each page many
+    // times.
     static constexpr size_t decoded_capacity = 16384, decoded_slots = 2 * decoded_capacity;
     using DecodedArray = DecodedPage[decoded_capacity];
     static DecodedArray& map_decoded() {
@@ -87,7 +88,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
     inline static uint16_t decoded_index[decoded_slots]{};
     inline static uint64_t generation{};
     inline static unsigned next_decoded{};
-    // Entries in use per collection; the owner lowers it under memory pressure.
+    // Entries in use per collection; lowered under memory pressure.
     inline static std::atomic<size_t> decoded_limit{decoded_capacity};
     inline static size_t pass_limit = decoded_capacity;
     inline static size_t decoded_populated{};
@@ -218,7 +219,6 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         std::memcpy(&previous, (cached ? cached->bytes : decoded) + address - block, 8);
         if (previous == value)
             return true;
-        // The slot's bytes or the page's version change below.
         if (cached)
             read_snapshot.retire(unsigned(cached - decoded_pages));
         if (!((previous ^ value) & ~uint64_t(1))) {
@@ -269,7 +269,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
     // Conservative collectors must not retain decoded pointer words between collections.
     static void clear_cached_words() {
         Guard lock;
-        // Releasing the touched span also zeroes it, so no decoded pointer words survive.
+        // This also zeroes the span, so no decoded pointer words survive.
         if (decoded_populated &&
             syscall(SYS_madvise, decoded_pages, (decoded_populated * sizeof(DecodedPage) + 4095) & ~size_t(4095),
                     MADV_DONTNEED))
@@ -283,7 +283,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
     inline static struct sigaction previous;
     inline static std::atomic_flag gate = ATOMIC_FLAG_INIT;
     inline static std::atomic<bool> active{false};
-    // Records the failing check and store, using only async-signal-safe calls.
+    // Uses only async-signal-safe calls.
     [[noreturn]] static void fail(unsigned line = __builtin_LINE()) {
         char text[96] = "Compressed page store failure line=";
         size_t n = sizeof("Compressed page store failure line=") - 1;
@@ -321,9 +321,9 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
                 fail();
         }
     };
-    // Cached word reads and writes run only on collector threads or with the world stopped, and
-    // touch no compressed page while holding the gate, so no signal handler can need it meanwhile.
-    // Holders retire every decoded slot whose bytes or page version they change; other changes take Guard.
+    // Cached word reads and writes run only on collector threads or with the world stopped and
+    // touch no compressed page while holding the gate, so no signal handler can need it. Holders
+    // retire every decoded slot they change; other changes take Guard.
     struct ReadGuard {
         ReadGuard() {
             while (gate.test_and_set(std::memory_order_acquire))
@@ -382,8 +382,8 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
             fail();
         apply_tags(page, restore_buffer);
         cost.end_decode();
-        // Filling the still-inaccessible page keeps it in its original mapping, so the
-        // later mprotect merges it back instead of leaving one mapping per restored page.
+        // Filling the still-inaccessible page keeps it in its original mapping, so mprotect merges
+        // it back instead of leaving one mapping per restored page.
         if (syscall(SYS_pwrite64, memory_fd, restore_buffer, 4096, page.address) != 4096 ||
             syscall(SYS_mprotect, reinterpret_cast<void*>(page.address), 4096, page.protection))
             fail();
@@ -595,8 +595,8 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         Guard lock;
         return refault_policy.stats();
     }
-    // A syscall is about to access [begin, end): the kernel returns EFAULT instead of faulting compressed
-    // pages back in, so restore them and restart their cold interval to keep the worker off them meanwhile.
+    // The kernel returns EFAULT for a syscall on [begin, end) instead of faulting compressed pages
+    // back in, so restore them and restart their cold interval.
     static void pin(uintptr_t begin, uintptr_t end) {
         if (!active.load(std::memory_order_acquire) || begin >= end)
             return;
@@ -762,7 +762,7 @@ template <class Codec, class RestoreScope = NoRestoreScope, size_t MaxPages = 32
         size_t first = lower(begin & ~uintptr_t(4095));
         const bool aligned = !(begin & 4095) && length && end <= UINTPTR_MAX - 4095;
         const uintptr_t rounded = aligned ? (end + 4095) & ~uintptr_t(4095) : end;
-        // Discarded pages need no decode: compressed ones are dropped instead of restored.
+        // Discarded pages need no decode, so compressed ones are dropped.
         const bool discard = aligned && operation == SYS_madvise && protection == MADV_DONTNEED;
         const bool destroys =
             operation == SYS_munmap || discard || (operation == SYS_mmap && (flags & MAP_FIXED));

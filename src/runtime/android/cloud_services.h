@@ -66,7 +66,7 @@ public:
         auto arguments = std::make_shared<jnivm::Array<jnivm::Object>>(1);
         (*arguments)[0] = reason;
         std::fprintf(stderr, "CloudServices: synchronization failed, callbacks=%zu, local cache retained\n", completed.size());
-        // Detach the completed batch so callbacks can start another request safely.
+        // The completed batch is detached first so that callbacks can start another request.
         for (size_t remaining = completed.size(); remaining; --remaining) {
             invokeProxy(env, dynamic_cast<InterfaceProxy*>(completed[remaining - 1].get()),
                 "com/voxelbusters/essentialkit/cloudservices/ICloudServices$ISyncronizeListener", "onFailure", "(Ljava/lang/String;)V", arguments);

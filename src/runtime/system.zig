@@ -20,7 +20,7 @@ const c = @cImport({
 pub const Utsname = c.struct_utsname;
 pub const Property = opaque {};
 const PropertyEntry = struct { name: [:0]const u8, value: [:0]const u8 };
-// Only the implemented guest ABI is advertised; Android firmware properties are absent.
+// Only the implemented guest ABI is advertised.
 const properties = [_]PropertyEntry{
     .{ .name = "ro.product.cpu.abi", .value = "arm64-v8a" },
     .{ .name = "ro.product.cpu.abilist", .value = "arm64-v8a" },

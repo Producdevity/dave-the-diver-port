@@ -3,7 +3,7 @@ const touchPages = @import("guest_pages").touch;
 const builtin = @import("builtin");
 const Diagnostic = @import("diagnostics").Scope;
 const c = @cImport({
-    // Request exported declarations rather than fortified inline wrappers.
+    // Uses the exported declarations instead of the fortified inline wrappers.
     @cUndef("_FORTIFY_SOURCE");
     @cDefine("_FORTIFY_SOURCE", "0");
     @cDefine("_GNU_SOURCE", "1");
@@ -22,8 +22,8 @@ pub var standard_input: *File = @ptrCast(&standards[0]);
 pub var standard_output: *File = @ptrCast(&standards[1]);
 pub var standard_error: *File = @ptrCast(&standards[2]);
 
-// Pre-23 NDK code indexes __sF with a 152-byte stride. These opaque identities
-// must be translated before glibc accesses a FILE object.
+// Pre-23 NDK code indexes __sF with a 152-byte stride, so these entries must be translated before
+// glibc uses them.
 pub export fn bionic_native_file(stream: *File) ?*c.FILE {
     if (stream == @as(*File, @ptrCast(&standards[0]))) return c.stdin;
     if (stream == @as(*File, @ptrCast(&standards[1]))) return c.stdout;

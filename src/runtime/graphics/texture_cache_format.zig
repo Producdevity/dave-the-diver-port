@@ -8,7 +8,7 @@ pub const quarter_index_name = "quarter.index";
 pub const quarter_data_name = "quarter.astc";
 pub const quarter_magic = "DDTEXQ01";
 
-/// A half-resolution replacement for one streamed ASTC texture, keyed by the XXH64 of Unity's upload.
+/// Keyed by the XXH64 of Unity's upload.
 pub const Entry = extern struct {
     hash: u64,
     offset: u64,
@@ -46,7 +46,6 @@ pub fn find(entries: []const Entry, hash: u64) ?*const Entry {
     return if (low < entries.len and entries[low].hash == hash) &entries[low] else null;
 }
 
-/// Square ASTC block size for the GLES internal format, with its sRGB flag.
 pub fn glBlock(format: u32) ?struct { block: u8, srgb: bool } {
     const srgb = format >= 0x93D0 and format <= 0x93DD;
     if (!srgb and (format < 0x93B0 or format > 0x93BD)) return null;

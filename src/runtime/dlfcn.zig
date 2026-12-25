@@ -31,8 +31,8 @@ var active = std.atomic.Value(?*libraries.Set).init(null);
 threadlocal var error_buffer: [512:0]u8 = @splat(0);
 threadlocal var error_pending = false;
 
-// Bind before starting guest workers. After joining them, shutdown keeps the
-// bridge available to finalizers, destroys the set and clears the binding.
+// Bind before starting guest workers. After joining them, shutdown keeps the bridge available to
+// finalizers, destroys the set and clears the binding.
 pub fn bind(set: *libraries.Set) !void {
     if (active.cmpxchgStrong(null, set, .acq_rel, .acquire) != null) return error.DynamicLoaderAlreadyBound;
 }

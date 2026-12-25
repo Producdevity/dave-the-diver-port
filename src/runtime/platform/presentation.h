@@ -102,7 +102,7 @@ struct PresentationProgram {
     GLint transfer_uniform = -1;
     bool output_srgb = false;
 };
-// Builds the copy program and VAO in the current context, which must draw to SDL's window.
+// The current context must draw to SDL's window.
 static PresentationProgram presentationProgram() {
     PresentationProgram result;
     const char* vertex = R"(#version 300 es
@@ -258,10 +258,9 @@ static void destroyPresenter(EGLContext guest) {
 }
 
 
-// KMSDRM's swap waits for the previous page flip, which completes at the vblank after the GPU
-// finishes that frame, so a render thread that also swaps cannot overlap its next frame with the
-// GPU and the flip. This thread owns the window: the render thread copies each frame into one of
-// three shared textures and returns, keeping at most one frame queued.
+// KMSDRM's swap waits for the previous page flip, so a render thread that also swaps cannot overlap
+// its next frame with the GPU and the flip. This thread owns the window: the render thread copies
+// each frame into one of three shared textures, with at most one frame queued.
 struct AsyncPresentation {
     std::thread worker;
     std::mutex mutex;
@@ -274,7 +273,8 @@ struct AsyncPresentation {
     bool source_srgb = false, stop = false, ready = false;
 };
 static std::unique_ptr<AsyncPresentation> async_presentation;
-// Measured on SDL's KMSDRM backend; DAVE_PRESENT_THREAD=0 or 1 overrides.
+// On by default for SDL's KMSDRM backend, where it was measured; DAVE_PRESENT_THREAD=0 or 1
+// overrides.
 static bool asyncPresentationEnabled() {
     static const bool enabled = [] {
         if (const char* value = std::getenv("DAVE_PRESENT_THREAD"))
@@ -298,7 +298,6 @@ static void asyncPresentationLoop(AsyncPresentation* p) {
         gpu.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     }
     checkPresentation("presentation thread textures");
-    // The render thread copies into these textures from its own context.
     gpu.glFinish();
     {
         std::lock_guard<std::mutex> lock(p->mutex);

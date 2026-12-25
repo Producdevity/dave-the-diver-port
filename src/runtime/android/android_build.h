@@ -1,7 +1,7 @@
 #pragma once
 #include <sys/utsname.h>
 
-// Guest API baseline required by the original APK; not the host firmware version.
+// The API level the original APK requires, not the host firmware's version.
 static jint androidApiLevel() { return std::getenv("DAVE_API26_PROBE") ? 26 : (std::getenv("DAVE_API33_PROBE") ? 33 : 23); }
 
 static std::string deviceTreeModel() {

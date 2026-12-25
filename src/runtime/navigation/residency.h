@@ -26,8 +26,8 @@ static void clear(void *self, void *info) {
         fail("navigation old graphs retained");
     auto used = api<size_t (*)()>("il2cpp_gc_get_used_size");
     auto before = used();
-    // Retired graphs hold 2-8 MiB; with this much headroom the next ordinary collection takes them
-    // instead of a multi-second full collection at every region change.
+    // Retired graphs hold 2-8 MiB. With this much headroom the next ordinary collection takes them,
+    // which avoids a multi-second full collection at every region change.
     const auto available = available_kib ? available_kib() : 0;
     const bool collect = available < 128 * 1024;
     if (collect)
@@ -39,15 +39,14 @@ static void clear(void *self, void *info) {
                  collect, available, before, after, ready);
 }
 static bool (*original_open)(void *, void *, void *);
-// Cuts of the graphs currently loaded. A window that cuts at least as much is already covered by
-// them, so its reload would only drop graphs the dive may still return to.
+// Cuts of the graphs currently loaded. Reloading for a window that cuts at least as much would only
+// drop graphs the dive may return to.
 static bool applied_valid;
 static int applied_bottom, applied_top;
 static bool covered(int bottom, int top) { return applied_valid && bottom >= applied_bottom && top >= applied_top; }
 static void (*original_deserialize)(void *, void *, void *);
-// changed_id names a layer whose pending load or unload is assumed complete. With predict and a
-// single resident region the window also keeps the region below it: a dive descends into it next,
-// and the graphs are then already in place at that crossing instead of being rebuilt.
+// changed_id names a layer whose pending load or unload is assumed complete. With predict, a single
+// resident region also keeps the region below it, because a dive descends into it next.
 static bool window(int &bottom, int &top, int changed_id = 0, bool changed_loaded = false, bool predict = false) {
     if (!SceneResidency::initial_cache)
         return false;
@@ -160,8 +159,7 @@ static void deserialize(void *self, void *context, void *info) {
                  *reinterpret_cast<float *>(b + 140), *reinterpret_cast<float *>(b + 120),
                  *reinterpret_cast<float *>(b + 124), *reinterpret_cast<float *>(b + 128), packed);
 }
-// The crop inflates ~10 MiB; with less headroom than this it waits for the reload instead of
-// overlapping Unity's region load.
+// The crop inflates ~10 MiB and must not overlap Unity's region load with less headroom than this.
 static constexpr unsigned long prepare_minimum_kib = 160UL * 1024;
 static void prepare(int id, bool load) {
     if (original_archive.empty() || !available_kib)

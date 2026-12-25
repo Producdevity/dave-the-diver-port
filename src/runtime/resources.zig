@@ -1,7 +1,6 @@
 const std = @import("std");
 
-// Android ResourceTypes.h: ResTable_package, ResTable_type and ResStringPool.
-// This index resolves names only; resource values/configuration selection are separate.
+// Android ResourceTypes.h: ResTable_package, ResTable_type and ResStringPool. Resolves names only.
 pub const Table = struct {
     arena: std.heap.ArenaAllocator,
     names: std.StringHashMapUnmanaged(u32) = .{},

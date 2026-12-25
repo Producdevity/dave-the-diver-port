@@ -10,8 +10,8 @@
 #include <atomic>
 #include <cstddef>
 extern "C" {
-// Lock-free snapshot hit path of ReadSnapshot::read() for the collector loads; misses, unaligned
-// words and an unconfigured descriptor take the register-preserving C++ path.
+// Lock-free hit path of ReadSnapshot::read(); misses, unaligned words and an unconfigured
+// descriptor take the register-preserving C++ path.
 struct DaveGcFast {
     const std::atomic<bool>* collecting;
     const std::atomic<uint64_t>* epoch;

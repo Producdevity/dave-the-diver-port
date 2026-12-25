@@ -1,8 +1,7 @@
 const std = @import("std");
 
 // Android hands out zeroed GPU allocations; the firmware Mali driver can return stale memory.
-// Unity's UI blur samples render-target texels it never writes, so zero each uninitialized
-// 2D colour texture the first time it becomes a draw target.
+// Unity's UI blur samples render-target texels it never writes.
 
 const Enum = c_uint;
 const Resolve = *const fn ([*:0]const u8) callconv(.c) ?*anyopaque;
@@ -178,7 +177,6 @@ fn resolve_all(resolve: Resolve) bool {
     return true;
 }
 
-/// Wraps the GL entry points that allocate, fill, attach or delete 2D textures; null for others.
 export fn dave_render_target_lookup(name: [*:0]const u8, real: ?*anyopaque, resolve: Resolve) ?*anyopaque {
     const address = real orelse return null;
     if (!resolve_all(resolve)) return null;

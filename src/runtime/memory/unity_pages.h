@@ -1,6 +1,6 @@
 #pragma once
-// Instantiates the shared compressed page store for Unity's DynamicHeapAllocator pools,
-// so it reuses the store's SIGSEGV restore path and Unity's ABI offsets stay together.
+// Uses the shared compressed page store for Unity's DynamicHeapAllocator pools, so it reuses the
+// store's SIGSEGV restore path.
 #include "../compressed_pages.h"
 #include "../managed/api.h"
 #include "../../../third_party/lz4/lz4.h"

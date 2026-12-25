@@ -2,7 +2,7 @@
 #include "code_residency.h"
 
 namespace CodeResidency {
-// Hot file pages for the supported Android build; all sources remain mapped until renderer shutdown.
+// Hot file pages of Android 1.0.41; all sources remain mapped until renderer shutdown.
 inline constexpr Range profile[] = {
     {0x54ea000, 1, Source::il2cpp},
     {0x54fb000, 1, Source::il2cpp},

@@ -204,8 +204,8 @@ static int overlay_recorded(void* canvas) {
             return 1;
     return 0;
 }
-// Unity reports a disabled nested canvas as its own root, so its sorting order would miss the
-// overlay offset and draw beneath its converted parent once enabled.
+// Unity reports a disabled nested canvas as its own root, so without the overlay offset it would
+// draw beneath its converted parent once enabled.
 static void overlay_inactive_nested(void** canvases, size_t n, void* canvas_type, int layer_id) {
     for (size_t i = 0; i < n && overlay_count < 128; i++) {
         void* c = canvases[i];

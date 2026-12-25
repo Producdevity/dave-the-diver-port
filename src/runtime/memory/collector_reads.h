@@ -76,8 +76,8 @@ template <class Store> struct ReadThroughCollector : ManagedHeap::CollectorHook 
         }
         ManagedHeap::CollectorHook::event(value);
         if (value == 4) {
-            // Unity walks object liveness over the same pages right after its collections, in the
-            // same frame; the decoded pages are released by the next frame's release_retained().
+            // Unity walks object liveness over the same pages in the same frame; the next frame's
+            // release_retained() releases the decoded pages.
             retained.store(true, std::memory_order_release);
             const auto now = Store::monotonic_ns();
             // Metadata word counts cover the previous liveness walk and this pass.

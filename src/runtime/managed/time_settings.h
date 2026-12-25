@@ -2,9 +2,8 @@
 #include "api.h"
 #include <cstdio>
 
-// The game lets one frame catch up 1 s of game time, so after a multi-second load or region stall the
-// next frame runs up to 50 fixed physics steps and the world jumps ahead. Unity's default bound of
-// 1/3 s keeps that frame short.
+// The game lets one frame catch up 1 s of game time, so the frame after a multi-second load runs up
+// to 50 fixed physics steps and the world jumps ahead. Unity's default bound is 1/3 s.
 namespace TimeSettings {
 inline void poll(unsigned frame) {
     if (frame % 300 != 150)

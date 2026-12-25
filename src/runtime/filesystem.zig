@@ -62,8 +62,7 @@ fn guestWrite(fd: c_int, buffer: ?*const anyopaque, count: usize) callconv(.c) i
     return c.write(fd, buffer, count);
 }
 
-// Android and glibc share these AArch64 kernel layouts. DIR remains host-owned
-// and opaque; only the verified dirent layout crosses the guest boundary.
+// Android and glibc share the AArch64 dirent layout. DIR stays opaque and host-owned.
 pub fn lookup(name: []const u8) ?usize {
     if (std.mem.eql(u8, name, "read")) return @intFromPtr(&guestRead);
     if (std.mem.eql(u8, name, "write")) return @intFromPtr(&guestWrite);

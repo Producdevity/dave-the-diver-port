@@ -4,8 +4,8 @@
 #include <cstdint>
 
 namespace CompressedPages {
-// Lock-free cached reads. Entries point at decoded slots and stay valid while neither the store
-// epoch (structural changes) nor the slot's sequence (slot reuse or in-place edits) has moved.
+// Entries point at decoded slots and stay valid while neither the store epoch (structural changes)
+// nor the slot's sequence (slot reuse or in-place edits) has moved.
 template <size_t Slots> class ReadSnapshot {
     static constexpr unsigned entries = 4096;
     // Entries pack the page number (36 bits), the slot (14 bits) and the low 14 bits of its sequence.
@@ -73,7 +73,7 @@ public:
                                   std::memory_order_release);
     }
 
-    // Addresses read by the collector load trampolines' lock-free hit path, which repeats read().
+    // For the collector load trampolines, which repeat read()'s hit path without a lock.
     struct Layout {
         const std::atomic<uint64_t>* epoch;
         const std::atomic<uint64_t>* published;

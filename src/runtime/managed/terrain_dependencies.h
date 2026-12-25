@@ -16,10 +16,9 @@ inline bool deferred_logged;
 inline unsigned long available() { return available_kib ? available_kib() : 0; }
 inline void *unbox(void *o) { return AssetLeases::unbox(o); }
 inline bool boolean(void *o) { return *static_cast<bool *>(unbox(o)); }
-// Released terrain sources are freed only by a full collection plus UnloadUnusedAssets, a main-thread
-// pass over the compressed heap of 4-5 s on the Miyoo Flip and 11 s on the RG40XX-H. The pass itself
-// needs ~40 MiB while it runs, so collecting in gameplay once memory is low brings the device near
-// the 64 MiB guard. During gameplay the sources wait for the next scene change, which collects.
+// Only a full collection plus UnloadUnusedAssets frees released terrain sources. That pass blocks
+// the main thread for 4-5 s on the Miyoo Flip and 11 s on the RG40XX-H and needs ~40 MiB, close to
+// the 64 MiB guard, so during gameplay the sources wait for the next scene change.
 inline bool defer_collection(const char *where) {
     auto loader = SceneWindow::scene_loader();
     if (!loader || boolean(call(method(klass(loader), "get_IsChangingScene", 0), loader)))

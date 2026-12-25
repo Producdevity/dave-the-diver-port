@@ -366,7 +366,6 @@ void poll(unsigned frame) {
             }
         }
         available = available_memory();
-        // Collections run under the same pressure; size their decode cache from current headroom.
         Store::decoded_limit = std::clamp<size_t>(available > 112 * 1024 ? (available - 112 * 1024) / 4 : 0, 256,
                                                   Store::decoded_capacity);
     }

@@ -9,8 +9,9 @@ const node_bytes = 22;
 const neighbour_x = [8]i8{ 0, 1, 0, -1, 1, 1, -1, -1 };
 const neighbour_z = [8]i8{ -1, 0, 1, 0, -1, 1, 1, -1 };
 
-/// Merges each 2x2 block of 0.5 m grid nodes into one 1 m node. A coarse node is walkable only when all
-/// four fine nodes are, and connects in a direction only if a fine connection crosses that block edge.
+/// Merges 2x2 blocks of 0.5 m grid nodes into 1 m nodes. A coarse node is walkable only when all
+/// four fine nodes are, and connects in a direction only if a fine connection crosses that block
+/// edge.
 fn coarsen(a: Allocator, fine: []const u8, width: usize, rows: usize) ![]u8 {
     if (width % 2 != 0 or rows % 2 != 0 or fine.len != 4 + node_bytes * width * rows) return error.InvalidNodes;
     const cw = width / 2;
@@ -190,7 +191,7 @@ const Archive = struct {
     data: std.ArrayList(u8),
     central: std.ArrayList(u8),
     count: u16 = 0,
-    // Stored, not deflated: the A* serializer reads the archive once, right after the crop.
+    // Stored, because the A* serializer reads the archive once, right after the crop.
     fn add(self: *Archive, name: []const u8, data: []const u8) !void {
         const method: std.zip.CompressionMethod = .store;
         const offset: u32 = @intCast(self.data.items.len);
@@ -339,8 +340,8 @@ pub export fn dave_navigation_free(data: [*]u8, size: usize) void {
     std.heap.page_allocator.free(data[0..size]);
 }
 
-// One crop prepared on a worker for the region change in flight; the next open takes it only when
-// its window matches, so a stale prediction falls back to the synchronous crop.
+// Prepared on a worker for the region change in flight. The next open takes it only when its window
+// matches, so a wrong prediction falls back to the synchronous crop.
 const Prepared = struct {
     thread: std.Thread,
     source: []u8,

@@ -19,8 +19,8 @@ pub const AddressInfo = extern struct {
     symbol_address: ?*anyopaque = null,
 };
 
-// Configuration and the external resolver must outlive the set. Images stay
-// resident until deinit, after all guest workers and JNI callbacks have stopped.
+// Configuration and the external resolver must outlive the set. Images stay resident until deinit,
+// after all guest workers and JNI callbacks have stopped.
 pub const Set = struct {
     allocator: std.mem.Allocator,
     external: elf.Resolver,

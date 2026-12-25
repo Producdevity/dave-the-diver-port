@@ -14,7 +14,7 @@ const c = @cImport({
 
 pub const Locale = ?*opaque {};
 pub const Conventions = c.struct_lconv;
-// Avoid glibc header inline aliases; bind the public exported symbols.
+// Binds the exported symbols instead of glibc's inline header aliases.
 extern "c" fn btowc(c_int) u32;
 extern "c" fn wctob(u32) c_int;
 
@@ -84,8 +84,8 @@ fn androidConventions() Conventions {
     return result;
 }
 
-// Bionic exposes C monetary conventions for every supported locale. Android's
-// unsigned-char sentinel is 255; firmware libc may instead use signed-char 127.
+// Bionic uses C monetary conventions for every locale. Android's unsigned-char sentinel is 255;
+// firmware libc may use signed-char 127.
 var conventions = androidConventions();
 pub export fn bionic_localeconv() *Conventions {
     return &conventions;
@@ -110,9 +110,8 @@ comptime {
     }
 }
 
-// Like bionic's aliases, the _l entry points ignore their final locale argument.
-// AArch64 passes that argument in a spare register; firmware never sees a guest
-// handle as a native locale object. Its C locale is not changed by these APIs.
+// Like bionic's aliases, the _l entry points ignore their final locale argument, which AArch64
+// passes in a spare register.
 pub fn lookup(name: []const u8) ?usize {
     inline for (.{ "newlocale", "freelocale", "setlocale", "uselocale", "__ctype_get_mb_cur_max" }) |symbol| {
         if (std.mem.eql(u8, name, symbol)) return @intFromPtr(&@field(@This(), "bionic_" ++ symbol));

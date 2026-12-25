@@ -1,4 +1,4 @@
-/// Set by the player once the bridge loads: keeps compressed-page stores off a buffer for a syscall.
+/// Set by the player once the bridge loads.
 pub var prepare: ?*const fn (?*const anyopaque, usize) callconv(.c) void = null;
 
 // Compressed guest pages are restored by a userspace fault; the kernel would return EFAULT instead.

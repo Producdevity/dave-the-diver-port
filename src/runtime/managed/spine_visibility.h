@@ -2,9 +2,9 @@
 #include "api.h"
 #include "arm64_hook.h"
 
-// Decorative Spine skeletons such as seaweed keep FullUpdate while off-screen and rebuild their
-// meshes every frame for nothing. EverythingExceptMesh still poses them each frame, and
-// SkeletonRenderer.OnBecameVisible rebuilds the mesh before the frame that shows them.
+// Decorative Spine skeletons such as seaweed rebuild their meshes every frame while off-screen.
+// EverythingExceptMesh still poses them, and SkeletonRenderer.OnBecameVisible rebuilds the mesh
+// before the frame that shows them.
 namespace SpineVisibility {
 constexpr int full_update = 3, everything_except_mesh = 2;
 constexpr size_t update_mode_offset = 0x3c, invisible_mode_offset = 0x44;
