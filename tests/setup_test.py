@@ -73,6 +73,8 @@ class SetupTest(unittest.TestCase):
     EMPTY_TEXTURE_CACHE = {
         "texture-cache/half.index": b"DDTEXH01" + bytes(8),
         "texture-cache/half.astc": b"",
+        "texture-cache/quarter.index": b"DDTEXQ01" + bytes(8),
+        "texture-cache/quarter.astc": b"",
     }
 
     def prepared(self, destination, textures=True):
