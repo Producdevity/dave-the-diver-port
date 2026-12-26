@@ -35,7 +35,7 @@ dave-setup --check gamedata
 
 The first form also accepts an extracted `assets/` and `lib/arm64-v8a/`. The port uses `--install`. It replaces the old data only when the new data is complete, and can be run again after an interruption. `--check` fails if the data is incomplete.
 
-Setup also writes `texture-cache/` with half-resolution copies of large textures, which the player uploads instead of the originals.
+Setup also writes `texture-cache/` with half-resolution copies of large textures and quarter-resolution controller glyphs, which the player uploads instead of the originals.
 
 ## Debug options
 
